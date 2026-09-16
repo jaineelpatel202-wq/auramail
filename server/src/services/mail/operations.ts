@@ -1,0 +1,598 @@
+/**
+ * OWNER: Agent A (mail engine). Keep these exports & signatures — other modules import them.
+ */
+import type { ImapFlow } from 'imapflow';
+import type { MailCategory, MessageActionRequest, SpecialUse } from '@shared/types';
+import { db, placeholders, tx } from '../../db';
+import { readBlob, writeBlob } from '../../crypto/blobs';
+import { bus } from '../../lib/bus';
+import { HttpError } from '../../lib/http';
+import { publish } from '../../realtime/hub';
+import { getAccountWithSecret } from '../accounts';
+import { trainSpam } from '../rules';
+import {
+  decodeFolder,
+  decodeMeta,
+  findSpecialFolder,
+  getFolderRow,
+  getMessageRow,
+  hashMessageId,
+  insertMessage,
+  refreshFolderCounts,
+  updateMessageBody,
+  type FolderRow,
+} from '../store';
+import { requestSync, withImap } from './engine';
+import { ensureSpecialFolder, syncFolders } from './folders';
+import { findAttachment, parseMessageSource, rewriteCidLinks, type ParsedMessage } from './parse';
+import { blobIdFor, deleteMessageRows, rememberVanished } from './rows';
+import { toSeqSet } from './util';
+
+interface TargetRow {
+  id: string;
+  account_id: string;
+  folder_id: string;
+  uid: number | null;
+  thread_id: string;
+  seen: number;
+  flagged: number;
+  is_spam: number;
+  spam_score: number;
+  category: MailCategory;
+  message_id_hash: string | null;
+  special_use: SpecialUse | null;
+}
+
+const TARGET_COLUMNS = 'm.id, m.account_id, m.folder_id, m.uid, m.thread_id, m.seen, m.flagged, m.is_spam, m.spam_score, m.category, m.message_id_hash, f.special_use';
+const CATEGORIES: MailCategory[] = ['primary', 'work', 'finance', 'social', 'promotions', 'updates', 'travel', 'personal', 'forums'];
+const MOVE_ACTIONS = new Set(['archive', 'trash', 'delete', 'spam', 'not_spam', 'move']);
+
+/* ───────────────────────── target resolution ───────────────────────── */
+
+function resolveTargets(userId: string, req: MessageActionRequest): TargetRow[] {
+  const byId = new Map<string, TargetRow>();
+  const ids = [...new Set(req.messageIds ?? [])];
+  for (let i = 0; i < ids.length; i += 500) {
+    const part = ids.slice(i, i + 500);
+    for (const r of db
+      .prepare<string[], TargetRow>(`SELECT ${TARGET_COLUMNS} FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.user_id = ? AND m.id IN (${placeholders(part.length)})`)
+      .all(userId, ...part)) {
+      byId.set(r.id, r);
+    }
+  }
+  const threadIds = [...new Set(req.threadIds ?? [])];
+  if (threadIds.length) {
+    if (req.scopeFolderId && !getFolderRow(userId, req.scopeFolderId)) throw new HttpError(404, 'Folder not found');
+    let expanded: TargetRow[] = [];
+    for (let i = 0; i < threadIds.length; i += 500) {
+      const part = threadIds.slice(i, i + 500);
+      const scope = req.scopeFolderId ? ' AND m.folder_id = ?' : '';
+      const params = req.scopeFolderId ? [userId, ...part, req.scopeFolderId] : [userId, ...part];
+      expanded.push(
+        ...db
+          .prepare<string[], TargetRow>(
+            `SELECT ${TARGET_COLUMNS} FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.user_id = ? AND m.thread_id IN (${placeholders(part.length)})${scope}`,
+          )
+          .all(...params),
+      );
+    }
+    if (!req.scopeFolderId && MOVE_ACTIONS.has(req.action)) {
+      // Conversation-wide moves never drag your Sent/Drafts copies (or virtual Gmail folders) along.
+      expanded = expanded.filter((r) => !['sent', 'drafts', 'all', 'flagged'].includes(r.special_use ?? ''));
+      if (req.action === 'not_spam') {
+        const junk = expanded.filter((r) => r.special_use === 'junk');
+        if (junk.length) expanded = junk;
+      } else if (req.action !== 'delete') {
+        const live = expanded.filter((r) => r.special_use !== 'trash' && r.special_use !== 'junk');
+        if (live.length) expanded = live;
+      } else {
+        // delete: act on what the user is looking at — prefer trash/junk copies if the thread lives there
+        const binned = expanded.filter((r) => r.special_use === 'trash' || r.special_use === 'junk');
+        const live = expanded.filter((r) => r.special_use !== 'trash' && r.special_use !== 'junk');
+        expanded = live.length ? live : binned;
+      }
+    }
+    for (const r of expanded) byId.set(r.id, r);
+  }
+  return [...byId.values()];
+}
+
+function groupBy<T, K>(items: T[], keyFn: (t: T) => K): Map<K, T[]> {
+  const m = new Map<K, T[]>();
+  for (const it of items) {
+    const k = keyFn(it);
+    const arr = m.get(k);
+    if (arr) arr.push(it);
+    else m.set(k, [it]);
+  }
+  return m;
+}
+
+function folderPathOf(userId: string, folderId: string): string {
+  const row = getFolderRow(userId, folderId);
+  if (!row) throw new HttpError(404, 'Folder not found');
+  return decodeFolder(userId, row).path;
+}
+
+async function withFolderLock<T>(client: ImapFlow, path: string, fn: () => Promise<T>): Promise<T> {
+  const lock = await client.getMailboxLock(path, { description: 'auramail action' });
+  try {
+    return await fn();
+  } finally {
+    lock.release();
+  }
+}
+
+function publishUpdates(userId: string, rows: { account_id: string }[], folderIds: Set<string>, messageIds: string[]) {
+  refreshFolderCounts([...folderIds]);
+  const countsChanged = folderIds.size > 0;
+  const folderAccounts = new Map<string, string[]>();
+  for (const fid of folderIds) {
+    const f = getFolderRow(userId, fid);
+    if (!f) continue;
+    folderAccounts.set(f.account_id, [...(folderAccounts.get(f.account_id) ?? []), fid]);
+  }
+  const accounts = new Set([...rows.map((r) => r.account_id), ...folderAccounts.keys()]);
+  for (const accountId of accounts) {
+    publish(userId, {
+      type: 'mail:updated',
+      accountId,
+      folderIds: folderAccounts.get(accountId) ?? [],
+      messageIds: messageIds.length <= 500 ? messageIds : undefined,
+    });
+    // Sidebar unread/total counters live on folders.
+    if (countsChanged) publish(userId, { type: 'folders:updated', accountId });
+  }
+}
+
+/* ───────────────────────── flag actions ───────────────────────── */
+
+async function applyFlags(userId: string, rows: TargetRow[], flag: '\\Seen' | '\\Flagged', add: boolean) {
+  const onServer = rows.filter((r) => r.uid != null);
+  for (const [accountId, accountRows] of groupBy(onServer, (r) => r.account_id)) {
+    await withImap(userId, accountId, async (client) => {
+      for (const [folderId, folderRows] of groupBy(accountRows, (r) => r.folder_id)) {
+        await withFolderLock(client, folderPathOf(userId, folderId), async () => {
+          const set = toSeqSet(folderRows.map((r) => r.uid!));
+          const ok = add ? await client.messageFlagsAdd(set, [flag], { uid: true }) : await client.messageFlagsRemove(set, [flag], { uid: true });
+          if (ok === false) throw new HttpError(502, 'The mail server rejected the flag change');
+        });
+      }
+    });
+  }
+  const column = flag === '\\Seen' ? 'seen' : 'flagged';
+  const stmt = db.prepare(`UPDATE messages SET ${column} = ? WHERE id = ? AND user_id = ?`);
+  tx(() => {
+    for (const r of rows) stmt.run(add ? 1 : 0, r.id, userId);
+  });
+  publishUpdates(userId, rows, new Set(rows.map((r) => r.folder_id)), rows.map((r) => r.id));
+}
+
+/* ───────────────────────── moves ───────────────────────── */
+
+async function resolveDestination(userId: string, accountId: string, action: string, client: ImapFlow): Promise<FolderRow> {
+  let row: FolderRow | null | undefined;
+  switch (action) {
+    case 'archive':
+      row = await ensureSpecialFolder(userId, accountId, 'archive', client);
+      if (!row) throw new HttpError(409, 'This account has no Archive folder and one could not be created');
+      return row;
+    case 'trash':
+    case 'delete':
+      row = await ensureSpecialFolder(userId, accountId, 'trash', client);
+      if (!row) throw new HttpError(409, 'This account has no Trash folder and one could not be created');
+      return row;
+    case 'spam':
+      row = await ensureSpecialFolder(userId, accountId, 'junk', client);
+      if (!row) throw new HttpError(409, 'This account has no Junk folder and one could not be created');
+      return row;
+    case 'not_spam':
+      row = await ensureSpecialFolder(userId, accountId, 'inbox', client, false);
+      if (!row) throw new HttpError(409, 'Inbox folder not found');
+      return row;
+    default:
+      throw new HttpError(400, `Unsupported action: ${action}`);
+  }
+}
+
+/** Move rows (same account) to `dest`, on the server first, then locally. Returns ids that were moved. */
+async function moveWithinAccount(userId: string, client: ImapFlow, rows: TargetRow[], dest: FolderRow, touched: Set<string>, resync: Set<string>) {
+  const destPath = decodeFolder(userId, dest).path;
+  touched.add(dest.id);
+  for (const [folderId, folderRows] of groupBy(rows, (r) => r.folder_id)) {
+    touched.add(folderId);
+    const onServer = folderRows.filter((r) => r.uid != null);
+    let uidMap: Map<number, number> | undefined;
+    if (onServer.length) {
+      await withFolderLock(client, folderPathOf(userId, folderId), async () => {
+        const res = await client.messageMove(toSeqSet(onServer.map((r) => r.uid!)), destPath, { uid: true });
+        if (!res) throw new HttpError(502, 'The mail server rejected the move');
+        uidMap = res.uidMap;
+      });
+    }
+    // Servers without UIDPLUS don't report COPYUID: locate the moved copies by Message-ID so local rows
+    // keep their identity (undo, open reading pane) instead of being dropped and re-downloaded.
+    const located = new Map<string, number>();
+    const unmapped = onServer.filter((r) => !uidMap?.get(r.uid!));
+    if (unmapped.length) {
+      try {
+        await withFolderLock(client, destPath, async () => {
+          const taken = new Set(
+            db.prepare<[string], { uid: number }>('SELECT uid FROM messages WHERE folder_id = ? AND uid IS NOT NULL').all(dest.id).map((x) => x.uid),
+          );
+          for (const r of unmapped) {
+            const full = getMessageRow(userId, r.id);
+            const mid = full ? decodeMeta(userId, full).messageId : null;
+            if (!mid) continue;
+            const hits = await client.search({ header: { 'message-id': mid } }, { uid: true });
+            const uid = Array.isArray(hits) ? hits.filter((u) => !taken.has(u)).sort((a, b) => b - a)[0] : undefined;
+            if (uid) {
+              located.set(r.id, uid);
+              taken.add(uid);
+            }
+          }
+        });
+      } catch (err) {
+        console.warn('[mail] could not locate moved messages', (err as Error).message);
+      }
+    }
+    const drop: string[] = [];
+    tx(() => {
+      for (const r of folderRows) {
+        if (r.uid == null) {
+          db.prepare('UPDATE messages SET folder_id = ?, account_id = ? WHERE id = ?').run(dest.id, dest.account_id, r.id);
+          continue;
+        }
+        const newUid = uidMap?.get(r.uid) ?? located.get(r.id);
+        if (!newUid) {
+          drop.push(r.id);
+          continue;
+        }
+        const clash = db.prepare('SELECT id FROM messages WHERE folder_id = ? AND uid = ?').get(dest.id, newUid) as { id: string } | undefined;
+        if (clash) drop.push(r.id);
+        else db.prepare('UPDATE messages SET folder_id = ?, uid = ? WHERE id = ?').run(dest.id, newUid, r.id);
+      }
+    });
+    if (drop.length) {
+      rememberVanished(dest.account_id, folderRows.filter((r) => drop.includes(r.id)));
+      deleteMessageRows(userId, drop);
+      resync.add(`${dest.account_id}\n${dest.id}`);
+    }
+  }
+}
+
+async function moveAcrossAccounts(userId: string, rows: TargetRow[], dest: FolderRow, touched: Set<string>, resync: Set<string>) {
+  const destPath = decodeFolder(userId, dest).path;
+  for (const r of rows) {
+    const source = await fetchMessageSource(userId, r.id);
+    await withImap(userId, dest.account_id, async (client) => {
+      const res = await client.append(destPath, source, r.seen ? ['\\Seen'] : [], new Date());
+      if (!res) throw new HttpError(502, 'The destination server rejected the message');
+    });
+    if (r.uid != null) {
+      await withImap(userId, r.account_id, (client) =>
+        withFolderLock(client, folderPathOf(userId, r.folder_id), async () => {
+          await client.messageDelete(String(r.uid), { uid: true });
+        }),
+      );
+    }
+    touched.add(r.folder_id);
+    touched.add(dest.id);
+    rememberVanished(dest.account_id, [r]);
+    deleteMessageRows(userId, [r.id]);
+    resync.add(`${dest.account_id}\n${dest.id}`);
+  }
+}
+
+async function permanentDelete(userId: string, rows: TargetRow[], touched: Set<string>) {
+  for (const [accountId, accountRows] of groupBy(rows.filter((r) => r.uid != null), (r) => r.account_id)) {
+    await withImap(userId, accountId, async (client) => {
+      for (const [folderId, folderRows] of groupBy(accountRows, (r) => r.folder_id)) {
+        await withFolderLock(client, folderPathOf(userId, folderId), async () => {
+          const ok = await client.messageDelete(toSeqSet(folderRows.map((r) => r.uid!)), { uid: true });
+          if (ok === false) throw new HttpError(502, 'The mail server rejected the delete');
+        });
+      }
+    });
+  }
+  for (const r of rows) touched.add(r.folder_id);
+  deleteMessageRows(
+    userId,
+    rows.map((r) => r.id),
+  );
+}
+
+/** Apply a user action (read/unread/flag/move/archive/trash/delete/spam/not_spam/categorize) locally AND on the IMAP server. */
+export async function applyMessageAction(userId: string, req: MessageActionRequest): Promise<{ affected: number }> {
+  if (req.action === 'categorize' && (!req.category || !CATEGORIES.includes(req.category))) throw new HttpError(400, 'A valid category is required');
+  let destForMove: FolderRow | undefined;
+  if (req.action === 'move') {
+    if (!req.folderId) throw new HttpError(400, 'folderId is required for move');
+    destForMove = getFolderRow(userId, req.folderId);
+    if (!destForMove) throw new HttpError(404, 'Destination folder not found');
+    if (!destForMove.selectable) throw new HttpError(400, 'That folder cannot hold messages');
+  }
+  let rows = resolveTargets(userId, req);
+  if (rows.length === 0) return { affected: 0 };
+  const original = rows.map((r) => ({ id: r.id, account_id: r.account_id }));
+
+  switch (req.action) {
+    case 'read':
+    case 'unread':
+      await applyFlags(userId, rows, '\\Seen', req.action === 'read');
+      return { affected: rows.length };
+    case 'flag':
+    case 'unflag':
+      await applyFlags(userId, rows, '\\Flagged', req.action === 'flag');
+      return { affected: rows.length };
+    case 'categorize': {
+      const stmt = db.prepare('UPDATE messages SET category = ? WHERE id = ? AND user_id = ?');
+      tx(() => {
+        for (const r of rows) stmt.run(req.category, r.id, userId);
+      });
+      publishUpdates(userId, rows, new Set(), rows.map((r) => r.id));
+      return { affected: rows.length };
+    }
+  }
+
+  const touched = new Set<string>();
+  const resync = new Set<string>();
+  let affected = 0;
+
+  if (req.action === 'spam' || req.action === 'not_spam') {
+    const isSpam = req.action === 'spam';
+    try {
+      await trainSpam(userId, rows.map((r) => r.id), isSpam);
+    } catch (err) {
+      console.warn('[mail] trainSpam failed', (err as Error).message);
+    }
+    const stmt = db.prepare('UPDATE messages SET is_spam = ?, spam_score = ? WHERE id = ?');
+    tx(() => {
+      for (const r of rows) stmt.run(isSpam ? 1 : 0, isSpam ? Math.max(r.spam_score, 1) : 0, r.id);
+    });
+    for (const r of rows) {
+      r.is_spam = isSpam ? 1 : 0;
+      touched.add(r.folder_id);
+    }
+  }
+
+  if (req.action === 'delete') {
+    const binned = rows.filter((r) => r.special_use === 'trash' || r.special_use === 'junk');
+    if (binned.length) {
+      await permanentDelete(userId, binned, touched);
+      affected += binned.length;
+    }
+    rows = rows.filter((r) => !binned.includes(r));
+  }
+
+  if (rows.length) {
+    if (destForMove) {
+      const same = rows.filter((r) => r.account_id === destForMove!.account_id && r.folder_id !== destForMove!.id);
+      const cross = rows.filter((r) => r.account_id !== destForMove!.account_id);
+      if (same.length) {
+        await withImap(userId, destForMove.account_id, (client) => moveWithinAccount(userId, client, same, destForMove!, touched, resync));
+      }
+      if (cross.length) await moveAcrossAccounts(userId, cross, destForMove, touched, resync);
+      affected += same.length + cross.length;
+    } else {
+      for (const [accountId, accountRows] of groupBy(rows, (r) => r.account_id)) {
+        await withImap(userId, accountId, async (client) => {
+          const dest = await resolveDestination(userId, accountId, req.action, client);
+          const toMove = accountRows.filter((r) => r.folder_id !== dest.id);
+          affected += accountRows.length;
+          if (toMove.length) await moveWithinAccount(userId, client, toMove, dest, touched, resync);
+        });
+      }
+    }
+  }
+
+  for (const entry of resync) {
+    const [accountId, folderId] = entry.split('\n');
+    await requestSync(userId, accountId, { folderId }).catch(() => {});
+  }
+  publishUpdates(userId, original, touched, original.map((r) => r.id));
+  return { affected };
+}
+
+/* ───────────────────────── source & attachments ───────────────────────── */
+
+/** Download the full RFC822 source of a stored message from IMAP. */
+export async function fetchMessageSource(userId: string, messageId: string): Promise<Buffer> {
+  const row = getMessageRow(userId, messageId);
+  if (!row) throw new HttpError(404, 'Message not found');
+  if (row.uid == null) {
+    const cached = readBlob(userId, 'src', messageId);
+    if (cached) return cached;
+    throw new HttpError(404, 'This message is not stored on the mail server yet');
+  }
+  const path = folderPathOf(userId, row.folder_id);
+  const uid = row.uid;
+  return withImap(userId, row.account_id, (client) =>
+    withFolderLock(client, path, async () => {
+      const msg = await client.fetchOne(String(uid), { uid: true, source: true }, { uid: true });
+      if (!msg || !msg.source) throw new HttpError(404, 'The message no longer exists on the mail server');
+      return msg.source;
+    }),
+  );
+}
+
+const inflight = new Map<string, Promise<ParsedMessage>>();
+
+async function parsedFromServer(userId: string, messageId: string): Promise<ParsedMessage> {
+  const k = `${userId}:${messageId}`;
+  let p = inflight.get(k);
+  if (!p) {
+    p = (async () => parseMessageSource(await fetchMessageSource(userId, messageId), userId))().finally(() => {
+      setTimeout(() => inflight.delete(k), 2_000).unref();
+    });
+    inflight.set(k, p);
+  }
+  return p;
+}
+
+const MAX_CACHE_ALL_BYTES = 50 * 1024 * 1024;
+
+function cacheAttachments(userId: string, messageId: string, parsed: ParsedMessage, onlyId?: string) {
+  const total = parsed.attachments.reduce((n, a) => n + (a.content?.length ?? 0), 0);
+  const stmt = db.prepare(
+    `INSERT INTO attachment_cache (id, user_id, message_id, attachment_id, size, has_blob, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)
+     ON CONFLICT(message_id, attachment_id) DO UPDATE SET has_blob = 1, size = excluded.size`,
+  );
+  parsed.meta.attachments.forEach((meta, i) => {
+    const att = parsed.attachments[i];
+    if (!att?.content) return;
+    if (onlyId && total > MAX_CACHE_ALL_BYTES && meta.id !== onlyId) return;
+    try {
+      writeBlob(userId, 'att', blobIdFor(messageId, meta.id), att.content);
+      stmt.run(blobIdFor(messageId, meta.id), userId, messageId, meta.id, att.content.length, Date.now());
+    } catch (err) {
+      console.warn('[mail] attachment cache write failed', (err as Error).message);
+    }
+  });
+}
+
+/** Binary content of one attachment (AttachmentMeta.id) of a stored message. Implementations may cache via crypto/blobs. */
+export async function getAttachmentContent(
+  userId: string,
+  messageId: string,
+  attachmentId: string,
+): Promise<{ content: Buffer; filename: string; contentType: string; size: number }> {
+  const row = getMessageRow(userId, messageId);
+  if (!row) throw new HttpError(404, 'Message not found');
+  const meta = decodeMeta(userId, row);
+  const known = meta.attachments.find((a) => a.id === attachmentId);
+  const cachedRow = db
+    .prepare<[string, string, string], { has_blob: number }>('SELECT has_blob FROM attachment_cache WHERE user_id = ? AND message_id = ? AND attachment_id = ?')
+    .get(userId, messageId, attachmentId);
+  if (cachedRow?.has_blob && known) {
+    try {
+      const content = readBlob(userId, 'att', blobIdFor(messageId, attachmentId));
+      if (content) return { content, filename: known.filename, contentType: known.contentType, size: content.length };
+    } catch (err) {
+      console.warn('[mail] attachment cache read failed', (err as Error).message);
+    }
+  }
+  const parsed = await parsedFromServer(userId, messageId);
+  const found = findAttachment(parsed, attachmentId);
+  if (!found) throw new HttpError(404, 'Attachment not found');
+  cacheAttachments(userId, messageId, parsed, attachmentId);
+  // Large messages were stored meta-only from BODYSTRUCTURE: refresh meta with the authoritative parse.
+  if (!row.body_enc || !known) {
+    const html = rewriteCidLinks(parsed.body.html, messageId, parsed.meta.attachments);
+    updateMessageBody(userId, messageId, { ...parsed.body, html }, { ...parsed.meta });
+  }
+  return {
+    content: found.att.content,
+    filename: found.meta.filename,
+    contentType: found.meta.contentType,
+    size: found.att.content.length,
+  };
+}
+
+/** Make sure a message has its body stored (fetches from IMAP on demand for large/meta-only rows). */
+export async function ensureMessageBody(userId: string, messageId: string): Promise<boolean> {
+  const row = getMessageRow(userId, messageId);
+  if (!row) throw new HttpError(404, 'Message not found');
+  if (row.body_enc) return false;
+  const parsed = await parsedFromServer(userId, messageId);
+  const html = rewriteCidLinks(parsed.body.html, messageId, parsed.meta.attachments);
+  updateMessageBody(userId, messageId, { ...parsed.body, html }, parsed.meta);
+  db.prepare('UPDATE messages SET has_attachments = ? WHERE id = ?').run(parsed.meta.attachments.some((a) => !a.inline) ? 1 : 0, messageId);
+  return true;
+}
+
+/* ───────────────────────── append ───────────────────────── */
+
+/**
+ * Append a raw RFC822 message to the account's special folder (e.g. 'sent') on the IMAP server,
+ * then store it locally (parsed, threaded, indexed) so it appears in conversations immediately.
+ * Returns null when the folder doesn't exist.
+ */
+export async function appendAndStore(
+  userId: string,
+  accountId: string,
+  special: SpecialUse,
+  raw: Buffer,
+  opts: { seen: boolean; isOutgoing: boolean; skipServerAppend?: boolean },
+): Promise<{ messageId: string; threadId: string; folderId: string } | null> {
+  if (!getAccountWithSecret(userId, accountId)) throw new HttpError(404, 'Account not found');
+  let folderPublic = findSpecialFolder(userId, accountId, special);
+  if (!folderPublic && !db.prepare('SELECT 1 FROM folders WHERE user_id = ? AND account_id = ? LIMIT 1').get(userId, accountId)) {
+    // Account not synced yet (e.g. sending right after linking): discover folders first.
+    if (!opts.skipServerAppend) await withImap(userId, accountId, (client) => syncFolders(userId, accountId, client)).catch(() => {});
+    folderPublic = findSpecialFolder(userId, accountId, special);
+  }
+  if (!folderPublic) return null;
+  const folder = getFolderRow(userId, folderPublic.id)!;
+  const parsed = await parseMessageSource(raw, userId);
+
+  const findExisting = () =>
+    parsed.meta.messageId
+      ? db
+          .prepare<[string, string, string], { id: string; thread_id: string }>(
+            'SELECT id, thread_id FROM messages WHERE user_id = ? AND folder_id = ? AND message_id_hash = ? LIMIT 1',
+          )
+          .get(userId, folder.id, hashMessageId(userId, parsed.meta.messageId))
+      : undefined;
+  const already = findExisting();
+  if (already) return { messageId: already.id, threadId: already.thread_id, folderId: folder.id };
+
+  let uid: number | null = null;
+  if (!opts.skipServerAppend) {
+    const flags = opts.seen ? ['\\Seen'] : [];
+    if (special === 'drafts') flags.push('\\Draft');
+    const res = await withImap(userId, accountId, (client) => client.append(folderPublic.path, raw, flags, parsed.date ? new Date(parsed.date) : new Date()));
+    if (!res) throw new HttpError(502, `Could not save the message to ${folderPublic.name}`);
+    uid = res.uid ?? null;
+    // A concurrent sync may have stored the server copy meanwhile.
+    const raced = findExisting();
+    if (raced) return { messageId: raced.id, threadId: raced.thread_id, folderId: folder.id };
+  }
+
+  const ins = insertMessage(userId, {
+    accountId,
+    folderId: folder.id,
+    uid,
+    date: parsed.date && parsed.date < Date.now() + 86_400_000 ? parsed.date : Date.now(),
+    size: raw.length,
+    seen: opts.seen,
+    flagged: false,
+    answered: false,
+    isDraft: special === 'drafts',
+    isOutgoing: opts.isOutgoing,
+    isSpam: false,
+    spamScore: 0,
+    category: 'primary',
+    isEncrypted: parsed.isEncrypted,
+    meta: parsed.meta,
+    body: parsed.body,
+  });
+  if (ins.inserted) {
+    const html = rewriteCidLinks(parsed.body.html, ins.id, parsed.meta.attachments);
+    if (html !== parsed.body.html) updateMessageBody(userId, ins.id, { ...parsed.body, html });
+    if (uid == null) {
+      // Not (yet) addressable on the server: keep the source and attachments locally.
+      try {
+        writeBlob(userId, 'src', ins.id, raw);
+      } catch (err) {
+        console.warn('[mail] source cache write failed', (err as Error).message);
+      }
+      if (parsed.attachments.length) cacheAttachments(userId, ins.id, parsed);
+    }
+    bus.emit('message:stored', {
+      userId,
+      accountId,
+      folderId: folder.id,
+      messageId: ins.id,
+      specialUse: special,
+      isOutgoing: opts.isOutgoing,
+      isNewArrival: false,
+      category: 'primary',
+      isSpam: false,
+      suppressNotification: true,
+    });
+    refreshFolderCounts([folder.id]);
+    publish(userId, { type: 'mail:updated', accountId, folderIds: [folder.id], messageIds: [ins.id] });
+  }
+  return { messageId: ins.id, threadId: ins.threadId, folderId: folder.id };
+}

@@ -1,0 +1,141 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { parse, route } from '../lib/http';
+import { uid } from '../auth/sessions';
+import {
+  ask,
+  checkWriting,
+  clearCache,
+  deleteConversation,
+  extractCalendarEvent,
+  generateDraft,
+  getAIStatus,
+  getConversation,
+  getSuggestions,
+  listConversations,
+  rewrite,
+  summarize,
+} from '../services/ai';
+import { requireMessage } from '../services/ai/context';
+
+/** OWNER: Agent C — AI endpoints (all processing is local to this server). */
+export const aiRouter = Router();
+
+const id = z.string().min(1).max(64);
+const tone = z.enum(['professional', 'friendly', 'concise', 'formal']);
+
+aiRouter.get(
+  '/status',
+  route(async (req, res) => {
+    res.json(await getAIStatus(uid(req)));
+  }),
+);
+
+const opt = <T extends z.ZodType>(schema: T) => schema.nullish().transform((v) => v ?? undefined);
+
+const draftSchema = z.object({
+  mode: z.enum(['new', 'reply', 'replyAll', 'forward']),
+  messageId: opt(id),
+  accountId: opt(id),
+  instruction: opt(z.string().max(4000)),
+  tone: opt(tone),
+  length: opt(z.enum(['short', 'medium', 'long'])),
+  attachmentIds: opt(z.array(z.string().min(1).max(256)).max(20)),
+  uploadIds: opt(z.array(id).max(20)),
+  currentDraft: opt(z.string().max(50_000)),
+});
+
+aiRouter.post(
+  '/draft',
+  route(async (req, res) => {
+    const body = parse(draftSchema, req.body);
+    if (body.mode !== 'new' && !body.messageId) body.mode = 'new';
+    res.json(await generateDraft(uid(req), body));
+  }),
+);
+
+aiRouter.post(
+  '/suggestions',
+  route(async (req, res) => {
+    const { messageId } = parse(z.object({ messageId: id }), req.body);
+    res.json(await getSuggestions(uid(req), messageId));
+  }),
+);
+
+aiRouter.post(
+  '/rewrite',
+  route(async (req, res) => {
+    const body = parse(
+      z.object({
+        text: z.string().max(100_000),
+        action: z.enum(['improve', 'shorten', 'expand', 'formal', 'friendly', 'fix_grammar', 'continue']),
+        html: z.boolean().optional(),
+      }),
+      req.body,
+    );
+    res.json(await rewrite(uid(req), body));
+  }),
+);
+
+aiRouter.post(
+  '/writing-check',
+  route(async (req, res) => {
+    const { text } = parse(z.object({ text: z.string().max(100_000) }), req.body);
+    res.json(checkWriting(uid(req), text));
+  }),
+);
+
+aiRouter.post(
+  '/summarize',
+  route(async (req, res) => {
+    const body = parse(z.object({ messageId: opt(id), threadId: opt(id) }).refine((v) => v.messageId || v.threadId, 'messageId or threadId is required'), req.body);
+    res.json(await summarize(uid(req), body));
+  }),
+);
+
+aiRouter.post(
+  '/ask',
+  route(async (req, res) => {
+    const body = parse(z.object({ question: z.string().min(1).max(2000), conversationId: id.nullish(), accountId: id.nullish() }), req.body);
+    res.json(await ask(uid(req), body));
+  }),
+);
+
+aiRouter.get(
+  '/conversations',
+  route(async (req, res) => {
+    res.json(listConversations(uid(req)));
+  }),
+);
+
+aiRouter.get(
+  '/conversations/:id',
+  route(async (req, res) => {
+    res.json(getConversation(uid(req), parse(id, req.params.id)));
+  }),
+);
+
+aiRouter.delete(
+  '/conversations/:id',
+  route(async (req, res) => {
+    deleteConversation(uid(req), parse(id, req.params.id));
+    res.json({ ok: true });
+  }),
+);
+
+aiRouter.post(
+  '/extract-event',
+  route(async (req, res) => {
+    const userId = uid(req);
+    const { messageId } = parse(z.object({ messageId: id }), req.body);
+    requireMessage(userId, messageId);
+    res.json({ event: await extractCalendarEvent(userId, messageId) });
+  }),
+);
+
+aiRouter.post(
+  '/cache/clear',
+  route(async (req, res) => {
+    res.json({ ok: true, removed: clearCache(uid(req)) });
+  }),
+);

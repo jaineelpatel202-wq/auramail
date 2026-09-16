@@ -1,0 +1,98 @@
+/*
+ * Chart tokens for Agent F pages (dashboard, contacts, status).
+ * Colors carry a job, not decoration:
+ *   --viz-received / --viz-sent  categorical pair, validated (CVD ΔE ≥ 25, normal ΔE ≥ 31, ≥ 3:1 on the glass surface) in both themes
+ *   --heat-1..5                  one-hue sequential ramp (blue), light → dark in light mode, dark → bright in dark mode
+ * Text never wears these colors; labels stay on text tokens (--text / --text-secondary / --text-tertiary).
+ */
+.viz {
+  --viz-received: #2a78d6;
+  --viz-sent: #d95926;
+  --viz-grid: rgba(15, 23, 42, 0.08);
+  --viz-cursor: rgba(15, 23, 42, 0.2);
+
+  --heat-1: #cde2fb;
+  --heat-1-ink: #0a0c10;
+  --heat-2: #9ec5f4;
+  --heat-2-ink: #0a0c10;
+  --heat-3: #6da7ec;
+  --heat-3-ink: #0a0c10;
+  --heat-4: #2a78d6;
+  --heat-4-ink: #ffffff;
+  --heat-5: #1c5cab;
+  --heat-5-ink: #ffffff;
+}
+
+.dark .viz {
+  --viz-received: #3987e5;
+  --viz-sent: #d95926;
+  --viz-grid: rgba(255, 255, 255, 0.08);
+  --viz-cursor: rgba(255, 255, 255, 0.24);
+
+  --heat-1: #15315a;
+  --heat-1-ink: #f6f7f9;
+  --heat-2: #184f95;
+  --heat-2-ink: #f6f7f9;
+  --heat-3: #256abf;
+  --heat-3-ink: #ffffff;
+  --heat-4: #3987e5;
+  --heat-4-ink: #07080c;
+  --heat-5: #86b6ef;
+  --heat-5-ink: #07080c;
+}
+
+.heat-0 {
+  background: var(--fill);
+  color: var(--text-tertiary);
+}
+.heat-1 { background: var(--heat-1); color: var(--heat-1-ink); }
+.heat-2 { background: var(--heat-2); color: var(--heat-2-ink); }
+.heat-3 { background: var(--heat-3); color: var(--heat-3-ink); }
+.heat-4 { background: var(--heat-4); color: var(--heat-4-ink); }
+.heat-5 { background: var(--heat-5); color: var(--heat-5-ink); }
+
+/* Recharts: keep focus outlines off the SVG wrapper (keyboard access is provided by the table view). */
+.viz .recharts-wrapper:focus,
+.viz .recharts-surface:focus {
+  outline: none;
+}
+
+/* Soft "depth" for 3D tiles — a deeper, colored-neutral shadow that grows on hover. */
+.depth-card {
+  transition: box-shadow 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.depth-card:hover {
+  box-shadow: var(--glass-shadow), var(--glass-highlight), 0 0 0 0.5px var(--glass-edge), 0 28px 50px -30px rgba(15, 23, 42, 0.35);
+}
+.dark .depth-card:hover {
+  box-shadow: var(--glass-shadow), var(--glass-highlight), 0 0 0 0.5px var(--glass-edge), 0 28px 50px -26px rgba(0, 0, 0, 0.85);
+}
+
+/* Status pulse ring (used by the status page and live indicators). */
+@keyframes am-pulse-ring {
+  0% { transform: scale(1); opacity: 0.55; }
+  80%, 100% { transform: scale(2.6); opacity: 0; }
+}
+.pulse-ring {
+  position: relative;
+}
+.pulse-ring::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: currentColor;
+  animation: am-pulse-ring 1.8s cubic-bezier(0.2, 0.7, 0.3, 1) infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pulse-ring::after { animation: none; opacity: 0; }
+}
+
+/* Indeterminate shimmer for sync progress without totals. */
+@keyframes am-shimmer {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(250%); }
+}
+.shimmer-bar {
+  animation: am-shimmer 1.4s ease-in-out infinite;
+}

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#eef2f8" />
+    <title>AuraMail</title>
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <script>
+      // Apply the last-used appearance before first paint (avoids a light/dark flash).
+      (function () {
+        try {
+          var a = JSON.parse(localStorage.getItem('am-appearance') || '{}');
+          var d = document.documentElement;
+          var mode = a.mode || 'light';
+          var dark = mode === 'dark' || (mode === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+          d.classList.toggle('dark', dark);
+          d.dataset.accent = a.accent || 'blue';
+          d.dataset.backdrop = a.backdrop || 'aurora';
+          d.dataset.glass = a.glass || 'standard';
+          d.dataset.density = a.density || 'comfortable';
+          d.dataset.font = a.fontSize || 'medium';
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

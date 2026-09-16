@@ -1,0 +1,92 @@
+import { useEffect } from 'react';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router';
+import { QueryClientProvider, useQueryClient } from '@tanstack/react-query';
+import { Toaster } from 'sonner';
+import { queryClient } from '@/lib/queryClient';
+import { setUnauthorizedHandler } from '@/lib/api';
+import { qk } from '@/lib/queryKeys';
+import { useAuth } from '@/lib/hooks';
+import { ConfirmProvider, Spinner } from '@/components/ui';
+import { AppShell } from '@/components/layout/AppShell';
+import { LoginPage, SetupPage } from '@/features/auth/AuthPages';
+import { MailPage } from '@/features/mail/MailPage';
+import { SearchPage } from '@/features/search/SearchPage';
+import { DashboardPage } from '@/features/dashboard/DashboardPage';
+import { ContactsPage } from '@/features/contacts/ContactsPage';
+import { AskPage } from '@/features/ask/AskPage';
+import { StatusPage } from '@/features/status/StatusPage';
+
+function AuthGate() {
+  const { data, isLoading } = useAuth();
+  const location = useLocation();
+  const qc = useQueryClient();
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => qc.invalidateQueries({ queryKey: qk.auth }));
+  }, [qc]);
+
+  if (isLoading || !data) {
+    return (
+      <div className="flex h-full items-center justify-center">
+        <Spinner size={28} />
+      </div>
+    );
+  }
+
+  if (data.setupRequired) {
+    return (
+      <Routes>
+        <Route path="/setup" element={<SetupPage />} />
+        <Route path="*" element={<Navigate to="/setup" replace />} />
+      </Routes>
+    );
+  }
+
+  if (!data.user) {
+    return (
+      <Routes>
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="*" element={<Navigate to="/login" replace state={{ from: location.pathname }} />} />
+      </Routes>
+    );
+  }
+
+  return (
+    <Routes>
+      <Route element={<AppShell />}>
+        <Route path="/mail/*" element={<MailPage />} />
+        <Route path="/search" element={<SearchPage />} />
+        <Route path="/dashboard" element={<DashboardPage />} />
+        <Route path="/contacts" element={<ContactsPage />} />
+        <Route path="/ask" element={<AskPage />} />
+        <Route path="/status" element={<StatusPage />} />
+      </Route>
+      <Route path="*" element={<Navigate to="/mail" replace />} />
+    </Routes>
+  );
+}
+
+export default function App() {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <BrowserRouter>
+        <ConfirmProvider>
+          <AuthGate />
+        </ConfirmProvider>
+      </BrowserRouter>
+      <Toaster
+        position="bottom-center"
+        gap={10}
+        toastOptions={{
+          classNames: {
+            toast: 'glass-strong !rounded-2xl !border-0 !text-fg !font-sans !shadow-xl',
+            title: '!text-fg !font-semibold',
+            description: '!text-fg-2',
+            actionButton: '!bg-accent !text-on-accent !rounded-lg !font-semibold',
+            cancelButton: '!bg-fill-active !text-fg !rounded-lg',
+          },
+        }}
+      />
+    </QueryClientProvider>
+  );
+}

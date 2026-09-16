@@ -1,0 +1,9 @@
+{
+  "name": "AuraMail",
+  "short_name": "AuraMail",
+  "start_url": "/mail",
+  "display": "standalone",
+  "background_color": "#eef2f8",
+  "theme_color": "#0A84FF",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

@@ -1,0 +1,51 @@
+import type { Request, Response } from 'express';
+import type { RealtimeEvent } from '@shared/types';
+
+/** Server-Sent Events hub. One user may have many open tabs. */
+
+const clients = new Map<string, Set<Response>>();
+
+export function sseHandler(req: Request, res: Response) {
+  const userId = req.user!.id;
+  res.set({
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  });
+  res.flushHeaders();
+  res.write('retry: 3000\n\n');
+
+  let set = clients.get(userId);
+  if (!set) clients.set(userId, (set = new Set()));
+  set.add(res);
+  write(res, { type: 'hello', at: Date.now() });
+
+  const heartbeat = setInterval(() => res.write(': ping\n\n'), 25_000);
+  req.on('close', () => {
+    clearInterval(heartbeat);
+    set!.delete(res);
+    if (set!.size === 0) clients.delete(userId);
+  });
+}
+
+function write(res: Response, event: RealtimeEvent) {
+  res.write(`event: message\ndata: ${JSON.stringify(event)}\n\n`);
+}
+
+/** Push an event to every open tab of a user. Safe to call from anywhere. */
+export function publish(userId: string, event: RealtimeEvent) {
+  const set = clients.get(userId);
+  if (!set) return;
+  for (const res of set) {
+    try {
+      write(res, event);
+    } catch {
+      set.delete(res);
+    }
+  }
+}
+
+export function isUserOnline(userId: string): boolean {
+  return (clients.get(userId)?.size ?? 0) > 0;
+}

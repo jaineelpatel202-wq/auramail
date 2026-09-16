@@ -1,0 +1,120 @@
+# AuraMail
+
+A self-hosted, multi-user, **AI-assisted unified inbox** for any IMAP/SMTP mailbox — Outlook-style layout, Apple-style glass design, private on-device AI, and encryption everywhere.
+
+## Highlights
+
+**Mail**
+- Link any number of IMAP/SMTP accounts (Gmail, Outlook/Microsoft 365, Yahoo, iCloud, Zoho, Fastmail, GMX or custom) — per user, fully isolated.
+- Unified inbox across all accounts, plus each account's own **folder tree** (nested folders exactly as on the server), like Outlook.
+- Message list on the left, **conversation view** on the right: replies you sent appear inside the thread, follow-ups are tagged in the inbox.
+- Real-time delivery via IMAP IDLE, **browser notifications** and **Web Push** (works with the tab closed).
+- Opening an email **does not mark it read** unless you enable it (Settings → Reading).
+- **Undo send**: outgoing mail is held for a configurable number of seconds so you can cancel.
+- Sent mail is saved to the account's real **Sent** folder on the server (skipped automatically for Gmail / Microsoft 365, which do it themselves).
+- Email **categories** (Primary, Work, Finance, Social, Promotions, Updates, Travel, Personal, Forums) and a learning **spam filter**.
+- **Automated filters** ("if sender is X → move to folder Y", mark read, flag, categorize…) applied during sync, or run on existing mail.
+- **Global search** across all accounts, one account or one folder, with operators: `from:` `to:` `subject:` `has:attachment` `is:unread` `is:flagged` `in:sent` `before:` `after:` `"exact phrase"`.
+- **Attachments preview** (PDF, images, Word, Excel/CSV, text) — and draft your reply side-by-side with the file.
+- **Multiple signatures per account**, including raw **HTML signatures**; insert any HTML code into a message and it renders.
+- **Contact book** built automatically from received and sent mail, filterable by domain and domain extension (.com, .io, .co.uk…).
+
+**Private AI** (runs locally — nothing is sent to cloud AI)
+- Draft replies (tone, length, instructions) that use the **content of attachments**.
+- **Reply suggestions learned from your previously sent emails.**
+- Writing suggestions (spelling, grammar, clarity, tone) and one-click rewrites.
+- Summaries, action items and **calendar event detection** ("Add to Google Calendar").
+- **Ask AI** page: ask questions about your mail ("when did I last hear from Priya?") and get answers with links to the source threads.
+- Built-in engine works out of the box; connect **Ollama** or any local OpenAI-compatible server (LM Studio) for richer output. Responses are cached (encrypted) to save tokens and time.
+
+**Dashboard & status**
+- Weekly overview across all accounts: received/sent trends, **emails received per sender**, sender × day heatmap, accounts, categories, domains — all filterable.
+- Live **status page** for every account's IMAP and SMTP connection (state, latency, errors, sync progress).
+
+**Security**
+- Every user's data is encrypted at rest with a per-user key (AES-256-GCM): messages, attachments, contacts, settings, AI cache, credentials.
+- Search uses a keyed blind index — no plaintext words are stored.
+- **OpenPGP end-to-end encryption**: generate/import keys, encrypt & sign outgoing mail, decrypt & verify incoming.
+- Admin creates login accounts for other users; each user has completely separate mail accounts and data.
+
+**Integrations**
+- Google Calendar + Drive, Microsoft Outlook Calendar + OneDrive (OAuth), Dropbox (token), `.ics` export.
+- "Add to Google/Outlook Calendar" links work with no setup at all.
+
+**Design**
+- Light theme by default, dark mode, 11 accent colors, 5 animated backdrops, adjustable glass intensity, density and font size.
+- High-contrast text tokens in both themes; email bodies render on a readable "paper" sheet.
+
+## Requirements
+
+- Node.js 22+
+- macOS, Linux or Windows
+
+## Quick start
+
+```bash
+npm install
+npm run dev
+```
+
+Open http://localhost:5173 — the first visit asks you to create the **administrator** account. Then link your mailboxes from **avatar menu → Settings → Linked accounts**.
+
+Most providers require an **app password** for IMAP/SMTP (Gmail, Outlook with MFA, Yahoo, iCloud, Fastmail) — the account wizard shows provider-specific hints.
+
+### Try it without a real mailbox
+
+```bash
+npm run dev:mail      # local IMAP/SMTP sandbox with sample mail
+```
+
+Link `alex@aura.test` (IMAP `127.0.0.1:1143`, SMTP `127.0.0.1:2525`) and/or `sam@aura.test` (IMAP `1144`, SMTP `2526`) with password `testpass`, choosing **Other IMAP/SMTP** and turning SSL/TLS **off**. Inject a new email to see live notifications:
+
+```bash
+curl -X POST 'http://127.0.0.1:2580/inject?to=alex'
+```
+
+### Production
+
+```bash
+npm start            # builds the web app and serves everything from http://localhost:4100
+```
+
+Set `PUBLIC_URL` (see `.env.example`) when serving behind a domain — required for OAuth redirects and push notification links. Web Push requires HTTPS (or `localhost`).
+
+## Configuration
+
+Copy `.env.example` to `.env`. Key settings:
+
+| Variable | Purpose |
+|---|---|
+| `PORT`, `HOST` | API/server bind (default `127.0.0.1:4100`) |
+| `PUBLIC_URL` | Public URL of the web app |
+| `AURAMAIL_DATA_DIR` | Location of the encrypted database, attachment cache and master key |
+| `AURAMAIL_MASTER_KEY` | Optional 32-byte base64 master key (otherwise generated in the data dir) |
+| `GOOGLE_CLIENT_ID/SECRET`, `MICROSOFT_CLIENT_ID/SECRET/TENANT` | Optional OAuth clients (can also be set by an admin in Settings) |
+
+> **Back up the master key** (`server/data/master.key` or your env var). Without it the encrypted data cannot be recovered.
+
+### Local AI (optional)
+
+```bash
+brew install ollama        # or see https://ollama.com
+ollama pull llama3.2:3b
+```
+
+Then Settings → Private AI → Ollama.
+
+## Administration
+
+- Create users: Settings → Users (admins only).
+- Reset a password from the terminal: `npm run admin:reset-password -- user@example.com NewPassw0rd`
+- Flush data (mail cache, AI data, contacts, notifications or everything): Settings → Data management.
+
+## Project structure
+
+```
+shared/types.ts      API & realtime contract shared by server and client
+server/              Express 5 API, IMAP/SMTP engine, AI, encryption (TypeScript via tsx)
+client/              React 19 + Vite + Tailwind CSS 4 web app
+docs/ARCHITECTURE.md Architecture, security model and API reference
+```

@@ -1,0 +1,152 @@
+/**
+ * OWNER: Agent A — small per-account pool of exclusive IMAP worker connections.
+ */
+import type { ImapFlow } from 'imapflow';
+import { HttpError } from '../../lib/http';
+import { getAccountWithSecret } from '../accounts';
+import { connectImap, createImapClient, safeClose, safeLogout } from './clients';
+import { friendlyError } from './util';
+
+const IDLE_CLOSE_MS = 90_000;
+const WAIT_TIMEOUT_MS = 120_000;
+
+interface Waiter {
+  resolve: (c: ImapFlow) => void;
+  reject: (e: Error) => void;
+  timer: NodeJS.Timeout;
+}
+
+export class ImapPool {
+  private idle: { client: ImapFlow; timer: NodeJS.Timeout }[] = [];
+  private busy = new Set<ImapFlow>();
+  private waiters: Waiter[] = [];
+  private creating = 0;
+  private closed = false;
+
+  constructor(
+    readonly userId: string,
+    readonly accountId: string,
+    private readonly max = 2,
+  ) {}
+
+  get size() {
+    return this.idle.length + this.busy.size + this.creating;
+  }
+
+  private async open(): Promise<ImapFlow> {
+    const account = getAccountWithSecret(this.userId, this.accountId);
+    if (!account) throw new HttpError(404, 'Account not found');
+    const ep = account.secret.imap;
+    const client = createImapClient(ep, { disableAutoIdle: true });
+    try {
+      await connectImap(client);
+    } catch (err) {
+      throw new HttpError(502, `Could not connect to ${account.email}: ${friendlyError(err, ep, 'imap')}`);
+    }
+    return client;
+  }
+
+  async lease(): Promise<ImapFlow> {
+    if (this.closed) throw new HttpError(503, 'Account connection is shutting down');
+    while (this.idle.length) {
+      const entry = this.idle.pop()!;
+      clearTimeout(entry.timer);
+      if (entry.client.usable) {
+        this.busy.add(entry.client);
+        return entry.client;
+      }
+      safeClose(entry.client);
+    }
+    if (this.busy.size + this.creating < this.max) {
+      this.creating++;
+      try {
+        const client = await this.open();
+        if (this.closed) {
+          void safeLogout(client);
+          throw new HttpError(503, 'Account connection is shutting down');
+        }
+        this.busy.add(client);
+        return client;
+      } finally {
+        this.creating--;
+      }
+    }
+    return new Promise<ImapFlow>((resolve, reject) => {
+      const waiter: Waiter = {
+        resolve,
+        reject,
+        timer: setTimeout(() => {
+          this.waiters = this.waiters.filter((w) => w !== waiter);
+          reject(new HttpError(503, 'Timed out waiting for a free mail server connection'));
+        }, WAIT_TIMEOUT_MS),
+      };
+      this.waiters.push(waiter);
+    });
+  }
+
+  release(client: ImapFlow) {
+    this.busy.delete(client);
+    if (this.closed || !client.usable) {
+      void safeLogout(client);
+      this.serveWaiterWithNewConnection();
+      return;
+    }
+    // Leave no mailbox selected state assumptions for the next user: they must take their own lock.
+    const waiter = this.waiters.shift();
+    if (waiter) {
+      clearTimeout(waiter.timer);
+      this.busy.add(client);
+      waiter.resolve(client);
+      return;
+    }
+    const timer = setTimeout(() => {
+      this.idle = this.idle.filter((e) => e.client !== client);
+      void safeLogout(client);
+    }, IDLE_CLOSE_MS);
+    timer.unref();
+    this.idle.push({ client, timer });
+  }
+
+  private serveWaiterWithNewConnection() {
+    if (this.closed || !this.waiters.length || this.busy.size + this.creating >= this.max) return;
+    const waiter = this.waiters.shift()!;
+    clearTimeout(waiter.timer);
+    this.creating++;
+    this.open()
+      .then((client) => {
+        this.busy.add(client);
+        waiter.resolve(client);
+      })
+      .catch((err) => waiter.reject(err))
+      .finally(() => {
+        this.creating--;
+      });
+  }
+
+  async use<T>(fn: (client: ImapFlow) => Promise<T>): Promise<T> {
+    const client = await this.lease();
+    try {
+      return await fn(client);
+    } finally {
+      this.release(client);
+    }
+  }
+
+  async close() {
+    this.closed = true;
+    for (const w of this.waiters) {
+      clearTimeout(w.timer);
+      w.reject(new HttpError(503, 'Account connection closed'));
+    }
+    this.waiters = [];
+    const idle = this.idle;
+    this.idle = [];
+    await Promise.all(
+      idle.map(async (e) => {
+        clearTimeout(e.timer);
+        await safeLogout(e.client);
+      }),
+    );
+    // busy clients are logged out when released
+  }
+}

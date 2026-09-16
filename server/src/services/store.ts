@@ -1,0 +1,443 @@
+/**
+ * Shared data-access primitives for folders & messages.
+ * Owned by the lead — all modules read/write mail rows through here so encryption & hashing stay consistent.
+ */
+import type {
+  Address,
+  AttachmentMeta,
+  Folder,
+  MailCategory,
+  MessageDetail,
+  MessageSummary,
+  PgpState,
+  SpecialUse,
+  ThreadDetail,
+} from '@shared/types';
+import { db, placeholders, tx } from '../db';
+import { blindHash, encryptJson, tryDecryptJson } from '../crypto/cipher';
+import { newId } from '../lib/ids';
+
+/* ───────────── Folders ───────────── */
+
+export interface FolderRow {
+  id: string;
+  user_id: string;
+  account_id: string;
+  path_hash: string;
+  data_enc: string;
+  parent_id: string | null;
+  special_use: SpecialUse | null;
+  depth: number;
+  sort_order: number;
+  selectable: number;
+  uid_validity: string | null;
+  uid_next: number | null;
+  highest_modseq: string | null;
+  total_count: number;
+  unread_count: number;
+  last_synced_at: number | null;
+}
+
+export interface FolderData {
+  path: string;
+  name: string;
+  delimiter: string;
+}
+
+export function decodeFolder(userId: string, row: FolderRow): Folder {
+  const data = tryDecryptJson<FolderData>(userId, row.data_enc, { path: '?', name: '?', delimiter: '/' });
+  return {
+    id: row.id,
+    accountId: row.account_id,
+    name: data.name,
+    path: data.path,
+    delimiter: data.delimiter,
+    parentId: row.parent_id,
+    depth: row.depth,
+    specialUse: row.special_use,
+    unreadCount: row.unread_count,
+    totalCount: row.total_count,
+    selectable: !!row.selectable,
+  };
+}
+
+export function folderPathHash(userId: string, path: string) {
+  return blindHash(userId, path, 'folder');
+}
+
+export function listFolderRows(userId: string, accountId?: string): FolderRow[] {
+  return accountId
+    ? db.prepare<[string, string], FolderRow>('SELECT * FROM folders WHERE user_id = ? AND account_id = ? ORDER BY sort_order').all(userId, accountId)
+    : db.prepare<[string], FolderRow>('SELECT * FROM folders WHERE user_id = ? ORDER BY account_id, sort_order').all(userId);
+}
+
+export function listFolders(userId: string, accountId?: string): Folder[] {
+  return listFolderRows(userId, accountId).map((r) => decodeFolder(userId, r));
+}
+
+export function getFolderRow(userId: string, folderId: string): FolderRow | undefined {
+  return db.prepare<[string, string], FolderRow>('SELECT * FROM folders WHERE id = ? AND user_id = ?').get(folderId, userId);
+}
+
+export function getFolder(userId: string, folderId: string): Folder | null {
+  const row = getFolderRow(userId, folderId);
+  return row ? decodeFolder(userId, row) : null;
+}
+
+export function findFolderByPath(userId: string, accountId: string, path: string): FolderRow | undefined {
+  return db
+    .prepare<[string, string], FolderRow>('SELECT * FROM folders WHERE account_id = ? AND path_hash = ?')
+    .get(accountId, folderPathHash(userId, path));
+}
+
+export function findSpecialFolder(userId: string, accountId: string, special: SpecialUse): Folder | null {
+  const row = db
+    .prepare<[string, string, SpecialUse], FolderRow>('SELECT * FROM folders WHERE user_id = ? AND account_id = ? AND special_use = ? LIMIT 1')
+    .get(userId, accountId, special);
+  return row ? decodeFolder(userId, row) : null;
+}
+
+/** Recompute unread/total counters from stored messages (call after bulk flag/move changes). */
+export function refreshFolderCounts(folderIds: string[]) {
+  const stmt = db.prepare(
+    `UPDATE folders SET
+       total_count = (SELECT COUNT(*) FROM messages WHERE folder_id = folders.id),
+       unread_count = (SELECT COUNT(*) FROM messages WHERE folder_id = folders.id AND seen = 0)
+     WHERE id = ?`,
+  );
+  tx(() => {
+    for (const id of new Set(folderIds)) stmt.run(id);
+  });
+}
+
+/* ───────────── Messages ───────────── */
+
+export interface StoredMeta {
+  subject: string;
+  from: Address;
+  to: Address[];
+  cc: Address[];
+  bcc: Address[];
+  replyTo: Address[];
+  snippet: string;
+  messageId: string | null;
+  inReplyTo: string | null;
+  references: string[];
+  attachments: AttachmentMeta[];
+  /** Selected headers only (list-unsubscribe, authentication-results, x-mailer, …) lower-cased keys */
+  headers: Record<string, string>;
+  pgp?: { pgp: PgpState; signatureValid?: boolean; signedBy?: string };
+}
+
+export interface StoredBody {
+  html: string | null;
+  text: string | null;
+}
+
+export interface MessageRow {
+  id: string;
+  user_id: string;
+  account_id: string;
+  folder_id: string;
+  uid: number | null;
+  thread_id: string;
+  message_id_hash: string | null;
+  in_reply_to_hash: string | null;
+  subject_hash: string | null;
+  from_hash: string | null;
+  from_domain_hash: string | null;
+  date: number;
+  size: number;
+  seen: number;
+  flagged: number;
+  answered: number;
+  is_draft: number;
+  is_outgoing: number;
+  is_followup: number;
+  is_spam: number;
+  spam_score: number;
+  category: MailCategory;
+  has_attachments: number;
+  is_encrypted: number;
+  meta_enc: string;
+  body_enc: string | null;
+  created_at: number;
+}
+
+/** Columns needed for summaries (excludes the heavy body). */
+export const SUMMARY_COLUMNS =
+  'id, user_id, account_id, folder_id, uid, thread_id, message_id_hash, date, seen, flagged, answered, is_draft, is_outgoing, is_followup, is_spam, spam_score, category, has_attachments, is_encrypted, meta_enc';
+
+const EMPTY_META: StoredMeta = {
+  subject: '(unable to decrypt)',
+  from: { name: '', address: '' },
+  to: [],
+  cc: [],
+  bcc: [],
+  replyTo: [],
+  snippet: '',
+  messageId: null,
+  inReplyTo: null,
+  references: [],
+  attachments: [],
+  headers: {},
+};
+
+export function decodeMeta(userId: string, row: Pick<MessageRow, 'meta_enc'>): StoredMeta {
+  return tryDecryptJson<StoredMeta>(userId, row.meta_enc, EMPTY_META);
+}
+
+export function rowToSummary(userId: string, row: Omit<MessageRow, 'body_enc'> | MessageRow, meta?: StoredMeta): MessageSummary {
+  const m = meta ?? decodeMeta(userId, row);
+  return {
+    id: row.id,
+    accountId: row.account_id,
+    folderId: row.folder_id,
+    threadId: row.thread_id,
+    uid: row.uid,
+    subject: m.subject,
+    from: m.from,
+    to: m.to,
+    cc: m.cc,
+    snippet: m.snippet,
+    date: row.date,
+    seen: !!row.seen,
+    flagged: !!row.flagged,
+    answered: !!row.answered,
+    isDraft: !!row.is_draft,
+    isOutgoing: !!row.is_outgoing,
+    isFollowUp: !!row.is_followup,
+    isSpam: !!row.is_spam,
+    spamScore: row.spam_score,
+    category: row.category,
+    hasAttachments: !!row.has_attachments,
+    attachments: m.attachments.filter((a) => !a.inline),
+    isEncrypted: !!row.is_encrypted,
+  };
+}
+
+export function rowToDetail(userId: string, row: MessageRow): MessageDetail {
+  const meta = decodeMeta(userId, row);
+  const body = tryDecryptJson<StoredBody>(userId, row.body_enc, { html: null, text: null });
+  return {
+    ...rowToSummary(userId, row, meta),
+    attachments: meta.attachments,
+    bcc: meta.bcc,
+    replyTo: meta.replyTo,
+    messageId: meta.messageId,
+    inReplyTo: meta.inReplyTo,
+    references: meta.references,
+    html: body.html,
+    text: body.text,
+    headers: meta.headers,
+    security: meta.pgp ?? { pgp: row.is_encrypted ? 'encrypted' : 'none' },
+  };
+}
+
+export function getMessageRow(userId: string, messageId: string): MessageRow | undefined {
+  return db.prepare<[string, string], MessageRow>('SELECT * FROM messages WHERE id = ? AND user_id = ?').get(messageId, userId);
+}
+
+export function getMessageDetail(userId: string, messageId: string): MessageDetail | null {
+  const row = getMessageRow(userId, messageId);
+  return row ? rowToDetail(userId, row) : null;
+}
+
+/** Summaries for ids, preserving the order of `ids`. Unknown ids are skipped. */
+export function getMessageSummaries(userId: string, ids: string[]): MessageSummary[] {
+  if (ids.length === 0) return [];
+  const out = new Map<string, MessageSummary>();
+  for (let i = 0; i < ids.length; i += 500) {
+    const chunk = ids.slice(i, i + 500);
+    const rows = db
+      .prepare<string[], MessageRow>(`SELECT ${SUMMARY_COLUMNS} FROM messages WHERE user_id = ? AND id IN (${placeholders(chunk.length)})`)
+      .all(userId, ...chunk);
+    for (const r of rows) out.set(r.id, rowToSummary(userId, r));
+  }
+  return ids.map((id) => out.get(id)).filter((m): m is MessageSummary => !!m);
+}
+
+/**
+ * Whole conversation across every folder (Inbox, Sent, Archive…), oldest first.
+ * Duplicates of the same Message-ID (e.g. Gmail "All Mail" copies) are collapsed, preferring non-"all" folders.
+ */
+export function getThreadDetail(userId: string, threadId: string): ThreadDetail | null {
+  const rows = db
+    .prepare<[string, string], MessageRow & { special_use: SpecialUse | null }>(
+      `SELECT m.*, f.special_use FROM messages m JOIN folders f ON f.id = m.folder_id
+       WHERE m.user_id = ? AND m.thread_id = ? ORDER BY m.date ASC`,
+    )
+    .all(userId, threadId);
+  if (rows.length === 0) return null;
+  const byMsgId = new Map<string, MessageRow & { special_use: SpecialUse | null }>();
+  const unique: (MessageRow & { special_use: SpecialUse | null })[] = [];
+  for (const r of rows) {
+    if (!r.message_id_hash) {
+      unique.push(r);
+      continue;
+    }
+    const existing = byMsgId.get(r.message_id_hash);
+    if (!existing) {
+      byMsgId.set(r.message_id_hash, r);
+      unique.push(r);
+    } else if ((existing.special_use === 'all' || existing.special_use === 'trash') && r.special_use !== 'all') {
+      unique[unique.indexOf(existing)] = r;
+      byMsgId.set(r.message_id_hash, r);
+    }
+  }
+  const messages = unique.map((r) => rowToDetail(userId, r));
+  const subject = messages.find((m) => !m.isOutgoing)?.subject ?? messages[0].subject;
+  return { threadId, subject: normalizeSubject(subject) || subject, messages };
+}
+
+const REPLY_PREFIX = /^\s*((re|fw|fwd|aw|wg|sv|vs|antw|rif|r|tr|odp|ynt)\s*(\[\d+\])?\s*:\s*)+/i;
+
+export function hasReplyPrefix(subject: string): boolean {
+  return REPLY_PREFIX.test(subject);
+}
+
+export function normalizeSubject(subject: string): string {
+  return subject.replace(REPLY_PREFIX, '').replace(/\s+/g, ' ').trim();
+}
+
+export const normalizeMessageId = (id: string) => id.trim().replace(/^<|>$/g, '').toLowerCase();
+
+export const hashMessageId = (userId: string, messageId: string) => blindHash(userId, normalizeMessageId(messageId), 'msgid');
+export const hashAddress = (userId: string, address: string) => blindHash(userId, address.trim().toLowerCase(), 'addr');
+export const hashDomain = (userId: string, domain: string) => blindHash(userId, domain.trim().toLowerCase(), 'domain');
+export const domainOf = (address: string) => (address.split('@')[1] ?? '').trim().toLowerCase();
+
+/**
+ * Decide which conversation a message belongs to.
+ *  1. In-Reply-To / References match a stored Message-ID (or a stored message references this one)
+ *  2. Reply/forward-prefixed subject matching a message from the last 60 days
+ *  3. Otherwise a new thread
+ */
+export function resolveThread(userId: string, meta: Pick<StoredMeta, 'messageId' | 'inReplyTo' | 'references' | 'subject'>, date: number): { threadId: string; isFollowUp: boolean } {
+  const refs = [meta.inReplyTo, ...meta.references].filter((r): r is string => !!r).map((r) => hashMessageId(userId, r));
+  for (const h of refs.reverse()) {
+    const hit =
+      db.prepare<[string, string], { thread_id: string }>('SELECT thread_id FROM messages WHERE user_id = ? AND message_id_hash = ? LIMIT 1').get(userId, h) ??
+      db
+        .prepare<[string, string], { thread_id: string }>(
+          'SELECT m.thread_id FROM message_refs r JOIN messages m ON m.id = r.message_id WHERE r.user_id = ? AND r.ref_hash = ? LIMIT 1',
+        )
+        .get(userId, h);
+    if (hit) return { threadId: hit.thread_id, isFollowUp: true };
+  }
+  if (meta.messageId) {
+    const child = db
+      .prepare<[string, string], { thread_id: string }>(
+        'SELECT m.thread_id FROM message_refs r JOIN messages m ON m.id = r.message_id WHERE r.user_id = ? AND r.ref_hash = ? LIMIT 1',
+      )
+      .get(userId, hashMessageId(userId, meta.messageId));
+    if (child) return { threadId: child.thread_id, isFollowUp: false };
+  }
+  const normalized = normalizeSubject(meta.subject);
+  if (normalized.length >= 3 && (hasReplyPrefix(meta.subject) || refs.length > 0)) {
+    const hit = db
+      .prepare<[string, string, number, number], { thread_id: string }>(
+        'SELECT thread_id FROM messages WHERE user_id = ? AND subject_hash = ? AND date BETWEEN ? AND ? ORDER BY date DESC LIMIT 1',
+      )
+      .get(userId, blindHash(userId, normalized.toLowerCase(), 'subject'), date - 60 * 86_400_000, date + 86_400_000);
+    if (hit) return { threadId: hit.thread_id, isFollowUp: true };
+  }
+  return { threadId: newId(), isFollowUp: refs.length > 0 || hasReplyPrefix(meta.subject) };
+}
+
+export interface NewMessageInput {
+  accountId: string;
+  folderId: string;
+  uid: number | null;
+  date: number;
+  size: number;
+  seen: boolean;
+  flagged: boolean;
+  answered: boolean;
+  isDraft: boolean;
+  isOutgoing: boolean;
+  isSpam: boolean;
+  spamScore: number;
+  category: MailCategory;
+  isEncrypted: boolean;
+  meta: StoredMeta;
+  body: StoredBody | null;
+  /** Provide to skip automatic thread resolution */
+  thread?: { threadId: string; isFollowUp: boolean };
+}
+
+/**
+ * Insert a message (encrypting meta/body, computing blind hashes, threading, reference rows).
+ * Returns the new id, or the existing id when (folderId, uid) already exists.
+ */
+export function insertMessage(userId: string, input: NewMessageInput): { id: string; threadId: string; isFollowUp: boolean; inserted: boolean } {
+  if (input.uid != null) {
+    const existing = db
+      .prepare<[string, number], { id: string; thread_id: string; is_followup: number }>('SELECT id, thread_id, is_followup FROM messages WHERE folder_id = ? AND uid = ?')
+      .get(input.folderId, input.uid);
+    if (existing) return { id: existing.id, threadId: existing.thread_id, isFollowUp: !!existing.is_followup, inserted: false };
+  }
+  const m = input.meta;
+  const thread = input.thread ?? resolveThread(userId, m, input.date);
+  const id = newId();
+  const normalized = normalizeSubject(m.subject).toLowerCase();
+  const fromAddr = m.from.address.toLowerCase();
+  tx(() => {
+    db.prepare(
+      `INSERT INTO messages (id, user_id, account_id, folder_id, uid, thread_id, message_id_hash, in_reply_to_hash, subject_hash,
+         from_hash, from_domain_hash, date, size, seen, flagged, answered, is_draft, is_outgoing, is_followup, is_spam, spam_score,
+         category, has_attachments, is_encrypted, meta_enc, body_enc, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      id,
+      userId,
+      input.accountId,
+      input.folderId,
+      input.uid,
+      thread.threadId,
+      m.messageId ? hashMessageId(userId, m.messageId) : null,
+      m.inReplyTo ? hashMessageId(userId, m.inReplyTo) : null,
+      normalized ? blindHash(userId, normalized, 'subject') : null,
+      fromAddr ? hashAddress(userId, fromAddr) : null,
+      fromAddr ? hashDomain(userId, domainOf(fromAddr)) : null,
+      input.date,
+      input.size,
+      input.seen ? 1 : 0,
+      input.flagged ? 1 : 0,
+      input.answered ? 1 : 0,
+      input.isDraft ? 1 : 0,
+      input.isOutgoing ? 1 : 0,
+      thread.isFollowUp ? 1 : 0,
+      input.isSpam ? 1 : 0,
+      input.spamScore,
+      input.category,
+      m.attachments.some((a) => !a.inline) ? 1 : 0,
+      input.isEncrypted ? 1 : 0,
+      encryptJson(userId, m),
+      input.body ? encryptJson(userId, input.body) : null,
+      Date.now(),
+    );
+    const refStmt = db.prepare('INSERT OR IGNORE INTO message_refs (message_id, user_id, ref_hash) VALUES (?, ?, ?)');
+    for (const ref of new Set([m.inReplyTo, ...m.references].filter((r): r is string => !!r))) {
+      refStmt.run(id, userId, hashMessageId(userId, ref));
+    }
+  });
+  return { id, threadId: thread.threadId, isFollowUp: thread.isFollowUp, inserted: true };
+}
+
+export function updateMessageBody(userId: string, messageId: string, body: StoredBody, meta?: StoredMeta) {
+  if (meta) {
+    db.prepare('UPDATE messages SET body_enc = ?, meta_enc = ? WHERE id = ? AND user_id = ?').run(
+      encryptJson(userId, body),
+      encryptJson(userId, meta),
+      messageId,
+      userId,
+    );
+  } else {
+    db.prepare('UPDATE messages SET body_enc = ? WHERE id = ? AND user_id = ?').run(encryptJson(userId, body), messageId, userId);
+  }
+}
+
+export function updateMessageMeta(userId: string, messageId: string, meta: StoredMeta) {
+  db.prepare('UPDATE messages SET meta_enc = ? WHERE id = ? AND user_id = ?').run(encryptJson(userId, meta), messageId, userId);
+}

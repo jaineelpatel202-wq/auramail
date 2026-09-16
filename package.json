@@ -1,0 +1,25 @@
+{
+  "name": "auramail",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AuraMail — secure, AI-assisted unified inbox for multiple IMAP/SMTP accounts",
+  "workspaces": [
+    "server",
+    "client"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n api,web -c cyan,magenta \"npm:dev -w server\" \"npm:dev -w client\"",
+    "build": "npm run build -w client",
+    "start": "npm run build && npm run start -w server",
+    "typecheck": "npm run typecheck -w server && npm run typecheck -w client",
+    "admin:reset-password": "npm run reset-password -w server --",
+    "dev:mail": "npm run dev:mail -w server"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.4"
+  },
+  "allowScripts": {
+    "better-sqlite3@13.0.3": true,
+    "esbuild@0.28.2": true
+  }
+}

@@ -1,0 +1,232 @@
+/**
+ * OWNER: Agent A — message/thread list queries (unified, account, folder views) with cursor pagination.
+ */
+import type { Address, Folder, MessageListQuery, MessageSummary, Paginated, SpecialUse, ThreadSummary } from '@shared/types';
+import { db, placeholders } from '../../db';
+import { HttpError } from '../../lib/http';
+import { decodeFolder, decodeMeta, getFolderRow, rowToSummary, SUMMARY_COLUMNS, type FolderRow, type MessageRow, type StoredMeta } from '../store';
+import { decodeCursor, encodeCursor } from './util';
+
+const M_COLUMNS = SUMMARY_COLUMNS.split(',')
+  .map((c) => `m.${c.trim()}`)
+  .join(', ');
+
+/** Only SUMMARY_COLUMNS are selected; the remaining MessageRow fields are unused by rowToSummary. */
+type SummaryRow = Omit<MessageRow, 'body_enc'> & { special_use: SpecialUse | null };
+
+interface Scope {
+  where: string;
+  params: (string | number)[];
+  /** true when the scope itself is trash/junk (then whole-thread aggregates may include binned copies) */
+  binned: boolean;
+}
+
+const NOT_BINNED_OR_VIRTUAL = "(f.special_use IS NULL OR f.special_use NOT IN ('trash', 'junk', 'all', 'flagged'))";
+
+function buildScope(userId: string, q: MessageListQuery): Scope {
+  const clauses = ['m.user_id = ?'];
+  const params: (string | number)[] = [userId];
+  let binned = false;
+
+  if (q.view === 'folder') {
+    if (!q.folderId) throw new HttpError(400, 'folderId is required for view=folder');
+    const folder = getFolderRow(userId, q.folderId);
+    if (!folder) throw new HttpError(404, 'Folder not found');
+    clauses.push('m.folder_id = ?');
+    params.push(folder.id);
+    binned = folder.special_use === 'trash' || folder.special_use === 'junk';
+  } else {
+    if (q.view === 'account') {
+      if (!q.accountId) throw new HttpError(400, 'accountId is required for view=account');
+      const owns = db.prepare('SELECT 1 FROM accounts WHERE id = ? AND user_id = ?').get(q.accountId, userId);
+      if (!owns) throw new HttpError(404, 'Account not found');
+      clauses.push('m.account_id = ?');
+      params.push(q.accountId);
+    }
+    const mailbox = q.mailbox ?? 'inbox';
+    switch (mailbox) {
+      case 'inbox':
+      case 'sent':
+      case 'drafts':
+      case 'junk':
+      case 'archive':
+      case 'trash':
+        clauses.push('f.special_use = ?');
+        params.push(mailbox);
+        binned = mailbox === 'junk' || mailbox === 'trash';
+        break;
+      case 'flagged':
+        clauses.push('m.flagged = 1', NOT_BINNED_OR_VIRTUAL);
+        break;
+      case 'unread':
+        clauses.push('m.seen = 0', "f.special_use = 'inbox'");
+        break;
+      case 'all':
+        clauses.push(NOT_BINNED_OR_VIRTUAL);
+        break;
+    }
+  }
+  if (q.category) {
+    clauses.push('m.category = ?');
+    params.push(q.category);
+  }
+  if (q.unreadOnly) clauses.push('m.seen = 0');
+  return { where: clauses.join(' AND '), params, binned };
+}
+
+export function listMessageSummaries(userId: string, q: MessageListQuery): Paginated<MessageSummary> {
+  const scope = buildScope(userId, q);
+  const limit = Math.min(Math.max(q.limit ?? 50, 1), 200);
+  const cursor = decodeCursor<{ d: number; i: string }>(q.cursor);
+  let where = scope.where;
+  const params = [...scope.params];
+  if (cursor && typeof cursor.d === 'number' && typeof cursor.i === 'string') {
+    where += ' AND (m.date < ? OR (m.date = ? AND m.id < ?))';
+    params.push(cursor.d, cursor.d, cursor.i);
+  }
+  const rows = db
+    .prepare<(string | number)[], SummaryRow>(
+      `SELECT ${M_COLUMNS}, f.special_use FROM messages m JOIN folders f ON f.id = m.folder_id WHERE ${where} ORDER BY m.date DESC, m.id DESC LIMIT ?`,
+    )
+    .all(...params, limit + 1);
+  const page = rows.slice(0, limit);
+  const last = page[page.length - 1];
+  const result: Paginated<MessageSummary> = {
+    items: page.map((r) => rowToSummary(userId, r)),
+    nextCursor: rows.length > limit && last ? encodeCursor({ d: last.date, i: last.id }) : null,
+  };
+  if (!q.cursor) {
+    result.total = (db.prepare(`SELECT COUNT(*) AS n FROM messages m JOIN folders f ON f.id = m.folder_id WHERE ${scope.where}`).get(...scope.params) as { n: number }).n;
+  }
+  return result;
+}
+
+function participantsOf(entries: { row: SummaryRow; meta: StoredMeta }[]): Address[] {
+  const seen = new Set<string>();
+  const out: Address[] = [];
+  const add = (a: Address | undefined) => {
+    if (!a) return;
+    const k = (a.address || a.name).toLowerCase();
+    if (!k || seen.has(k)) return;
+    seen.add(k);
+    out.push({ name: a.name, address: a.address });
+  };
+  for (const e of entries) add(e.meta.from);
+  if (entries.every((e) => e.row.is_outgoing)) for (const e of entries) e.meta.to.forEach(add);
+  return out.slice(0, 10);
+}
+
+export function listThreadSummaries(userId: string, q: MessageListQuery): Paginated<ThreadSummary> {
+  const scope = buildScope(userId, q);
+  const limit = Math.min(Math.max(q.limit ?? 50, 1), 200);
+  const cursor = decodeCursor<{ d: number; t: string }>(q.cursor);
+  let having = '';
+  const params: (string | number)[] = [...scope.params];
+  if (cursor && typeof cursor.d === 'number' && typeof cursor.t === 'string') {
+    having = 'HAVING (last_date < ? OR (last_date = ? AND m.thread_id < ?))';
+    params.push(cursor.d, cursor.d, cursor.t);
+  }
+  const groups = db
+    .prepare<(string | number)[], { thread_id: string; last_date: number }>(
+      `SELECT m.thread_id AS thread_id, MAX(m.date) AS last_date
+       FROM messages m JOIN folders f ON f.id = m.folder_id
+       WHERE ${scope.where}
+       GROUP BY m.thread_id ${having}
+       ORDER BY last_date DESC, m.thread_id DESC
+       LIMIT ?`,
+    )
+    .all(...params, limit + 1);
+  const page = groups.slice(0, limit);
+  const threadIds = page.map((g) => g.thread_id);
+  const items: ThreadSummary[] = [];
+
+  if (threadIds.length) {
+    const inScope = db
+      .prepare<(string | number)[], SummaryRow>(
+        `SELECT ${M_COLUMNS}, f.special_use FROM messages m JOIN folders f ON f.id = m.folder_id
+         WHERE ${scope.where} AND m.thread_id IN (${placeholders(threadIds.length)})
+         ORDER BY m.date DESC, m.id DESC`,
+      )
+      .all(...scope.params, ...threadIds);
+    const whole = db
+      .prepare<string[], SummaryRow>(
+        `SELECT ${M_COLUMNS}, f.special_use FROM messages m JOIN folders f ON f.id = m.folder_id
+         WHERE m.user_id = ? AND m.thread_id IN (${placeholders(threadIds.length)})
+         ORDER BY m.date ASC, m.id ASC`,
+      )
+      .all(userId, ...threadIds);
+
+    const scopeByThread = new Map<string, SummaryRow[]>();
+    for (const r of inScope) scopeByThread.set(r.thread_id, [...(scopeByThread.get(r.thread_id) ?? []), r]);
+    const wholeByThread = new Map<string, SummaryRow[]>();
+    for (const r of whole) wholeByThread.set(r.thread_id, [...(wholeByThread.get(r.thread_id) ?? []), r]);
+    const metaCache = new Map<string, StoredMeta>();
+    const metaOf = (r: SummaryRow) => {
+      let m = metaCache.get(r.id);
+      if (!m) metaCache.set(r.id, (m = decodeMeta(userId, r)));
+      return m;
+    };
+
+    for (const g of page) {
+      const scoped = scopeByThread.get(g.thread_id) ?? [];
+      const latest = scoped[0];
+      if (!latest) continue;
+      const scopedIds = new Set(scoped.map((r) => r.id));
+      const candidates = (wholeByThread.get(g.thread_id) ?? []).filter(
+        (r) =>
+          scopedIds.has(r.id) ||
+          (r.special_use !== 'all' && r.special_use !== 'flagged' && (scope.binned || (r.special_use !== 'trash' && r.special_use !== 'junk'))),
+      );
+      // collapse copies of the same Message-ID (e.g. Starred duplicates), preferring the in-scope copy
+      const unique = new Map<string, SummaryRow>();
+      for (const r of candidates) {
+        const k = r.message_id_hash ?? r.id;
+        const existing = unique.get(k);
+        if (!existing || (!scopedIds.has(existing.id) && scopedIds.has(r.id))) unique.set(k, r);
+      }
+      const rows = [...unique.values()];
+      const entries = rows.map((row) => ({ row, meta: metaOf(row) }));
+      items.push({
+        threadId: g.thread_id,
+        latest: rowToSummary(userId, latest, metaOf(latest)),
+        messageCount: rows.length,
+        unreadCount: rows.filter((r) => !r.seen).length,
+        hasAttachments: rows.some((r) => !!r.has_attachments),
+        flagged: rows.some((r) => !!r.flagged),
+        participants: participantsOf(entries),
+        isFollowUp: scoped.some((r) => !!r.is_followup) || rows.length > 1,
+        hasOutgoing: rows.some((r) => !!r.is_outgoing),
+        accountIds: [...new Set(rows.map((r) => r.account_id))],
+        lastDate: g.last_date,
+      });
+    }
+  }
+
+  const last = page[page.length - 1];
+  const result: Paginated<ThreadSummary> = {
+    items,
+    nextCursor: groups.length > limit && last ? encodeCursor({ d: last.last_date, t: last.thread_id }) : null,
+  };
+  if (!q.cursor) {
+    result.total = (
+      db.prepare(`SELECT COUNT(DISTINCT m.thread_id) AS n FROM messages m JOIN folders f ON f.id = m.folder_id WHERE ${scope.where}`).get(...scope.params) as { n: number }
+    ).n;
+  }
+  return result;
+}
+
+/** Folders of the user, ordered by account order then folder tree order. */
+export function listOrderedFolders(userId: string, accountId?: string): Folder[] {
+  const rows = accountId
+    ? db
+        .prepare<[string, string], FolderRow>(
+          'SELECT f.* FROM folders f JOIN accounts a ON a.id = f.account_id WHERE f.user_id = ? AND f.account_id = ? ORDER BY f.sort_order',
+        )
+        .all(userId, accountId)
+    : db
+        .prepare<[string], FolderRow>(
+          'SELECT f.* FROM folders f JOIN accounts a ON a.id = f.account_id WHERE f.user_id = ? ORDER BY a.sort_order, a.created_at, f.sort_order',
+        )
+        .all(userId);
+  return rows.map((r) => decodeFolder(userId, r));
+}

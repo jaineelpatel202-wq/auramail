@@ -1,0 +1,156 @@
+import { Router, type Response } from 'express';
+import { z } from 'zod';
+import { HttpError, parse, route } from '../lib/http';
+import { requireAdmin, uid } from '../auth/sessions';
+import {
+  buildConsentUrl,
+  completeAuthorization,
+  connectDropbox,
+  deleteOAuthClientConfig,
+  disconnectIntegration,
+  getIntegrationsState,
+  getOAuthClientConfig,
+  GOOGLE_SCOPES,
+  MICROSOFT_SCOPES,
+  redirectUri,
+  setOAuthClientConfig,
+  verifyState,
+  type OAuthProvider,
+} from '../services/integrations';
+
+/** OWNER: Agent D (platform). Google / Microsoft OAuth, Dropbox token, integration state. */
+export const integrationsRouter = Router();
+
+integrationsRouter.get(
+  '/',
+  route((req, res) => {
+    res.json(getIntegrationsState(uid(req)));
+  }),
+);
+
+/** Where the browser lands after an OAuth round-trip (relative → same origin as the callback, i.e. PUBLIC_URL). */
+function finish(res: Response, provider: OAuthProvider, error?: string) {
+  const params = new URLSearchParams({ integration: provider, status: error ? 'error' : 'connected' });
+  if (error) params.set('message', error.slice(0, 300));
+  res.redirect(302, `/mail?${params.toString()}`);
+}
+
+for (const provider of ['google', 'microsoft'] as const) {
+  integrationsRouter.put(
+    `/${provider}/config`,
+    requireAdmin,
+    route((req, res) => {
+      const body = parse(
+        z.object({
+          clientId: z.string().trim().min(1).max(500),
+          clientSecret: z.string().trim().min(1).max(500),
+          tenant: z
+            .string()
+            .trim()
+            .max(100)
+            .regex(/^[A-Za-z0-9.-]*$/, 'Invalid tenant')
+            .optional(),
+        }),
+        req.body,
+      );
+      setOAuthClientConfig(provider, {
+        clientId: body.clientId,
+        clientSecret: body.clientSecret,
+        ...(provider === 'microsoft' && body.tenant ? { tenant: body.tenant } : {}),
+      });
+      res.json({ ok: true });
+    }),
+  );
+
+  /** Admin helper for the settings UI: which redirect URI to register with the provider (secret never returned). */
+  integrationsRouter.get(
+    `/${provider}/config`,
+    requireAdmin,
+    route((_req, res) => {
+      const cfg = getOAuthClientConfig(provider);
+      res.json({
+        configured: !!cfg,
+        clientId: cfg?.clientId ?? null,
+        ...(provider === 'microsoft' ? { tenant: cfg?.tenant ?? 'common' } : {}),
+        redirectUri: redirectUri(provider),
+        scopes: provider === 'google' ? GOOGLE_SCOPES : MICROSOFT_SCOPES,
+      });
+    }),
+  );
+
+  integrationsRouter.delete(
+    `/${provider}/config`,
+    requireAdmin,
+    route((_req, res) => {
+      deleteOAuthClientConfig(provider);
+      res.json({ ok: true });
+    }),
+  );
+
+  /** 302 to the provider's consent screen. `?format=json` returns `{ url }` instead (for fetch-based clients). */
+  integrationsRouter.get(
+    `/${provider}/connect`,
+    route((req, res) => {
+      const wantsJson = req.query.format === 'json';
+      try {
+        const url = buildConsentUrl(uid(req), provider);
+        if (wantsJson) res.json({ url });
+        else res.redirect(302, url);
+      } catch (err) {
+        if (wantsJson || !(err instanceof HttpError)) throw err;
+        finish(res, provider, err.message);
+      }
+    }),
+  );
+
+  integrationsRouter.get(
+    `/${provider}/callback`,
+    route(async (req, res) => {
+      const q = req.query as Record<string, unknown>;
+      const str = (v: unknown) => (typeof v === 'string' ? v : '');
+      try {
+        if (str(q.error)) {
+          const reason = str(q.error) === 'access_denied' ? 'Access was not granted' : str(q.error_description) || str(q.error);
+          // Still validate state so a forged request can't make us show arbitrary text for another flow.
+          if (str(q.state)) verifyState(str(q.state), uid(req), provider);
+          return finish(res, provider, reason);
+        }
+        const code = str(q.code);
+        const state = str(q.state);
+        if (!code || !state) throw new HttpError(400, 'Missing authorization code');
+        const verifier = verifyState(state, uid(req), provider);
+        await completeAuthorization(uid(req), provider, code, verifier);
+        finish(res, provider);
+      } catch (err) {
+        const message = err instanceof HttpError ? err.message : 'Connection failed';
+        if (!(err instanceof HttpError)) console.error(`[integrations] ${provider} callback failed`, err);
+        finish(res, provider, message);
+      }
+    }),
+  );
+
+  integrationsRouter.delete(
+    `/${provider}`,
+    route(async (req, res) => {
+      await disconnectIntegration(uid(req), provider);
+      res.json({ ok: true });
+    }),
+  );
+}
+
+integrationsRouter.put(
+  '/dropbox',
+  route(async (req, res) => {
+    const body = parse(z.object({ accessToken: z.string().trim().min(10).max(4000) }), req.body);
+    await connectDropbox(uid(req), body.accessToken);
+    res.json({ ok: true });
+  }),
+);
+
+integrationsRouter.delete(
+  '/dropbox',
+  route(async (req, res) => {
+    await disconnectIntegration(uid(req), 'dropbox');
+    res.json({ ok: true });
+  }),
+);

@@ -1,0 +1,333 @@
+import Database from 'better-sqlite3';
+import { config } from '../config';
+import { setWrappedDekLoader } from '../crypto/keys';
+
+/**
+ * SQLite (WAL) via better-sqlite3 — synchronous API.
+ *
+ * ENCRYPTION RULE: every column ending in `_enc` holds ciphertext from crypto/cipher.ts
+ * (user-owned rows use the owner's key; `users.profile_enc` and `app_config.value_enc` use the instance key).
+ * Plaintext columns are limited to ids, foreign keys, timestamps, counters, flags, enums and keyed hashes (`*_hash`).
+ */
+
+export const db = new Database(config.dbFile);
+db.pragma('journal_mode = WAL');
+db.pragma('foreign_keys = ON');
+db.pragma('synchronous = NORMAL');
+db.pragma('busy_timeout = 5000');
+
+const MIGRATIONS: string[] = [
+  /* v1 */ `
+  CREATE TABLE users (
+    id TEXT PRIMARY KEY,
+    login_hash TEXT NOT NULL UNIQUE,          -- instanceHash(lowercased email)
+    profile_enc TEXT NOT NULL,                -- instance-encrypted {name, email}
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('admin','user')),
+    wrapped_dek TEXT NOT NULL,
+    disabled INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    last_login_at INTEGER
+  );
+
+  CREATE TABLE sessions (
+    id TEXT PRIMARY KEY,                      -- sha256(token)
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    last_seen_at INTEGER NOT NULL
+  );
+  CREATE INDEX idx_sessions_user ON sessions(user_id);
+
+  CREATE TABLE user_settings (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    data_enc TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE app_config (
+    key TEXT PRIMARY KEY,
+    value_enc TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE accounts (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    email_hash TEXT NOT NULL,
+    data_enc TEXT NOT NULL,                   -- AccountSecret JSON (see services/accounts.ts)
+    color TEXT NOT NULL DEFAULT '#0A84FF',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    sync_enabled INTEGER NOT NULL DEFAULT 1,
+    sync_days INTEGER NOT NULL DEFAULT 90,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    last_sync_at INTEGER,
+    UNIQUE (user_id, email_hash)
+  );
+
+  CREATE TABLE folders (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    path_hash TEXT NOT NULL,
+    data_enc TEXT NOT NULL,                   -- {path, name, delimiter}
+    parent_id TEXT,
+    special_use TEXT,
+    depth INTEGER NOT NULL DEFAULT 0,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    selectable INTEGER NOT NULL DEFAULT 1,
+    uid_validity TEXT,
+    uid_next INTEGER,
+    highest_modseq TEXT,
+    total_count INTEGER NOT NULL DEFAULT 0,
+    unread_count INTEGER NOT NULL DEFAULT 0,
+    last_synced_at INTEGER,
+    UNIQUE (account_id, path_hash)
+  );
+  CREATE INDEX idx_folders_user ON folders(user_id, account_id);
+
+  CREATE TABLE messages (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    folder_id TEXT NOT NULL REFERENCES folders(id) ON DELETE CASCADE,
+    uid INTEGER,
+    thread_id TEXT NOT NULL,
+    message_id_hash TEXT,
+    in_reply_to_hash TEXT,
+    subject_hash TEXT,                        -- blindHash(normalized subject, 'subject')
+    from_hash TEXT,                           -- blindHash(lowercase address, 'addr')
+    from_domain_hash TEXT,                    -- blindHash(lowercase domain, 'domain')
+    date INTEGER NOT NULL,
+    size INTEGER NOT NULL DEFAULT 0,
+    seen INTEGER NOT NULL DEFAULT 0,
+    flagged INTEGER NOT NULL DEFAULT 0,
+    answered INTEGER NOT NULL DEFAULT 0,
+    is_draft INTEGER NOT NULL DEFAULT 0,
+    is_outgoing INTEGER NOT NULL DEFAULT 0,
+    is_followup INTEGER NOT NULL DEFAULT 0,
+    is_spam INTEGER NOT NULL DEFAULT 0,
+    spam_score REAL NOT NULL DEFAULT 0,
+    category TEXT NOT NULL DEFAULT 'primary',
+    has_attachments INTEGER NOT NULL DEFAULT 0,
+    is_encrypted INTEGER NOT NULL DEFAULT 0,
+    meta_enc TEXT NOT NULL,                   -- StoredMeta JSON
+    body_enc TEXT,                            -- StoredBody JSON
+    created_at INTEGER NOT NULL,
+    UNIQUE (folder_id, uid)
+  );
+  CREATE INDEX idx_messages_folder_date ON messages(folder_id, date DESC);
+  CREATE INDEX idx_messages_user_date ON messages(user_id, date DESC);
+  CREATE INDEX idx_messages_thread ON messages(user_id, thread_id, date);
+  CREATE INDEX idx_messages_msgid ON messages(user_id, message_id_hash);
+  CREATE INDEX idx_messages_subject ON messages(user_id, subject_hash, date);
+  CREATE INDEX idx_messages_from ON messages(user_id, from_hash, date);
+  CREATE INDEX idx_messages_account ON messages(account_id, date DESC);
+
+  CREATE TABLE message_refs (
+    message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL,
+    ref_hash TEXT NOT NULL,
+    PRIMARY KEY (message_id, ref_hash)
+  );
+  CREATE INDEX idx_message_refs_hash ON message_refs(user_id, ref_hash);
+
+  CREATE TABLE search_index (
+    user_id TEXT NOT NULL,
+    token BLOB NOT NULL,
+    message_id TEXT NOT NULL,
+    PRIMARY KEY (user_id, token, message_id)
+  ) WITHOUT ROWID;
+  CREATE INDEX idx_search_message ON search_index(message_id);
+  CREATE TRIGGER trg_messages_delete_search AFTER DELETE ON messages BEGIN
+    DELETE FROM search_index WHERE message_id = OLD.id;
+  END;
+
+  CREATE TABLE attachment_cache (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    attachment_id TEXT NOT NULL,
+    size INTEGER NOT NULL DEFAULT 0,
+    has_blob INTEGER NOT NULL DEFAULT 0,
+    text_enc TEXT,                            -- extracted text for AI
+    created_at INTEGER NOT NULL,
+    UNIQUE (message_id, attachment_id)
+  );
+
+  CREATE TABLE uploads (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    data_enc TEXT NOT NULL,                   -- {filename, contentType, size}
+    created_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE contacts (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    email_hash TEXT NOT NULL,
+    domain_hash TEXT,
+    data_enc TEXT NOT NULL,                   -- {email, name, domain, tld, notes, accountIds}
+    received_count INTEGER NOT NULL DEFAULT 0,
+    sent_count INTEGER NOT NULL DEFAULT 0,
+    first_seen_at INTEGER NOT NULL,
+    last_seen_at INTEGER NOT NULL,
+    is_favorite INTEGER NOT NULL DEFAULT 0,
+    source TEXT NOT NULL DEFAULT 'auto',
+    UNIQUE (user_id, email_hash)
+  );
+  CREATE INDEX idx_contacts_domain ON contacts(user_id, domain_hash);
+
+  CREATE TABLE signatures (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    account_id TEXT REFERENCES accounts(id) ON DELETE CASCADE,
+    data_enc TEXT NOT NULL,                   -- {name, html}
+    is_default_new INTEGER NOT NULL DEFAULT 0,
+    is_default_reply INTEGER NOT NULL DEFAULT 0,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE filters (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    account_id TEXT REFERENCES accounts(id) ON DELETE CASCADE,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    priority INTEGER NOT NULL DEFAULT 0,
+    data_enc TEXT NOT NULL,                   -- {name, matchType, conditions, actions, stopProcessing}
+    match_count INTEGER NOT NULL DEFAULT 0,
+    last_matched_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE outbox (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    status TEXT NOT NULL,
+    send_at INTEGER NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    payload_enc TEXT NOT NULL,                -- SendRequest + resolved metadata
+    error_enc TEXT,
+    sent_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX idx_outbox_due ON outbox(status, send_at);
+
+  CREATE TABLE drafts (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    account_id TEXT REFERENCES accounts(id) ON DELETE SET NULL,
+    data_enc TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE ai_cache (
+    user_id TEXT NOT NULL,
+    cache_key TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    value_enc TEXT NOT NULL,
+    hits INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    last_used_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, cache_key)
+  ) WITHOUT ROWID;
+
+  CREATE TABLE ai_profiles (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    scope TEXT NOT NULL DEFAULT '',           -- '' = all accounts, else account id
+    data_enc TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, scope)
+  );
+
+  CREATE TABLE ai_conversations (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    data_enc TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE spam_models (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    data_enc TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE notifications (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    type TEXT NOT NULL,
+    message_id TEXT,
+    is_read INTEGER NOT NULL DEFAULT 0,
+    data_enc TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX idx_notifications_user ON notifications(user_id, created_at DESC);
+
+  CREATE TABLE push_subscriptions (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    endpoint_hash TEXT NOT NULL UNIQUE,
+    data_enc TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    last_used_at INTEGER
+  );
+
+  CREATE TABLE integrations (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    provider TEXT NOT NULL,
+    data_enc TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, provider)
+  );
+
+  CREATE TABLE pgp_keys (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    account_id TEXT REFERENCES accounts(id) ON DELETE SET NULL,
+    email_hash TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('own','contact')),
+    fingerprint TEXT NOT NULL,
+    data_enc TEXT NOT NULL,                   -- {email, name, publicKey, privateKey?, passphrase?, algorithm, expiresAt}
+    created_at INTEGER NOT NULL,
+    UNIQUE (user_id, fingerprint)
+  );
+  CREATE INDEX idx_pgp_email ON pgp_keys(user_id, email_hash);
+  `,
+];
+
+export function migrate() {
+  const current = db.pragma('user_version', { simple: true }) as number;
+  for (let v = current; v < MIGRATIONS.length; v++) {
+    db.transaction(() => {
+      db.exec(MIGRATIONS[v]);
+      db.pragma(`user_version = ${v + 1}`);
+    })();
+    console.log(`[db] migrated to v${v + 1}`);
+  }
+}
+
+migrate();
+
+const dekStmt = db.prepare<[string], { wrapped_dek: string }>('SELECT wrapped_dek FROM users WHERE id = ?');
+setWrappedDekLoader((userId) => dekStmt.get(userId)?.wrapped_dek);
+
+/** Run fn inside a transaction (better-sqlite3 transactions are synchronous). */
+export function tx<T>(fn: () => T): T {
+  return db.transaction(fn)();
+}
+
+/** Build `?, ?, ?` placeholders for IN clauses. */
+export function placeholders(n: number): string {
+  return new Array(n).fill('?').join(', ');
+}

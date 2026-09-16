@@ -1,0 +1,54 @@
+import { useEffect } from 'react';
+import { Outlet, useLocation } from 'react-router';
+import { AnimatePresence, motion } from 'motion/react';
+import { Backdrop } from './Backdrop';
+import { NavRail } from './NavRail';
+import { TopBar } from './TopBar';
+import { ComposerHost } from '@/features/compose/ComposerHost';
+import { AdminSettingsModal } from '@/features/settings/AdminSettingsModal';
+import { NotificationsBridge } from '@/features/notifications/NotificationsBridge';
+import { connectRealtime } from '@/lib/realtime';
+import { useSettings } from '@/lib/hooks';
+import { applyAppearance } from '@/lib/theme';
+
+export function AppShell() {
+  const location = useLocation();
+  const { data: settings } = useSettings();
+
+  useEffect(() => {
+    connectRealtime();
+  }, []);
+
+  useEffect(() => {
+    if (settings) applyAppearance(settings.appearance);
+  }, [settings]);
+
+  const section = location.pathname.split('/')[1] || 'mail';
+
+  return (
+    <div className="relative h-full w-full">
+      <Backdrop />
+      <div className="relative z-[1] flex h-full w-full pane-gap p-3">
+        <NavRail />
+        <main className="flex min-w-0 flex-1 flex-col pane-gap">
+          <TopBar />
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={section}
+              className="flex min-h-0 flex-1 flex-col"
+              initial={{ opacity: 0, y: 10, scale: 0.995 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.22, ease: [0.2, 0.8, 0.2, 1] }}
+            >
+              <Outlet />
+            </motion.div>
+          </AnimatePresence>
+        </main>
+      </div>
+      <ComposerHost />
+      <AdminSettingsModal />
+      <NotificationsBridge />
+    </div>
+  );
+}

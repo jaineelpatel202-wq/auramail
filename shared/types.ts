@@ -1,0 +1,742 @@
+/**
+ * AuraMail shared API contract.
+ * Types only — imported by both server (`@shared/types`) and client (`@shared/types`).
+ * Every REST payload and realtime event shape lives here. Change with care: both sides depend on it.
+ */
+
+export type ID = string;
+/** Epoch milliseconds */
+export type Millis = number;
+
+/* ────────────────────────────── Auth & users ────────────────────────────── */
+
+export type Role = 'admin' | 'user';
+
+export interface User {
+  id: ID;
+  name: string;
+  email: string;
+  role: Role;
+  disabled: boolean;
+  createdAt: Millis;
+  lastLoginAt: Millis | null;
+}
+
+export interface AuthState {
+  setupRequired: boolean;
+  user: User | null;
+}
+
+export interface LoginRequest { email: string; password: string }
+export interface SetupRequest { name: string; email: string; password: string }
+export interface ChangePasswordRequest { currentPassword: string; newPassword: string }
+export interface UserInput { name: string; email: string; password: string; role: Role }
+export interface UserPatch { name?: string; email?: string; password?: string; role?: Role; disabled?: boolean }
+
+/* ────────────────────────────── Settings ────────────────────────────── */
+
+export type ThemeMode = 'light' | 'dark' | 'system';
+export type AccentColor =
+  | 'blue' | 'indigo' | 'violet' | 'pink' | 'rose' | 'orange' | 'amber' | 'emerald' | 'teal' | 'cyan' | 'graphite';
+export type Backdrop = 'aurora' | 'ocean' | 'sunset' | 'forest' | 'mono';
+
+export interface UserSettings {
+  appearance: {
+    mode: ThemeMode;
+    accent: AccentColor;
+    backdrop: Backdrop;
+    glass: 'subtle' | 'standard' | 'strong';
+    density: 'comfortable' | 'compact';
+    fontSize: 'small' | 'medium' | 'large';
+    reduceMotion: boolean;
+    /** 'paper' renders email bodies on a light sheet even in dark mode (always readable); 'adaptive' re-colors them */
+    emailBodyTheme: 'paper' | 'adaptive';
+  };
+  reading: {
+    /** Default false — opening an email does NOT mark it read */
+    markAsReadOnOpen: boolean;
+    markAsReadDelaySeconds: number;
+    conversationView: boolean;
+    showFollowUpTags: boolean;
+    blockRemoteImages: boolean;
+  };
+  sending: {
+    /** Seconds an outgoing email is held so it can be cancelled (0 = send immediately) */
+    undoSendSeconds: number;
+    defaultAccountId: ID | null;
+    defaultReply: 'reply' | 'replyAll';
+    encryptByDefault: boolean;
+  };
+  notifications: {
+    enabled: boolean;
+    push: boolean;
+    sound: boolean;
+    inboxOnly: boolean;
+    showPreview: boolean;
+    calendarSuggestions: boolean;
+  };
+  ai: {
+    provider: 'local' | 'ollama' | 'openai_compatible';
+    ollamaUrl: string;
+    ollamaModel: string;
+    compatibleUrl: string;
+    compatibleModel: string;
+    compatibleApiKey: string;
+    tone: 'professional' | 'friendly' | 'concise' | 'formal';
+    learnFromSent: boolean;
+    smartSuggestions: boolean;
+    writingAssist: boolean;
+    cacheResponses: boolean;
+    includeAttachments: boolean;
+  };
+  spam: {
+    enabled: boolean;
+    sensitivity: 'low' | 'medium' | 'high';
+    moveToJunk: boolean;
+  };
+  sync: {
+    initialDays: number;
+    pollMinutes: number;
+  };
+}
+
+export type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] };
+
+/* ────────────────────────────── Accounts & folders ────────────────────────────── */
+
+export interface ServerEndpoint {
+  host: string;
+  port: number;
+  /** true = implicit TLS (993/465); false = STARTTLS upgrade (143/587) */
+  secure: boolean;
+  user: string;
+}
+
+export interface ServerEndpointInput extends ServerEndpoint {
+  /** Write-only. Omit on update to keep the stored password. */
+  password?: string;
+}
+
+export type SaveToSentMode = 'auto' | 'always' | 'never';
+
+export interface Account {
+  id: ID;
+  email: string;
+  displayName: string;
+  color: string;
+  provider: string;
+  syncEnabled: boolean;
+  syncDays: number;
+  sortOrder: number;
+  saveCopyToSent: SaveToSentMode;
+  imap: ServerEndpoint;
+  smtp: ServerEndpoint;
+  createdAt: Millis;
+  lastSyncAt: Millis | null;
+}
+
+export interface AccountInput {
+  email: string;
+  displayName: string;
+  color?: string;
+  provider?: string;
+  syncEnabled?: boolean;
+  syncDays?: number;
+  saveCopyToSent?: SaveToSentMode;
+  imap: ServerEndpointInput;
+  smtp: ServerEndpointInput;
+}
+
+export type AccountPatch = Partial<Omit<AccountInput, 'imap' | 'smtp'>> & {
+  imap?: Partial<ServerEndpointInput>;
+  smtp?: Partial<ServerEndpointInput>;
+  sortOrder?: number;
+};
+
+export interface ProviderPreset {
+  id: string;
+  name: string;
+  imap: Omit<ServerEndpoint, 'user'>;
+  smtp: Omit<ServerEndpoint, 'user'>;
+  note?: string;
+}
+
+export interface ConnectionTestResult {
+  imap: { ok: boolean; error?: string; latencyMs?: number; folderCount?: number };
+  smtp: { ok: boolean; error?: string; latencyMs?: number };
+}
+
+export type SpecialUse = 'inbox' | 'sent' | 'drafts' | 'trash' | 'junk' | 'archive' | 'all' | 'flagged';
+
+export interface Folder {
+  id: ID;
+  accountId: ID;
+  name: string;
+  path: string;
+  delimiter: string;
+  parentId: ID | null;
+  depth: number;
+  specialUse: SpecialUse | null;
+  unreadCount: number;
+  totalCount: number;
+  selectable: boolean;
+}
+
+/* ────────────────────────────── Messages & threads ────────────────────────────── */
+
+export interface Address { name: string; address: string }
+
+export type MailCategory =
+  | 'primary' | 'work' | 'finance' | 'social' | 'promotions' | 'updates' | 'travel' | 'personal' | 'forums';
+
+export interface AttachmentMeta {
+  id: string;
+  filename: string;
+  contentType: string;
+  size: number;
+  contentId?: string;
+  inline: boolean;
+}
+
+export interface MessageSummary {
+  id: ID;
+  accountId: ID;
+  folderId: ID;
+  threadId: ID;
+  uid: number | null;
+  subject: string;
+  from: Address;
+  to: Address[];
+  cc: Address[];
+  snippet: string;
+  date: Millis;
+  seen: boolean;
+  flagged: boolean;
+  answered: boolean;
+  isDraft: boolean;
+  /** Sent by one of the user's own accounts */
+  isOutgoing: boolean;
+  /** Part of an existing conversation (reply / follow-up) */
+  isFollowUp: boolean;
+  isSpam: boolean;
+  spamScore: number;
+  category: MailCategory;
+  hasAttachments: boolean;
+  attachments: AttachmentMeta[];
+  isEncrypted: boolean;
+}
+
+export type PgpState = 'none' | 'encrypted' | 'decrypted' | 'signed' | 'failed';
+
+export interface MessageDetail extends MessageSummary {
+  bcc: Address[];
+  replyTo: Address[];
+  messageId: string | null;
+  inReplyTo: string | null;
+  references: string[];
+  /** Sanitized HTML (scripts/handlers stripped server-side; client sanitizes again) */
+  html: string | null;
+  text: string | null;
+  headers: Record<string, string>;
+  security: { pgp: PgpState; signatureValid?: boolean; signedBy?: string };
+}
+
+export interface ThreadSummary {
+  threadId: ID;
+  latest: MessageSummary;
+  messageCount: number;
+  unreadCount: number;
+  hasAttachments: boolean;
+  flagged: boolean;
+  participants: Address[];
+  isFollowUp: boolean;
+  /** Conversation contains at least one message sent by the user */
+  hasOutgoing: boolean;
+  accountIds: ID[];
+  lastDate: Millis;
+}
+
+export interface ThreadDetail {
+  threadId: ID;
+  subject: string;
+  /** Chronological (oldest first). Includes messages from Sent and every other folder. */
+  messages: MessageDetail[];
+}
+
+export type UnifiedMailbox = 'inbox' | 'sent' | 'drafts' | 'flagged' | 'unread' | 'junk' | 'archive' | 'trash' | 'all';
+
+/**
+ * GET /api/messages query:
+ *   view=unified&mailbox=inbox            (all accounts)
+ *   view=account&accountId=..&mailbox=inbox
+ *   view=folder&folderId=..
+ *   + category?, unreadOnly?, threaded? (default true), cursor?, limit? (default 50)
+ */
+export interface MessageListQuery {
+  view: 'unified' | 'account' | 'folder';
+  mailbox?: UnifiedMailbox;
+  accountId?: ID;
+  folderId?: ID;
+  category?: MailCategory;
+  unreadOnly?: boolean;
+  threaded?: boolean;
+  cursor?: string;
+  limit?: number;
+}
+
+export interface Paginated<T> {
+  items: T[];
+  nextCursor: string | null;
+  total?: number;
+}
+
+/** When threaded=true the list endpoint returns ThreadSummary items, otherwise MessageSummary items. */
+export type MessageListResponse = Paginated<ThreadSummary> | Paginated<MessageSummary>;
+
+export type MessageAction =
+  | 'read' | 'unread' | 'flag' | 'unflag' | 'archive' | 'trash' | 'delete' | 'spam' | 'not_spam' | 'move' | 'categorize';
+
+export interface MessageActionRequest {
+  messageIds?: ID[];
+  /** Convenience: applies to every message in these threads that is visible in `scopeFolderId` (or all if omitted) */
+  threadIds?: ID[];
+  scopeFolderId?: ID;
+  action: MessageAction;
+  folderId?: ID;
+  category?: MailCategory;
+}
+
+/* ────────────────────────────── Attachments ────────────────────────────── */
+
+export interface AttachmentPreview {
+  kind: 'image' | 'pdf' | 'html' | 'text' | 'table' | 'unsupported';
+  filename: string;
+  contentType: string;
+  size: number;
+  /** For kind=html (docx etc.) — sanitized */
+  html?: string;
+  /** For kind=text */
+  text?: string;
+  /** For kind=table (csv/xlsx) */
+  sheets?: { name: string; rows: string[][] }[];
+  truncated?: boolean;
+}
+
+/* ────────────────────────────── Compose & send ────────────────────────────── */
+
+export type ComposeMode = 'new' | 'reply' | 'replyAll' | 'forward';
+
+export type ComposeAttachmentRef =
+  | { kind: 'upload'; uploadId: ID }
+  | { kind: 'forward'; messageId: ID; attachmentId: string };
+
+export interface SendRequest {
+  accountId: ID;
+  to: Address[];
+  cc: Address[];
+  bcc: Address[];
+  subject: string;
+  html: string;
+  text?: string;
+  mode: ComposeMode;
+  /** The message being replied to / forwarded */
+  relatedMessageId?: ID | null;
+  attachments: ComposeAttachmentRef[];
+  encrypt?: boolean;
+  sign?: boolean;
+  draftId?: ID | null;
+}
+
+export interface SendResponse {
+  outboxId: ID;
+  sendAt: Millis;
+  undoSeconds: number;
+}
+
+export type OutboxStatus = 'queued' | 'sending' | 'sent' | 'failed' | 'cancelled';
+
+export interface OutboxItem {
+  id: ID;
+  accountId: ID;
+  status: OutboxStatus;
+  sendAt: Millis;
+  subject: string;
+  to: Address[];
+  error?: string;
+  createdAt: Millis;
+}
+
+export interface CancelSendResponse {
+  ok: boolean;
+  /** Returned so the composer can be reopened with the exact content */
+  request?: SendRequest;
+  reason?: string;
+}
+
+export interface UploadedFile { id: ID; filename: string; contentType: string; size: number }
+
+export interface Draft {
+  id: ID;
+  accountId: ID | null;
+  request: Partial<SendRequest>;
+  updatedAt: Millis;
+}
+
+/* ────────────────────────────── Signatures ────────────────────────────── */
+
+export interface Signature {
+  id: ID;
+  /** null = available for every account */
+  accountId: ID | null;
+  name: string;
+  /** Raw (sanitized) HTML — users may paste HTML code directly */
+  html: string;
+  isDefaultNew: boolean;
+  isDefaultReply: boolean;
+  createdAt: Millis;
+  updatedAt: Millis;
+}
+
+export type SignatureInput = Pick<Signature, 'accountId' | 'name' | 'html'> &
+  Partial<Pick<Signature, 'isDefaultNew' | 'isDefaultReply'>>;
+
+/* ────────────────────────────── Automated filters ────────────────────────────── */
+
+export type FilterField =
+  | 'from' | 'to' | 'cc' | 'any_recipient' | 'subject' | 'body' | 'sender_domain' | 'has_attachment';
+
+export type FilterOperator =
+  | 'contains' | 'not_contains' | 'equals' | 'starts_with' | 'ends_with' | 'matches_regex' | 'is_true' | 'is_false';
+
+export interface FilterCondition { field: FilterField; operator: FilterOperator; value: string }
+
+export type FilterAction =
+  | { type: 'move'; folderId: ID }
+  | { type: 'mark_read' }
+  | { type: 'flag' }
+  | { type: 'categorize'; category: MailCategory }
+  | { type: 'mark_spam' }
+  | { type: 'trash' }
+  | { type: 'no_notify' };
+
+export interface MailFilter {
+  id: ID;
+  name: string;
+  /** null = applies to every account */
+  accountId: ID | null;
+  enabled: boolean;
+  priority: number;
+  matchType: 'all' | 'any';
+  conditions: FilterCondition[];
+  actions: FilterAction[];
+  stopProcessing: boolean;
+  matchCount: number;
+  lastMatchedAt: Millis | null;
+  createdAt: Millis;
+  updatedAt: Millis;
+}
+
+export type FilterInput = Pick<MailFilter, 'name' | 'accountId' | 'matchType' | 'conditions' | 'actions'> &
+  Partial<Pick<MailFilter, 'enabled' | 'priority' | 'stopProcessing'>>;
+
+/* ────────────────────────────── Contacts ────────────────────────────── */
+
+export interface Contact {
+  id: ID;
+  email: string;
+  name: string;
+  /** e.g. "acme.co.uk" */
+  domain: string;
+  /** e.g. ".uk" / ".com" */
+  tld: string;
+  receivedCount: number;
+  sentCount: number;
+  firstSeenAt: Millis;
+  lastSeenAt: Millis;
+  isFavorite: boolean;
+  accountIds: ID[];
+  notes: string;
+  source: 'auto' | 'manual';
+}
+
+export interface ContactsResponse {
+  contacts: Contact[];
+  domains: { domain: string; count: number }[];
+  tlds: { tld: string; count: number }[];
+  total: number;
+}
+
+/* ────────────────────────────── Search ────────────────────────────── */
+
+export type SearchScope = 'all' | 'account' | 'folder';
+
+export interface SearchQuery {
+  q: string;
+  scope: SearchScope;
+  accountId?: ID;
+  folderId?: ID;
+  from?: string;
+  hasAttachment?: boolean;
+  unread?: boolean;
+  after?: string; // YYYY-MM-DD
+  before?: string; // YYYY-MM-DD
+  category?: MailCategory;
+  limit?: number;
+  cursor?: string;
+}
+
+export interface SearchResponse {
+  items: MessageSummary[];
+  total: number;
+  nextCursor: string | null;
+  tookMs: number;
+}
+
+/* ────────────────────────────── Dashboard ────────────────────────────── */
+
+/**
+ * GET /api/dashboard/overview?weekStart=YYYY-MM-DD&tzOffset=<minutes, Date#getTimezoneOffset()>
+ *     &accountId=&category=&sender=&domain=
+ */
+export interface DashboardOverview {
+  range: { start: Millis; end: Millis; label: string };
+  totals: { received: number; sent: number; unread: number; spam: number; withAttachments: number; followUps: number; accounts: number };
+  previousTotals: { received: number; sent: number };
+  byDay: { date: string; received: number; sent: number }[];
+  bySender: { address: string; name: string; domain: string; count: number; lastDate: Millis; accountIds: ID[] }[];
+  byDomain: { domain: string; count: number }[];
+  byAccount: { accountId: ID; email: string; displayName: string; color: string; received: number; sent: number; unread: number }[];
+  byCategory: { category: MailCategory; count: number }[];
+  /** Heatmap: top senders × 7 days (index 0 = weekStart) */
+  senderByDay: { address: string; name: string; counts: number[] }[];
+}
+
+/* ────────────────────────────── Live status ────────────────────────────── */
+
+export type ImapState = 'connected' | 'idle' | 'syncing' | 'connecting' | 'disconnected' | 'error' | 'disabled';
+export type SmtpState = 'ok' | 'error' | 'unknown' | 'checking';
+
+export interface AccountStatus {
+  accountId: ID;
+  email: string;
+  displayName: string;
+  color: string;
+  imap: {
+    state: ImapState;
+    host: string;
+    lastConnectedAt: Millis | null;
+    lastError: string | null;
+    latencyMs: number | null;
+    idleSupported: boolean;
+    lastEventAt: Millis | null;
+  };
+  smtp: {
+    state: SmtpState;
+    host: string;
+    lastCheckedAt: Millis | null;
+    lastError: string | null;
+    latencyMs: number | null;
+  };
+  sync: {
+    lastSyncAt: Millis | null;
+    nextSyncAt: Millis | null;
+    inProgress: boolean;
+    progress: { done: number; total: number; folder: string } | null;
+    messagesStored: number;
+    folderCount: number;
+  };
+}
+
+/* ────────────────────────────── AI ────────────────────────────── */
+
+export interface AIStatus {
+  provider: UserSettings['ai']['provider'];
+  available: boolean;
+  model: string;
+  ollamaDetected: boolean;
+  models: string[];
+  cacheEntries: number;
+  note?: string;
+}
+
+export interface AIDraftRequest {
+  mode: ComposeMode;
+  messageId?: ID;
+  accountId?: ID;
+  instruction?: string;
+  tone?: UserSettings['ai']['tone'];
+  length?: 'short' | 'medium' | 'long';
+  /** Attachment ids (of messageId) whose content should inform the draft */
+  attachmentIds?: string[];
+  /** Files the user attached to the draft */
+  uploadIds?: ID[];
+  currentDraft?: string;
+}
+
+export interface AIDraftResponse {
+  subject?: string;
+  html: string;
+  text: string;
+  provider: string;
+  cached: boolean;
+  usedAttachments: string[];
+}
+
+export interface ReplySuggestion {
+  id: string;
+  label: string;
+  text: string;
+  source: 'learned' | 'ai' | 'quick';
+  similarity?: number;
+  sourceMessageId?: ID;
+}
+
+export interface AISuggestionsResponse { suggestions: ReplySuggestion[]; cached: boolean }
+
+export type AIRewriteAction = 'improve' | 'shorten' | 'expand' | 'formal' | 'friendly' | 'fix_grammar' | 'continue';
+
+export interface AIRewriteRequest { text: string; action: AIRewriteAction; html?: boolean }
+export interface AIRewriteResponse { text: string; cached: boolean }
+
+export interface WritingSuggestion {
+  id: string;
+  kind: 'spelling' | 'grammar' | 'clarity' | 'tone' | 'style';
+  message: string;
+  original: string;
+  replacement: string;
+  start: number;
+  end: number;
+}
+
+export interface AISummary {
+  summary: string;
+  keyPoints: string[];
+  actionItems: string[];
+  cached: boolean;
+}
+
+export interface AskReference {
+  messageId: ID;
+  threadId: ID;
+  accountId: ID;
+  subject: string;
+  from: Address;
+  date: Millis;
+  snippet: string;
+}
+
+export interface AskRequest { question: string; conversationId?: ID | null; accountId?: ID | null }
+
+export interface AskResponse {
+  answer: string;
+  references: AskReference[];
+  conversationId: ID;
+  cached: boolean;
+  provider: string;
+}
+
+export interface AskConversation {
+  id: ID;
+  title: string;
+  messages: { role: 'user' | 'assistant'; content: string; references?: AskReference[]; createdAt: Millis }[];
+  updatedAt: Millis;
+}
+
+export interface CalendarEventDraft {
+  title: string;
+  /** ISO 8601 */
+  start: string;
+  end: string;
+  allDay: boolean;
+  location?: string;
+  description?: string;
+  sourceMessageId?: ID;
+}
+
+/* ────────────────────────────── Notifications, push, integrations ────────────────────────────── */
+
+export interface AppNotification {
+  id: ID;
+  type: 'new_mail' | 'calendar' | 'system' | 'send_failed';
+  title: string;
+  body: string;
+  messageId?: ID;
+  threadId?: ID;
+  accountId?: ID;
+  event?: CalendarEventDraft | null;
+  isRead: boolean;
+  createdAt: Millis;
+}
+
+export interface IntegrationsState {
+  google: { configured: boolean; connected: boolean; email?: string; scopes: string[] };
+  microsoft: { configured: boolean; connected: boolean; email?: string };
+  dropbox: { connected: boolean; email?: string };
+}
+
+export interface CloudFile {
+  id: string;
+  name: string;
+  size: number;
+  mimeType: string;
+  modifiedAt: Millis;
+  provider: 'google_drive' | 'dropbox' | 'onedrive';
+}
+
+export interface CreateCalendarEventResponse {
+  /** Created directly through the connected provider */
+  created: boolean;
+  htmlLink?: string;
+  /** Fallback that always works: opens a pre-filled "new event" page */
+  templateUrl: string;
+  /** Present when direct creation was attempted but failed (client should fall back to templateUrl) */
+  error?: string;
+}
+
+/* ────────────────────────────── Security (OpenPGP) ────────────────────────────── */
+
+export interface PgpKey {
+  id: ID;
+  kind: 'own' | 'contact';
+  email: string;
+  name: string;
+  fingerprint: string;
+  algorithm: string;
+  hasPrivate: boolean;
+  accountId: ID | null;
+  createdAt: Millis;
+  expiresAt: Millis | null;
+}
+
+/* ────────────────────────────── Data management ────────────────────────────── */
+
+export type FlushScope = 'everything' | 'mail' | 'ai' | 'contacts' | 'notifications';
+export interface FlushRequest { scope: FlushScope; confirm: 'FLUSH' }
+
+/* ────────────────────────────── Realtime (SSE: GET /api/events) ────────────────────────────── */
+
+export interface NewMailPreview {
+  messageId: ID;
+  threadId: ID;
+  accountId: ID;
+  folderId: ID;
+  from: Address;
+  subject: string;
+  snippet: string;
+  date: Millis;
+  isFollowUp: boolean;
+}
+
+export type RealtimeEvent =
+  | { type: 'hello'; at: Millis }
+  | { type: 'mail:new'; accountId: ID; folderId: ID; messages: NewMailPreview[] }
+  | { type: 'mail:updated'; accountId?: ID; folderIds?: ID[]; messageIds?: ID[] }
+  | { type: 'folders:updated'; accountId: ID }
+  | { type: 'accounts:updated' }
+  | { type: 'status:updated'; status: AccountStatus }
+  | { type: 'sync:progress'; accountId: ID; done: number; total: number; folder: string }
+  | { type: 'outbox:updated'; item: OutboxItem }
+  | { type: 'notification:new'; notification: AppNotification }
+  | { type: 'settings:updated'; settings: UserSettings };
+
+export interface ApiError { error: string; details?: unknown }
