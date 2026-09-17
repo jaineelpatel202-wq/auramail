@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "private": true,
   "description": "AuraMail — secure, AI-assisted unified inbox for multiple IMAP/SMTP accounts",
+  "engines": {
+    "node": ">=22"
+  },
   "workspaces": [
     "server",
     "client"

@@ -1,65 +1,74 @@
-# Deploying to a VPS
+# Deploying to Hostinger (web/cloud hosting)
 
-AuraMail runs on a single Linux server (tested target: Hostinger KVM VPS, Ubuntu 24.04). It keeps IMAP connections open, streams live updates and stores an encrypted database on disk, so use a VPS rather than managed/serverless Node hosting. 4 GB RAM is plenty; use 8 GB+ if you also run Ollama there.
+AuraMail runs as a **Node.js web app** on Hostinger Business or Cloud hosting. Hostinger pulls the repo from GitHub, installs, builds and restarts the app on every push to `main`.
 
-```
-GitHub (main) ──push──▶ GitHub Actions ──ssh──▶ VPS: auramail-deploy
-                                                 ├─ git pull (read-only deploy key)
-                                                 ├─ npm ci / build
-                                                 └─ systemctl restart auramail
-Browser ──https──▶ Nginx + Let's Encrypt ──▶ 127.0.0.1:4100 (systemd: auramail)
-```
+## Know the trade-off first
 
-| Path on the server | What it is |
+Hostinger runs Node.js apps **on demand**: after a while with no visitors the process is stopped, and the next visit starts it again. For AuraMail that means:
+
+- Mail syncs while the app is running. When you open it after a quiet spell it starts up and catches up. That first load takes a few seconds.
+- **No background sync or Web Push while it's asleep**, so you won't get notifications with the tab closed.
+- Ollama (local LLM) isn't available. The built-in AI engine works.
+
+If you need always-on sync and push notifications, use a VPS instead. The earlier VPS setup is in git history (commit `dfc8042`).
+
+## 1. Create the app in hPanel
+
+**Websites → Add Website → Node.js web app → Import Git repository → Connect with GitHub**, install the Hostinger GitHub App with access to `auramail`, pick the repo, and use these settings:
+
+| Setting | Value |
 |---|---|
-| `/opt/auramail` | The code (a clone of this repo) |
-| `/opt/auramail/.env` | Configuration (`PUBLIC_URL`, data dir, …) |
-| `/var/lib/auramail` | Encrypted database, attachments and **`master.key`** |
-| `/usr/local/bin/auramail-deploy` | Pull, build and restart. Run by GitHub Actions |
+| Framework preset | **Express** (or *Other*) |
+| Branch | `main` |
+| Node.js version | **22** |
+| Root directory | **`/`**. It may auto-detect `client` or `server` because this is a monorepo, so change it back |
+| Build command | `build` |
+| Output directory | *(leave empty)* |
+| Entry file | **`server/start.mjs`** |
 
-## 1. Point a domain at the server
+Use the free temporary domain for now. You can connect your own domain later.
 
-In hPanel, install **Ubuntu 24.04** on the VPS and note its IP. At your DNS provider add an **A record**, e.g. `mail` → the VPS IP.
+## 2. Environment variables
 
-## 2. Run the setup script
+Add these before the first deploy (or later under the site's **Environment variables**, then **Redeploy**):
 
-From this folder on your computer:
-
-```bash
-scp deploy/setup-server.sh root@YOUR_VPS_IP:
-ssh root@YOUR_VPS_IP
-bash setup-server.sh mail.yourdomain.com you@yourdomain.com
-```
-
-The script installs Node 22, Nginx and Certbot, opens the firewall, clones the repo, builds the app, starts it as a service and gets an HTTPS certificate. It stops twice for you:
-
-1. **Deploy key**: it prints a public key. Add it at *GitHub repo → Settings → Deploy keys* (read-only), then press Enter.
-2. **Let's Encrypt**: accept the terms when Certbot asks.
-
-It's safe to re-run if something fails part-way.
-
-## 3. Turn on auto-deploy
-
-At the end the script prints two values. Add them at *GitHub repo → Settings → Secrets and variables → Actions → New repository secret*:
-
-- `VPS_HOST`: the server IP
-- `VPS_SSH_KEY`: the private key block
-
-From then on every push to `main` deploys automatically (watch it in the **Actions** tab). You can also run it by hand from *Actions → Deploy → Run workflow*. That key can only run the deploy command. It can't open a shell.
-
-## 4. First login and backups
-
-- Open `https://mail.yourdomain.com` straight away and create the administrator account. The first visitor to a fresh install becomes admin.
-- **Back up `/var/lib/auramail/master.key` off the server.** Without it the data can't be decrypted. Enable Hostinger's VPS backups for the rest of `/var/lib/auramail`.
-
-## Day-to-day
+| Key | Value |
+|---|---|
+| `PUBLIC_URL` | `https://<your-temporary-domain>` (update it if you connect a real domain) |
+| `AURAMAIL_MASTER_KEY` | A 32-byte base64 key. Generate it on your computer (below) and **save it in your password manager** |
+| `VAPID_SUBJECT` | `mailto:you@example.com` (optional) |
 
 ```bash
-journalctl -u auramail -f             # logs
-systemctl restart auramail            # restart
-sudo -H -u deploy auramail-deploy     # deploy latest main by hand
-nano /opt/auramail/.env               # change config, then restart
+node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
 ```
 
-- **OAuth** (Google / Microsoft integrations): register `https://mail.yourdomain.com/api/integrations/google/callback` and `…/microsoft/callback` as redirect URIs.
-- **Sending times out?** The app connects out on 465/587 (SMTP) and 993 (IMAP). Ask Hostinger whether outbound mail ports are open on your VPS.
+Don't set these:
+
+- **`NODE_ENV`**: it makes `npm install` skip dev dependencies and the web build fails. `server/start.mjs` sets it at runtime.
+- **`PORT`**: Hostinger assigns it.
+
+Every message, password and setting is encrypted with the master key. Lose it and the data can't be recovered. Never change it after the first start.
+
+## 3. Deploy and create the admin
+
+Click **Deploy** and watch the build log. When it's live, **open the site straight away and create the administrator account**. The first visitor to a fresh install becomes admin. Then link your mailboxes under **avatar menu → Settings → Linked accounts**.
+
+From now on every push to `main` redeploys automatically. **Redeploy** in hPanel runs it by hand.
+
+## Where things live
+
+| | |
+|---|---|
+| App code | `~/domains/<domain>/hbuilds/current/nodejs`, replaced on every deploy |
+| Encrypted database and attachments | `~/auramail-data` (outside the deploy folder, so it survives redeploys) |
+
+`server/start.mjs` picks these defaults. Set `AURAMAIL_DATA_DIR` to override the data location.
+
+## Troubleshooting
+
+- **Build fails installing `better-sqlite3`**: the native SQLite module didn't install on Hostinger's build server. Copy the build log. The fix is switching to Node's built-in SQLite.
+- **Site doesn't respond after a successful build**: check **Runtime logs** for `[auramail] API listening on …`. If it's missing, the log shows why startup failed.
+- **Login doesn't stick**: `PUBLIC_URL` must be the exact `https://` address you're browsing.
+- **New mail only appears after a refresh**: Hostinger's proxy is buffering the live update stream. Everything else still works.
+- **Sending times out**: shared hosting may block outgoing SMTP ports (465/587). Ask Hostinger support whether outbound SMTP is allowed on your plan.
+- **Google/Microsoft integrations**: register `https://<domain>/api/integrations/google/callback` and `…/microsoft/callback` as OAuth redirect URIs.

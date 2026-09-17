@@ -81,7 +81,7 @@ npm start            # builds the web app and serves everything from http://loca
 
 Set `PUBLIC_URL` (see `.env.example`) when serving behind a domain — required for OAuth redirects and push notification links. Web Push requires HTTPS (or `localhost`).
 
-To host it on a VPS with HTTPS and auto-deploy from GitHub, see [docs/DEPLOY.md](docs/DEPLOY.md).
+To host it on Hostinger with auto-deploy from GitHub, see [docs/DEPLOY.md](docs/DEPLOY.md).
 
 ## Configuration
 
