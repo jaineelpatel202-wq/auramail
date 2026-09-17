@@ -4,6 +4,7 @@
 import crypto from 'node:crypto';
 import nodemailer from 'nodemailer';
 import { bus } from '../../lib/bus';
+import { resolvePublicHost } from '../../lib/netguard';
 import type { AccountWithSecret } from '../accounts';
 
 type Transporter = ReturnType<typeof nodemailer.createTransport>;
@@ -17,13 +18,15 @@ interface PoolEntry {
 const pools = new Map<string, PoolEntry>();
 const IDLE_CLOSE_MS = 5 * 60_000;
 
-function fingerprintOf(account: AccountWithSecret): string {
+function fingerprintOf(account: AccountWithSecret, address: string): string {
   const s = account.secret.smtp;
-  return crypto.createHash('sha256').update(JSON.stringify([s.host, s.port, s.secure, s.user, s.password])).digest('hex');
+  return crypto.createHash('sha256').update(JSON.stringify([s.host, address, s.port, s.secure, s.user, s.password])).digest('hex');
 }
 
-export function getTransport(account: AccountWithSecret): Transporter {
-  const fp = fingerprintOf(account);
+/** Connects to the vetted address of the SMTP host (private addresses refused in production — see lib/netguard). */
+export async function getTransport(account: AccountWithSecret): Promise<Transporter> {
+  const { address } = await resolvePublicHost(account.secret.smtp.host);
+  const fp = fingerprintOf(account, address);
   const existing = pools.get(account.id);
   if (existing && existing.fingerprint === fp) {
     existing.lastUsed = Date.now();
@@ -33,7 +36,7 @@ export function getTransport(account: AccountWithSecret): Transporter {
   const s = account.secret.smtp;
   const transport = nodemailer.createTransport({
     pool: true,
-    host: s.host,
+    host: address,
     port: s.port,
     secure: s.secure,
     auth: s.user ? { user: s.user, pass: s.password } : undefined,

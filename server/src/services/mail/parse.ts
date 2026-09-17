@@ -90,6 +90,16 @@ const COMMON_ATTRS = ['style', 'class', 'id', 'align', 'valign', 'width', 'heigh
 
 const BAD_CSS = /expression\s*\(|javascript\s*:|vbscript\s*:|behavior\s*:|-moz-binding|@import/gi;
 
+/** Remove legacy script vectors from CSS until none remain (a removal must not assemble a new one). */
+function scrubCss(css: string): string {
+  let prev: string;
+  do {
+    prev = css;
+    css = css.replace(BAD_CSS, '');
+  } while (css !== prev);
+  return css;
+}
+
 export function sanitizeEmailHtml(html: string): string {
   const clean = sanitizeHtml(html, {
     allowedTags: ALLOWED_TAGS,
@@ -128,17 +138,18 @@ export function sanitizeEmailHtml(html: string): string {
           next.target = '_blank';
           next.rel = 'noopener noreferrer nofollow';
         }
-        if (next.style) next.style = next.style.replace(BAD_CSS, '');
+        if (next.style) next.style = scrubCss(next.style);
         return { tagName, attribs: next };
       },
       '*': (tagName, attribs) => {
-        if (attribs.style) return { tagName, attribs: { ...attribs, style: attribs.style.replace(BAD_CSS, '') } };
+        if (attribs.style) return { tagName, attribs: { ...attribs, style: scrubCss(attribs.style) } };
         return { tagName, attribs };
       },
     },
   });
-  // <style> bodies are passed through raw by sanitize-html: scrub legacy script vectors from them too.
-  return clean.replace(/<style([^>]*)>([\s\S]*?)<\/style>/gi, (_m, attrs: string, css: string) => `<style${attrs}>${css.replace(BAD_CSS, '')}</style>`);
+  // <style> bodies are passed through raw by sanitize-html: scrub legacy script vectors from them too, and CSS-escape
+  // "<" so the text can never close the <style> element and turn into markup.
+  return clean.replace(/<style([^>]*)>([\s\S]*?)<\/style>/gi, (_m, attrs: string, css: string) => `<style${attrs}>${scrubCss(css).replace(/</g, '\\3c ')}</style>`);
 }
 
 export function htmlToPlain(html: string): string {

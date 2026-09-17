@@ -7,6 +7,7 @@ import './db';
 import { api } from './routes';
 import { csrfGuard, loadSession, purgeExpiredSessions } from './auth/sessions';
 import { errorMiddleware } from './lib/http';
+import { securityHeaders } from './lib/securityHeaders';
 import { startMailEngine, stopMailEngine } from './services/mail/engine';
 import { startOutbound } from './services/outbound';
 import { startContacts } from './services/contacts';
@@ -19,14 +20,7 @@ const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 'loopback');
 
-app.use((_req, res, next) => {
-  res.set({
-    'X-Content-Type-Options': 'nosniff',
-    'Referrer-Policy': 'same-origin',
-    'X-Frame-Options': 'SAMEORIGIN',
-  });
-  next();
-});
+app.use(securityHeaders());
 app.use(cookieParser());
 app.use(express.json({ limit: '30mb' }));
 app.use('/api', loadSession, csrfGuard, api);

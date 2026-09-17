@@ -2,7 +2,7 @@ import { Router } from 'express';
 import type { DeepPartial, UserSettings } from '@shared/types';
 import { route } from '../lib/http';
 import { uid } from '../auth/sessions';
-import { getSettings, updateSettings } from '../services/settings';
+import { assertSettingsPatchAllowed, getSettings, updateSettings } from '../services/settings';
 
 export const settingsRouter = Router();
 
@@ -16,6 +16,8 @@ settingsRouter.get(
 settingsRouter.put(
   '/',
   route((req, res) => {
-    res.json(updateSettings(uid(req), (req.body ?? {}) as DeepPartial<UserSettings>));
+    const patch = (req.body ?? {}) as DeepPartial<UserSettings>;
+    assertSettingsPatchAllowed(req.user!, patch);
+    res.json(updateSettings(uid(req), patch));
   }),
 );

@@ -93,6 +93,8 @@ Copy `.env.example` to `.env`. Key settings:
 | `PUBLIC_URL` | Public URL of the web app |
 | `AURAMAIL_DATA_DIR` | Location of the encrypted database, attachment cache and master key |
 | `AURAMAIL_MASTER_KEY` | Optional 32-byte base64 master key (otherwise generated in the data dir) |
+| `AURAMAIL_ALLOW_PRIVATE_HOSTS` | `1` lets production connect to mail servers on private/LAN addresses (blocked by default to prevent SSRF; always allowed in development) |
+| `AURAMAIL_DISABLE_BREACH_CHECK` | `1` skips the Have I Been Pwned breached-password check (e.g. on servers without outbound internet) |
 | `GOOGLE_CLIENT_ID/SECRET`, `MICROSOFT_CLIENT_ID/SECRET/TENANT` | Optional OAuth clients (can also be set by an admin in Settings) |
 
 > **Back up the master key** (`server/data/master.key` or your env var). Without it the encrypted data cannot be recovered.

@@ -135,6 +135,7 @@ export function friendlyError(raw: unknown, ep: EndpointHint, kind: 'imap' | 'sm
   const mentions = (re: RegExp) => re.test(text);
   const where = `${ep.host}:${ep.port}`;
   const label = kind === 'imap' ? 'IMAP' : 'SMTP';
+  if (err.code === 'EBLOCKEDHOST' && err.message) return err.message;
 
   if (err.authenticationFailed || has('AUTHENTICATIONFAILED', 'EAUTH') || mentions(/auth(entication)?\s*(failed|unsuccessful)|invalid credentials|login failed|username and password not accepted|535/i)) {
     return `Authentication failed — check the username and password (many providers require an app password).`;

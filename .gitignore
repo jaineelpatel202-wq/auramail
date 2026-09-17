@@ -4,3 +4,4 @@ server/data/
 *.log
 .env
 .DS_Store
+.gstack/

@@ -73,4 +73,5 @@ From now on every push to `main` redeploys automatically. **Redeploy** in hPanel
 - **Login doesn't stick**: `PUBLIC_URL` must be the exact `https://` address you're browsing.
 - **New mail only appears after a refresh**: Hostinger's proxy is buffering the live update stream. Everything else still works.
 - **Sending times out**: shared hosting may block outgoing SMTP ports (465/587). Ask Hostinger support whether outbound SMTP is allowed on your plan.
+- **"points to a private or internal network address"** when adding a mailbox: production refuses mail servers on private IPs so users can't probe the hosting network. If your mail server really is on a private network, add `AURAMAIL_ALLOW_PRIVATE_HOSTS=1`.
 - **Google/Microsoft integrations**: register `https://<domain>/api/integrations/google/callback` and `…/microsoft/callback` as OAuth redirect URIs.

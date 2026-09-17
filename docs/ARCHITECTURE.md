@@ -38,6 +38,10 @@ Typecheck: `npx tsc --noEmit -p server` and `npx tsc --noEmit -p client`.
 - Auth: session cookie `am_session` (httpOnly, SameSite=Lax). Mutating requests must send header `X-AuraMail: 1` (client `lib/api.ts` does this). `req.user` is set by `loadSession`; use `uid(req)` in handlers.
 - Account passwords never leave the server. `services/accounts.ts` → `getAccountWithSecret()` is server-only.
 - HTML from emails is sanitized server-side (`sanitize-html`) **and** client-side (DOMPurify) and rendered in a sandboxed iframe (no `allow-scripts`).
+- **Outbound connections to user-supplied hosts** go through `lib/netguard.ts`: production refuses private/loopback/link-local/metadata addresses and connects to the vetted IP (`pinEndpoint`, TLS verified against the original name). AI endpoints (`ai/providers/net.ts`) are private-only and admin-configured; push endpoints must belong to a browser push service.
+- **Credentials**: changing a saved account's server, port, TLS mode or username requires the password again (`mergeEndpoint`). Login attempts are counted before hashing (`auth/throttle.ts`), unknown emails verify against a dummy hash, and new passwords are checked against Have I Been Pwned (k-anonymity, fails open).
+- **Revocation**: password change / disable closes the user's SSE streams and deletes push subscriptions (browsers with a valid session re-register).
+- **Headers** (`lib/securityHeaders.ts`): CSP in production (inline theme script allowed by hash), HSTS over https, Permissions-Policy, nosniff, SAMEORIGIN framing.
 
 ## 4. Server layout & ownership
 

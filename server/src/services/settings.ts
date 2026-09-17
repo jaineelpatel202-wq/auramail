@@ -1,6 +1,7 @@
-import type { DeepPartial, FavoriteItem, UnifiedMailbox, UserSettings } from '@shared/types';
+import type { DeepPartial, FavoriteItem, UnifiedMailbox, User, UserSettings } from '@shared/types';
 import { db } from '../db';
 import { decryptJson, encryptJson } from '../crypto/cipher';
+import { HttpError } from '../lib/http';
 import { publish } from '../realtime/hub';
 
 export const DEFAULT_SETTINGS: UserSettings = {
@@ -116,6 +117,20 @@ export function getSettings(userId: string): UserSettings {
   settings.sidebar.favorites = sanitizeFavorites(settings.sidebar.favorites);
   cache.set(userId, settings);
   return settings;
+}
+
+/**
+ * AI server addresses make this server send requests into its own network, so only administrators may change them
+ * (other users can still pick the engine and model).
+ */
+export function assertSettingsPatchAllowed(user: Pick<User, 'id' | 'role'>, patch: DeepPartial<UserSettings>) {
+  if (user.role === 'admin' || !patch?.ai) return;
+  const current = getSettings(user.id).ai;
+  for (const key of ['ollamaUrl', 'compatibleUrl'] as const) {
+    if (patch.ai[key] !== undefined && patch.ai[key] !== current[key]) {
+      throw new HttpError(403, 'Only an administrator can change AI server addresses');
+    }
+  }
 }
 
 export function updateSettings(userId: string, patch: DeepPartial<UserSettings>): UserSettings {

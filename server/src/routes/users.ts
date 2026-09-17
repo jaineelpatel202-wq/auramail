@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { db } from '../db';
 import { HttpError, parse, route } from '../lib/http';
 import { createSession, requireAdmin, uid } from '../auth/sessions';
-import { validatePasswordStrength } from '../auth/passwords';
+import { checkNewPassword } from '../auth/passwords';
 import { createUser, deleteUser, getUserRow, listUsers, updateUser } from '../services/users';
 
 /** OWNER: Agent D (platform). Admin-only user management. */
@@ -13,8 +13,8 @@ usersRouter.use(requireAdmin);
 
 const roleSchema = z.enum(['admin', 'user']);
 
-function assertStrong(password: string) {
-  const weak = validatePasswordStrength(password);
+async function assertStrong(password: string) {
+  const weak = await checkNewPassword(password);
   if (weak) throw new HttpError(400, weak);
 }
 
@@ -44,7 +44,7 @@ usersRouter.post(
       }),
       req.body,
     );
-    assertStrong(body.password);
+    await assertStrong(body.password);
     const user = await createUser(body);
     res.status(201).json(user);
   }),
@@ -74,7 +74,7 @@ usersRouter.patch(
     if (losesAdmin && otherActiveAdmins(id) === 0) {
       throw new HttpError(409, 'At least one active administrator is required');
     }
-    if (body.password !== undefined) assertStrong(body.password);
+    if (body.password !== undefined) await assertStrong(body.password);
 
     const user = await updateUser(id, body);
     // updateUser revokes sessions on password change — keep the acting admin signed in when editing themselves.

@@ -6,7 +6,7 @@ import { deleteBlob } from '../crypto/blobs';
 import { db } from '../db';
 import { parse, route } from '../lib/http';
 import { publish } from '../realtime/hub';
-import { createAccount, deleteAccount, listAccounts, PROVIDER_PRESETS, requireAccount, updateAccount } from '../services/accounts';
+import { assertMailHostsAllowed, createAccount, deleteAccount, listAccounts, mergeEndpoint, PROVIDER_PRESETS, requireAccount, updateAccount } from '../services/accounts';
 import { requestSync, testConnection } from '../services/mail/engine';
 import { blobIdFor } from '../services/mail/rows';
 
@@ -90,15 +90,7 @@ accountsRouter.post(
     const body = raw.accountId !== undefined ? parse(testStored, req.body) : parse(testFresh, req.body);
     if ('accountId' in body) {
       const stored = requireAccount(uid(req), body.accountId).secret;
-      type Ep = typeof stored.imap;
-      const merge = (base: Ep, patch: z.infer<typeof endpointPatch> | undefined): Ep => ({
-        host: patch?.host ?? base.host,
-        port: patch?.port ?? base.port,
-        secure: patch?.secure ?? base.secure,
-        user: patch?.user ?? base.user,
-        password: patch?.password || base.password,
-      });
-      res.json(await testConnection({ imap: merge(stored.imap, body.imap), smtp: merge(stored.smtp, body.smtp) }));
+      res.json(await testConnection({ imap: mergeEndpoint(stored.imap, body.imap, 'IMAP'), smtp: mergeEndpoint(stored.smtp, body.smtp, 'SMTP') }));
       return;
     }
     res.json(await testConnection({ imap: body.imap, smtp: body.smtp }));
@@ -107,9 +99,10 @@ accountsRouter.post(
 
 accountsRouter.post(
   '/',
-  route((req, res) => {
+  route(async (req, res) => {
     const userId = uid(req);
     const input = parse(accountInput, req.body) as AccountInput;
+    await assertMailHostsAllowed(input.imap.host, input.smtp.host);
     const account = createAccount(userId, input);
     publish(userId, { type: 'accounts:updated' });
     res.status(201).json(account);
@@ -118,9 +111,10 @@ accountsRouter.post(
 
 accountsRouter.patch(
   '/:id',
-  route((req, res) => {
+  route(async (req, res) => {
     const userId = uid(req);
     const patch = parse(accountPatch, req.body) as AccountPatch;
+    await assertMailHostsAllowed(patch.imap?.host, patch.smtp?.host);
     const account = updateAccount(userId, String(req.params.id), patch);
     publish(userId, { type: 'accounts:updated' });
     res.json(account);

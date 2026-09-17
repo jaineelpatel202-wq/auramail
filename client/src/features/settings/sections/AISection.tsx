@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import type { UserSettings } from '@shared/types';
 import { Badge, Button, Field, IconButton, Select, Spinner } from '@/components/ui';
 import { errorMessage, post } from '@/lib/api';
+import { useCurrentUser } from '@/lib/hooks';
 import { qk } from '@/lib/queryKeys';
 import { cn } from '@/lib/utils';
 import type { SectionProps } from '../SettingsWindow';
@@ -18,6 +19,8 @@ const PROVIDER_LABEL: Record<Provider, string> = { local: 'Built-in', ollama: 'O
 
 export function AISection(_: SectionProps) {
   const { settings, save, error, refetch } = useSettingsPatch();
+  const isAdmin = useCurrentUser()?.role === 'admin';
+  const urlHint = isAdmin ? undefined : 'Set by your administrator';
   const status = useAIStatus();
   const qc = useQueryClient();
   const [clearing, setClearing] = useState(false);
@@ -121,8 +124,8 @@ export function AISection(_: SectionProps) {
           >
             {ai.provider === 'ollama' && (
               <div className="grid gap-4 border-t border-separator px-4 py-4 sm:grid-cols-2">
-                <Field label="Server URL" htmlFor={ids.ollamaUrl}>
-                  <AutosaveInput id={ids.ollamaUrl} value={ai.ollamaUrl} placeholder="http://127.0.0.1:11434" onSave={(v) => saveAI({ ollamaUrl: v.trim() })} spellCheck={false} />
+                <Field label="Server URL" htmlFor={ids.ollamaUrl} hint={urlHint}>
+                  <AutosaveInput id={ids.ollamaUrl} value={ai.ollamaUrl} placeholder="http://127.0.0.1:11434" onSave={(v) => saveAI({ ollamaUrl: v.trim() })} spellCheck={false} disabled={!isAdmin} />
                 </Field>
                 <Field label="Model" htmlFor={ids.ollamaModel} hint={ollamaModels.length ? `${ollamaModels.length} model${ollamaModels.length === 1 ? '' : 's'} installed` : 'Type a model name, or pull one first'}>
                   {ollamaModels.length ? (
@@ -159,8 +162,8 @@ export function AISection(_: SectionProps) {
           >
             {ai.provider === 'openai_compatible' && (
               <div className="grid gap-4 border-t border-separator px-4 py-4 sm:grid-cols-2">
-                <Field label="Base URL" htmlFor={ids.compUrl} hint="Must point to a server you control." className="sm:col-span-2">
-                  <AutosaveInput id={ids.compUrl} value={ai.compatibleUrl} placeholder="http://127.0.0.1:1234/v1" onSave={(v) => saveAI({ compatibleUrl: v.trim() })} spellCheck={false} />
+                <Field label="Base URL" htmlFor={ids.compUrl} hint={urlHint ?? 'Must point to a server you control.'} className="sm:col-span-2">
+                  <AutosaveInput id={ids.compUrl} value={ai.compatibleUrl} placeholder="http://127.0.0.1:1234/v1" onSave={(v) => saveAI({ compatibleUrl: v.trim() })} spellCheck={false} disabled={!isAdmin} />
                 </Field>
                 <Field label="Model" htmlFor={ids.compModel}>
                   {models.length && st?.provider === 'openai_compatible' ? (

@@ -45,6 +45,11 @@ export function errorMiddleware(err: unknown, _req: Request, res: Response, _nex
     res.status(413).json({ error: 'Payload too large' });
     return;
   }
+  if (e?.type === 'entity.parse.failed') {
+    // Don't log it: the parser error carries the raw request body (which may be a password).
+    res.status(400).json({ error: 'Invalid JSON body' });
+    return;
+  }
   console.error('[error]', err);
   res.status(e?.status && e.status >= 400 ? e.status : 500).json({ error: e?.message ?? 'Internal server error' });
 }

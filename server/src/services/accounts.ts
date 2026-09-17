@@ -4,6 +4,7 @@ import { blindHash, decryptJson, encryptJson } from '../crypto/cipher';
 import { newId } from '../lib/ids';
 import { bus } from '../lib/bus';
 import { HttpError } from '../lib/http';
+import { BlockedHostError, resolvePublicHost } from '../lib/netguard';
 
 /** Decrypted account record including credentials. NEVER send to the client. */
 export interface AccountSecret {
@@ -144,8 +145,8 @@ export function updateAccount(userId: string, accountId: string, patch: AccountP
     displayName: patch.displayName?.trim() || s.displayName,
     provider: patch.provider ?? s.provider,
     saveCopyToSent: patch.saveCopyToSent ?? s.saveCopyToSent,
-    imap: { ...s.imap, ...stripUndefined(patch.imap), password: patch.imap?.password || s.imap.password },
-    smtp: { ...s.smtp, ...stripUndefined(patch.smtp), password: patch.smtp?.password || s.smtp.password },
+    imap: mergeEndpoint(s.imap, patch.imap, 'IMAP'),
+    smtp: mergeEndpoint(s.smtp, patch.smtp, 'SMTP'),
   };
   db.prepare(
     `UPDATE accounts SET email_hash = ?, data_enc = ?, color = ?, sort_order = ?, sync_enabled = ?, sync_days = ?, updated_at = ?
@@ -173,6 +174,35 @@ export function deleteAccount(userId: string, accountId: string) {
 
 export function markAccountSynced(accountId: string, at = Date.now()) {
   db.prepare('UPDATE accounts SET last_sync_at = ? WHERE id = ?').run(at, accountId);
+}
+
+type EndpointSecret = AccountSecret['imap'];
+
+/**
+ * Apply an endpoint patch. Pointing saved credentials somewhere else (server, port, TLS mode or username) requires
+ * the password to be entered again, so a stolen session can't send the stored password to another server.
+ */
+export function mergeEndpoint(base: EndpointSecret, patch: Partial<EndpointSecret> | undefined, label: 'IMAP' | 'SMTP'): EndpointSecret {
+  const next: EndpointSecret = { ...base, ...stripUndefined(patch), password: patch?.password || base.password };
+  const redirected =
+    next.host.trim().toLowerCase() !== base.host.trim().toLowerCase() || next.port !== base.port || next.secure !== base.secure || next.user !== base.user;
+  if (redirected && !patch?.password) {
+    throw new HttpError(400, `Enter the ${label} password again to change its server, port, security or username.`);
+  }
+  return next;
+}
+
+/** Early, friendly check that mail server hosts aren't private/internal addresses (enforced again when connecting). */
+export async function assertMailHostsAllowed(...hosts: (string | undefined)[]) {
+  for (const host of hosts) {
+    if (!host) continue;
+    try {
+      await resolvePublicHost(host);
+    } catch (err) {
+      if (err instanceof BlockedHostError) throw new HttpError(400, err.message);
+      // Unresolvable names are reported by the connection test / sync status instead.
+    }
+  }
 }
 
 function stripUndefined<T extends object>(obj: T | undefined): Partial<T> {

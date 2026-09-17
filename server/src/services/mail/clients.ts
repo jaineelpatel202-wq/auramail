@@ -4,15 +4,25 @@
 import { ImapFlow, type ImapFlowOptions } from 'imapflow';
 import nodemailer from 'nodemailer';
 import type { ConnectionTestResult, ServerEndpoint } from '@shared/types';
+import { resolvePublicHost } from '../../lib/netguard';
 import { friendlyError, withTimeout } from './util';
 
 export type EndpointWithPassword = ServerEndpoint & { password: string };
+/** An endpoint whose host was resolved and vetted: connect to `host` (an address), verify TLS against `servername`. */
+export type PinnedEndpoint = EndpointWithPassword & { servername?: string };
 
 export const CONNECT_TIMEOUT_MS = 20_000;
 
-export function createImapClient(ep: EndpointWithPassword, extra: Partial<ImapFlowOptions> = {}): ImapFlow {
+/** Resolve the server host and refuse private/internal addresses in production (see lib/netguard). */
+export async function pinEndpoint(ep: EndpointWithPassword): Promise<PinnedEndpoint> {
+  const { address, servername } = await resolvePublicHost(ep.host);
+  return { ...ep, host: address, servername: servername || undefined };
+}
+
+export function createImapClient(ep: PinnedEndpoint, extra: Partial<ImapFlowOptions> = {}): ImapFlow {
   const client = new ImapFlow({
     host: ep.host,
+    ...(ep.servername ? { servername: ep.servername } : {}),
     port: ep.port,
     secure: ep.secure,
     auth: { user: ep.user, pass: ep.password },
@@ -58,12 +68,13 @@ export async function safeLogout(client: ImapFlow | null | undefined) {
   }
 }
 
-export function createSmtpTransport(ep: EndpointWithPassword, timeoutMs = 15_000) {
+export function createSmtpTransport(ep: PinnedEndpoint, timeoutMs = 15_000) {
   return nodemailer.createTransport({
     host: ep.host,
     port: ep.port,
     secure: ep.secure,
     auth: { user: ep.user, pass: ep.password },
+    ...(ep.servername ? { tls: { servername: ep.servername } } : {}),
     connectionTimeout: timeoutMs,
     greetingTimeout: Math.min(timeoutMs, 10_000),
     socketTimeout: timeoutMs,
@@ -71,7 +82,13 @@ export function createSmtpTransport(ep: EndpointWithPassword, timeoutMs = 15_000
 }
 
 export async function verifySmtp(ep: EndpointWithPassword, timeoutMs = 15_000): Promise<{ ok: boolean; error?: string; latencyMs?: number }> {
-  const transport = createSmtpTransport(ep, timeoutMs);
+  let pinned: PinnedEndpoint;
+  try {
+    pinned = await pinEndpoint(ep);
+  } catch (err) {
+    return { ok: false, error: friendlyError(err, ep, 'smtp') };
+  }
+  const transport = createSmtpTransport(pinned, timeoutMs);
   const started = Date.now();
   try {
     await withTimeout(transport.verify(), timeoutMs, 'SMTP verify timed out', () => transport.close());
@@ -88,7 +105,13 @@ export async function verifySmtp(ep: EndpointWithPassword, timeoutMs = 15_000): 
 }
 
 export async function probeImap(ep: EndpointWithPassword, timeoutMs = 15_000): Promise<ConnectionTestResult['imap']> {
-  const client = createImapClient(ep, { connectionTimeout: timeoutMs, greetingTimeout: Math.min(timeoutMs, 10_000), disableAutoIdle: true });
+  let pinned: PinnedEndpoint;
+  try {
+    pinned = await pinEndpoint(ep);
+  } catch (err) {
+    return { ok: false, error: friendlyError(err, ep, 'imap') };
+  }
+  const client = createImapClient(pinned, { connectionTimeout: timeoutMs, greetingTimeout: Math.min(timeoutMs, 10_000), disableAutoIdle: true });
   try {
     const run = async () => {
       await client.connect();

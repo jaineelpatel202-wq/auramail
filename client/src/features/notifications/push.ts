@@ -139,7 +139,10 @@ export const usePushStore = create<PushState>((set) => ({
     let subscribed = false;
     if (pushSupported()) {
       const reg = await existingRegistration();
-      subscribed = !!(reg && (await reg.pushManager.getSubscription().catch(() => null)));
+      const sub = reg ? await reg.pushManager.getSubscription().catch(() => null) : null;
+      subscribed = !!sub;
+      // The server drops subscriptions when access is revoked (e.g. password change): re-register this browser.
+      if (sub && permission === 'granted') void post('/push/subscribe', { subscription: sub.toJSON() }).catch(() => undefined);
     }
     set({ permission, subscribed, supported: pushSupported(), checked: true });
   },

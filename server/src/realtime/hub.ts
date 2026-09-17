@@ -22,6 +22,7 @@ export function sseHandler(req: Request, res: Response) {
   write(res, { type: 'hello', at: Date.now() });
 
   const heartbeat = setInterval(() => res.write(': ping\n\n'), 25_000);
+  heartbeat.unref(); // the open connection keeps the server alive, not this timer
   req.on('close', () => {
     clearInterval(heartbeat);
     set!.delete(res);
@@ -42,6 +43,20 @@ export function publish(userId: string, event: RealtimeEvent) {
       write(res, event);
     } catch {
       set.delete(res);
+    }
+  }
+}
+
+/** End every open event stream of a user (after their access is revoked). Browsers with a valid session reconnect. */
+export function closeUserStreams(userId: string) {
+  const set = clients.get(userId);
+  if (!set) return;
+  clients.delete(userId);
+  for (const res of set) {
+    try {
+      res.end();
+    } catch {
+      /* already closed */
     }
   }
 }

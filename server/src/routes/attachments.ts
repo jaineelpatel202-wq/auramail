@@ -68,6 +68,7 @@ attachmentsRouter.get(
     });
     // Sandbox inline content (no scripts, unique origin). Chrome's PDF viewer refuses sandboxed documents, so PDFs get a
     // restrictive policy without the sandbox directive instead.
+    if (inline && isPdf) res.removeHeader('Content-Security-Policy'); // the app-wide CSP can stop the browser's built-in PDF viewer
     if (inline && !isPdf) res.set('Content-Security-Policy', "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'");
     else if (!inline) res.set('Content-Security-Policy', "sandbox; default-src 'none'");
     res.end(file.content);

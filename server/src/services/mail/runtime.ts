@@ -7,7 +7,8 @@ import { publish } from '../../realtime/hub';
 import { getAccountWithSecret } from '../accounts';
 import { getSettings } from '../settings';
 import { refreshFolderCounts, type FolderRow } from '../store';
-import { connectImap, createImapClient, safeClose, safeLogout, verifySmtp } from './clients';
+import { connectImap, createImapClient, safeClose, safeLogout, verifySmtp, pinEndpoint, type PinnedEndpoint } from './clients';
+import { BlockedHostError } from '../../lib/netguard';
 import { folderRowByPath } from './folders';
 import type { ImapPool } from './pool';
 import { getLive, updateLive } from './status';
@@ -86,7 +87,17 @@ export class AccountRuntime {
     if (!account) return;
     const ep = account.secret.imap;
     updateLive(this.userId, this.accountId, { watcherState: 'connecting' });
-    const client = createImapClient(ep, { autoIdleDelay: 1_000, maxIdleTime: 4 * 60_000, missingIdleCommand: 'NOOP' });
+    let pinned: PinnedEndpoint;
+    try {
+      pinned = await pinEndpoint(ep);
+    } catch (err) {
+      updateLive(this.userId, this.accountId, { watcherState: 'error', lastError: friendlyError(err, ep, 'imap') });
+      // A blocked host won't fix itself: back off like an authentication failure.
+      this.scheduleReconnect(err instanceof BlockedHostError);
+      return;
+    }
+    if (this.stopped) return;
+    const client = createImapClient(pinned, { autoIdleDelay: 1_000, maxIdleTime: 4 * 60_000, missingIdleCommand: 'NOOP' });
     this.watcher = client;
 
     client.on('exists', (d: { path: string; count: number; prevCount: number }) => {

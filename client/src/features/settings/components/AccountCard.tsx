@@ -275,6 +275,10 @@ function ServersTab({ account, update }: { account: Account; update: (body: Acco
     return diff(imap, account.imap) || diff(smtp, account.smtp);
   }, [imap, smtp, account.imap, account.smtp]);
 
+  // Moving saved credentials to another server/port/TLS mode/username needs the password again (server rule).
+  const redirected = (d: EndpointDraft, e: Account['imap']) => d.host.trim().toLowerCase() !== e.host.toLowerCase() || d.port !== e.port || d.secure !== e.secure || d.user.trim() !== e.user;
+  const passwordHint = (d: EndpointDraft, e: Account['imap']) => (redirected(d, e) ? 'Required to change these settings' : 'Unchanged — type to replace');
+
   const endpoint = (d: EndpointDraft) => ({ host: d.host.trim(), port: d.port, secure: d.secure, user: d.user.trim(), ...(d.password ? { password: d.password } : {}) });
 
   const test = async () => {
@@ -315,10 +319,10 @@ function ServersTab({ account, update }: { account: Account; update: (body: Acco
   return (
     <div className="flex flex-col gap-5 px-4 pt-4 pb-4">
       <div className="grid gap-6 md:grid-cols-2">
-        <EndpointFields kind="imap" value={imap} onChange={setImap} passwordPlaceholder="Unchanged — type to replace" />
-        <EndpointFields kind="smtp" value={smtp} onChange={setSmtp} passwordPlaceholder="Unchanged — type to replace" />
+        <EndpointFields kind="imap" value={imap} onChange={setImap} passwordPlaceholder={passwordHint(imap, account.imap)} />
+        <EndpointFields kind="smtp" value={smtp} onChange={setSmtp} passwordPlaceholder={passwordHint(smtp, account.smtp)} />
       </div>
-      <p className="text-xs text-fg-3">Passwords are write-only: leave them blank to keep the stored ones.</p>
+      <p className="text-xs text-fg-3">Passwords are write-only: leave them blank to keep the stored ones. Changing a server, port, security or username needs that password again.</p>
       {(testing || result || testError) && <ConnectionChecks running={testing} result={result} error={testError} hosts={{ imap: imap.host, smtp: smtp.host }} />}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Button size="sm" icon={<PlugZap className="size-3.5" />} loading={testing} onClick={test}>

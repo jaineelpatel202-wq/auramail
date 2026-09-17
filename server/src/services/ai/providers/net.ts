@@ -15,14 +15,13 @@ function isPrivateIp(ip: string): boolean {
       a === 10 ||
       (a === 172 && b >= 16 && b <= 31) ||
       (a === 192 && b === 168) ||
-      (a === 169 && b === 254) ||
-      (a === 100 && b >= 64 && b <= 127) || // CGNAT / Tailscale
-      a === 0
+      (a === 100 && b >= 64 && b <= 127) // CGNAT / Tailscale
     );
+    // 169.254/16 (link-local, cloud metadata) and 0.0.0.0/8 are never valid AI endpoints.
   }
   const v6 = ip.toLowerCase();
-  if (v6 === '::1' || v6 === '::') return true;
-  if (v6.startsWith('fc') || v6.startsWith('fd') || v6.startsWith('fe80')) return true;
+  if (v6 === '::1') return true;
+  if (v6.startsWith('fc') || v6.startsWith('fd')) return true;
   const mapped = v6.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
   return mapped ? isPrivateIp(mapped[1]) : false;
 }
@@ -30,6 +29,8 @@ function isPrivateIp(ip: string): boolean {
 /** true when every address the host resolves to is loopback/private. */
 export async function isLocalEndpoint(url: string): Promise<boolean> {
   let host: string;
+  // Paths get appended to the base URL: a query, fragment or embedded credentials would let it target arbitrary paths.
+  if (/[?#@]/.test(url)) return false;
   try {
     const u = new URL(url);
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;

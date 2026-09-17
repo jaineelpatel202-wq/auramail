@@ -250,7 +250,7 @@ async function processItem(id: string) {
   }
 
   try {
-    await getTransport(account).sendMail({ envelope, raw });
+    await (await getTransport(account)).sendMail({ envelope, raw });
   } catch (err) {
     const message = smtpErrorMessage(err);
     const attempts = row.attempts;

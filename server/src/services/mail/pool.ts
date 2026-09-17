@@ -4,7 +4,7 @@
 import type { ImapFlow } from 'imapflow';
 import { HttpError } from '../../lib/http';
 import { getAccountWithSecret } from '../accounts';
-import { connectImap, createImapClient, safeClose, safeLogout } from './clients';
+import { connectImap, createImapClient, pinEndpoint, safeClose, safeLogout } from './clients';
 import { friendlyError } from './util';
 
 const IDLE_CLOSE_MS = 90_000;
@@ -37,8 +37,9 @@ export class ImapPool {
     const account = getAccountWithSecret(this.userId, this.accountId);
     if (!account) throw new HttpError(404, 'Account not found');
     const ep = account.secret.imap;
-    const client = createImapClient(ep, { disableAutoIdle: true });
+    let client: ImapFlow;
     try {
+      client = createImapClient(await pinEndpoint(ep), { disableAutoIdle: true });
       await connectImap(client);
     } catch (err) {
       throw new HttpError(502, `Could not connect to ${account.email}: ${friendlyError(err, ep, 'imap')}`);

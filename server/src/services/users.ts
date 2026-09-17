@@ -6,6 +6,8 @@ import { hashPassword } from '../auth/passwords';
 import { newId } from '../lib/ids';
 import { bus } from '../lib/bus';
 import { deleteUserBlobs } from '../crypto/blobs';
+import { closeUserStreams } from '../realtime/hub';
+import { removeAllSubscriptions } from './notifications/push';
 
 interface UserRow {
   id: string;
@@ -56,12 +58,19 @@ export function listUsers(): User[] {
   return db.prepare<[], UserRow>('SELECT * FROM users ORDER BY created_at').all().map(rowToUser);
 }
 
-export async function createUser(input: { name: string; email: string; password: string; role: Role }): Promise<User> {
+export async function createUser(
+  input: { name: string; email: string; password: string; role: Role },
+  opts: { onlyIfNoUsers?: boolean } = {},
+): Promise<User> {
   const email = normalizeEmail(input.email);
   if (findUserRowByEmail(email)) throw Object.assign(new Error('A user with this email already exists'), { status: 409 });
   const id = newId();
   const ts = Date.now();
   const passwordHash = await hashPassword(input.password);
+  // Re-check after the async hash, right before the insert (no await in between): two concurrent first-run setups
+  // can't both create an administrator.
+  if (opts.onlyIfNoUsers && countUsers() > 0) throw Object.assign(new Error('Setup already completed'), { status: 409 });
+  if (findUserRowByEmail(email)) throw Object.assign(new Error('A user with this email already exists'), { status: 409 });
   db.prepare(
     `INSERT INTO users (id, login_hash, profile_enc, password_hash, role, wrapped_dek, disabled, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`,
@@ -95,8 +104,13 @@ export async function updateUser(
       Date.now(),
       id,
     );
-    if (patch.password || patch.disabled) db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+    if (patch.password || patch.disabled) {
+      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+      removeAllSubscriptions(id);
+    }
   });
+  // Live event streams outlive the session check at connect time: close them so a revoked session stops receiving mail.
+  if (patch.password || patch.disabled) closeUserStreams(id);
   if (patch.disabled !== undefined && patch.disabled !== !!row.disabled) {
     bus.emit('user:status', { userId: id, disabled: patch.disabled });
   }
@@ -109,6 +123,7 @@ export function deleteUser(id: string) {
   db.prepare('DELETE FROM search_index WHERE user_id = ?').run(id);
   deleteUserBlobs(id);
   forgetUserKeys(id);
+  closeUserStreams(id);
   bus.emit('user:deleted', { userId: id });
 }
 

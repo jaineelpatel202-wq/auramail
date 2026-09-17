@@ -1,5 +1,4 @@
 /** OWNER: Agent D (platform). Web Push (VAPID) — key management, subscriptions, delivery. */
-import net from 'node:net';
 import webpush from 'web-push';
 import type { CalendarEventDraft } from '@shared/types';
 import { db } from '../../db';
@@ -53,20 +52,30 @@ interface SubscriptionRow {
   data_enc: string;
 }
 
-const PRIVATE_HOST = /^(localhost|.*\.localhost|.*\.local|.*\.internal)$/i;
+/** Browser vendors' push services (Chrome/Edge/Opera/Brave via FCM, Firefox, Safari, legacy Edge). */
+const PUSH_SERVICE_DOMAINS = ['fcm.googleapis.com', 'android.googleapis.com', 'push.services.mozilla.com', 'push.apple.com', 'notify.windows.com'];
 
-/** Push endpoints must be public https URLs (prevents using the server to POST into the private network). */
-function assertSafeEndpoint(endpoint: string) {
+/**
+ * Push endpoints must belong to a known push service. A plain "public https URL" check can be bypassed with DNS names
+ * that resolve to private addresses, turning the server into a proxy into its own network.
+ */
+export function assertSafeEndpoint(endpoint: string) {
   let url: URL;
   try {
     url = new URL(endpoint);
   } catch {
     throw new HttpError(400, 'Invalid push endpoint');
   }
-  const host = url.hostname.replace(/^\[|\]$/g, '');
-  if (url.protocol !== 'https:' || net.isIP(host) !== 0 || PRIVATE_HOST.test(host) || !host.includes('.')) {
-    throw new HttpError(400, 'Push endpoint must be a public https URL');
+  const host = url.hostname.toLowerCase();
+  const known = PUSH_SERVICE_DOMAINS.some((d) => host === d || host.endsWith(`.${d}`));
+  if (url.protocol !== 'https:' || url.port !== '' || url.username || url.password || !known) {
+    throw new HttpError(400, 'Push endpoint must belong to a browser push service');
   }
+}
+
+/** Revoked access (password change, disabled user): stop sending notifications to every device. */
+export function removeAllSubscriptions(userId: string): number {
+  return db.prepare('DELETE FROM push_subscriptions WHERE user_id = ?').run(userId).changes;
 }
 
 export function saveSubscription(userId: string, sub: PushSubscriptionInput) {
