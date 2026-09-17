@@ -1,25 +1,24 @@
 /**
  * Blind-index maintenance: message rows → HMAC'd tokens in `search_index`.
- * Indexing is queued and drained in small batches so a large initial sync never blocks the event loop.
+ * Indexing is queued and drained in batches (one transaction per batch — far fewer WAL commits/checkpoints
+ * than one per message) so a large initial sync never blocks the event loop for long.
  */
 import { db, tx } from '../../db';
 import { searchToken, tryDecryptJson } from '../../crypto/cipher';
 import { decodeMeta, type MessageRow, type StoredBody } from '../store';
-import { bodyText } from '../ai/text';
+import { bodyText, stripQuotedAndSignature } from '../ai/text';
 import { MARKER_BODY, MARKER_HEAD, messageTokens } from './tokenize';
 
 const queue = new Map<string, string>(); // messageId → userId
 let draining = false;
-const BATCH = 40;
+const BATCH = 50;
 
-const insertStmt = () => db.prepare('INSERT OR IGNORE INTO search_index (user_id, token, message_id) VALUES (?, ?, ?)');
-
-/** Index one message synchronously. Returns number of tokens written (0 when the message is gone). */
-export function indexMessageNow(userId: string, messageId: string): number {
+/** Tokens (HMAC'd with the user's search key via `searchToken`) for one stored message, or null when it no longer exists. */
+function hashedTokensFor(userId: string, messageId: string): Buffer[] | null {
   const row = db
     .prepare<[string, string], Pick<MessageRow, 'id' | 'meta_enc' | 'body_enc'>>('SELECT id, meta_enc, body_enc FROM messages WHERE id = ? AND user_id = ?')
     .get(messageId, userId);
-  if (!row) return 0;
+  if (!row) return null;
   const meta = decodeMeta(userId, row);
   const body = row.body_enc ? tryDecryptJson<StoredBody>(userId, row.body_enc, { html: null, text: null }) : null;
   const tokens = messageTokens({
@@ -29,13 +28,41 @@ export function indexMessageNow(userId: string, messageId: string): number {
     cc: meta.cc,
     bcc: meta.bcc,
     attachments: meta.attachments,
-    bodyText: body ? bodyText(body) : null,
+    // Quoted reply history is indexed with the original message; skipping it keeps the index lean on long threads
+    bodyText: body ? stripQuotedAndSignature(bodyText(body)) : null,
   });
-  const stmt = insertStmt();
+  const hashed: Buffer[] = [];
+  for (const t of tokens) hashed.push(searchToken(userId, t));
+  return hashed;
+}
+
+/** Index several messages of one user in a single transaction. Returns how many were indexed. */
+export function indexMessagesNow(userId: string, messageIds: string[]): number {
+  const work: { id: string; tokens: Buffer[] }[] = [];
+  for (const id of messageIds) {
+    try {
+      const tokens = hashedTokensFor(userId, id);
+      if (tokens) work.push({ id, tokens });
+    } catch (err) {
+      console.error('[search] tokenize failed', id, (err as Error).message);
+    }
+  }
+  if (work.length === 0) return 0;
+  const del = db.prepare('DELETE FROM search_index WHERE message_id = ?');
+  const ins = db.prepare('INSERT OR IGNORE INTO search_index (user_id, token, message_id) VALUES (?, ?, ?)');
   tx(() => {
-    for (const t of tokens) stmt.run(userId, searchToken(userId, t), messageId);
+    for (const w of work) {
+      // re-indexing (body fetched later, tokenizer upgrade) replaces the previous token set
+      del.run(w.id);
+      for (const t of w.tokens) ins.run(userId, t, w.id);
+    }
   });
-  return tokens.size;
+  return work.length;
+}
+
+/** Index one message synchronously. Returns 1 when indexed, 0 when the message is gone. */
+export function indexMessageNow(userId: string, messageId: string): number {
+  return indexMessagesNow(userId, [messageId]);
 }
 
 export function enqueueIndex(userId: string, messageId: string) {
@@ -48,15 +75,21 @@ export function enqueueIndex(userId: string, messageId: string) {
 
 function drain() {
   try {
+    const byUser = new Map<string, string[]>();
     let n = 0;
     for (const [messageId, userId] of queue) {
       queue.delete(messageId);
-      try {
-        indexMessageNow(userId, messageId);
-      } catch (err) {
-        console.error('[search] index failed', messageId, (err as Error).message);
-      }
+      let list = byUser.get(userId);
+      if (!list) byUser.set(userId, (list = []));
+      list.push(messageId);
       if (++n >= BATCH) break;
+    }
+    for (const [userId, ids] of byUser) {
+      try {
+        indexMessagesNow(userId, ids);
+      } catch (err) {
+        console.error('[search] index batch failed', (err as Error).message);
+      }
     }
   } finally {
     if (queue.size > 0) setImmediate(drain);
@@ -86,26 +119,31 @@ export async function backfillIndex(): Promise<number> {
     } catch {
       continue; // user without keys (deleted concurrently)
     }
-    const missingStmt = db.prepare<[string, Buffer, string, Buffer, number], { id: string }>(
-      `SELECT m.id FROM messages m
-       WHERE m.user_id = ?
-         AND (NOT EXISTS (SELECT 1 FROM search_index s WHERE s.user_id = m.user_id AND s.token = ? AND s.message_id = m.id)
-              OR (m.body_enc IS NOT NULL AND NOT EXISTS (SELECT 1 FROM search_index s WHERE s.user_id = ? AND s.token = ? AND s.message_id = m.id)))
-       LIMIT ?`,
+    // Walk messages in id order with a cursor so each row is checked once (no quadratic re-scans)
+    const scanStmt = db.prepare<[string, string, number], { id: string; has_body: number }>(
+      'SELECT id, body_enc IS NOT NULL AS has_body FROM messages WHERE user_id = ? AND id > ? ORDER BY id LIMIT ?',
     );
-    const failed = new Set<string>();
+    const markerStmt = db.prepare<[string, Buffer, string], { x: number }>('SELECT 1 AS x FROM search_index WHERE user_id = ? AND token = ? AND message_id = ?');
+    let cursor = '';
+    let pending: string[] = [];
+    const flush = async () => {
+      if (!pending.length) return;
+      total += indexMessagesNow(userId, pending);
+      pending = [];
+      await yieldLoop();
+    };
     for (;;) {
-      const ids = missingStmt.all(userId, head, userId, bodyMarker, 200 + failed.size).map((r) => r.id).filter((id) => !failed.has(id));
-      if (ids.length === 0) break;
-      for (const id of ids) {
-        try {
-          if (indexMessageNow(userId, id) === 0) failed.add(id);
-          else total++;
-        } catch (err) {
-          failed.add(id);
-          console.error('[search] backfill failed', id, (err as Error).message);
-        }
+      const batch = scanStmt.all(userId, cursor, 500);
+      if (batch.length === 0) break;
+      cursor = batch[batch.length - 1].id;
+      for (const row of batch) {
+        const indexed = !!markerStmt.get(userId, head, row.id);
+        const bodyIndexed = !row.has_body || !!markerStmt.get(userId, bodyMarker, row.id);
+        if (indexed && bodyIndexed) continue;
+        pending.push(row.id);
+        if (pending.length >= BATCH) await flush();
       }
+      await flush();
       await yieldLoop();
     }
   }

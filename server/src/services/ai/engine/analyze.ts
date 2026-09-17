@@ -535,7 +535,7 @@ function keyValueFacts(filename: string, text: string): AttachmentFacts | null {
   const pairs: { key: string; value: string; score: number; idx: number }[] = [];
   const seen = new Set<string>();
   // "Label: value" pairs, several per line allowed ("Amount due: $1,240.00 Due date: 5 October")
-  const re = /(?:^|[\s|,;])((?:[A-Za-z][A-Za-z#&/()-]*\s){0,2}[A-Za-z][A-Za-z#&/()-]*)\s*[:\t]\s*(.+?)(?=\s+(?:[A-Za-z][A-Za-z#&/()-]*\s){0,2}[A-Za-z][A-Za-z#&/()-]*\s*:\s|[.;](?:\s|$)|\s\|\s|$)/gm;
+  const re = /(?:^|[ \t|,;])((?:[A-Za-z][A-Za-z#&/()-]* ){0,2}[A-Za-z][A-Za-z#&/()-]*)[ \t]*[:\t][ \t]*([^\n]+?)(?=[ \t]+(?:[A-Za-z][A-Za-z#&/()-]* ){0,2}[A-Za-z][A-Za-z#&/()-]*[ \t]*:[ \t]|[.;](?:[ \t]|$)|[ \t]\|[ \t]|$)/gm;
   let idx = 0;
   for (const m of text.matchAll(re)) {
     const key = m[1].trim();

@@ -35,7 +35,16 @@ export function attachmentsBlock(files: AttachmentText[]): string {
 export function cleanModelText(raw: string): string {
   let t = raw.replace(/\r\n/g, '\n').trim();
   t = t.replace(/^```[a-z]*\n?|\n?```$/gi, '').trim();
-  t = t.replace(/^(sure|certainly|of course|here(?:'s| is)[^\n]*?)(:|\.|!)\s*\n+/i, '');
+  // drop chatty preamble lines ("Sure! Here is the rewritten text:")
+  for (let i = 0; i < 2; i++) {
+    const first = t.split('\n')[0]?.trim() ?? '';
+    if (
+      /^(sure|certainly|of course|okay|ok|absolutely|great)[!,.]?(\s+(here(?:'s| is| are)|below is|i(?:'ve| have))\b.*)?[:.!]?$/i.test(first) ||
+      /^(here(?:'s| is| are)|below is|i(?:'ve| have) (?:rewritten|revised|drafted|written))\b.*[:.]$/i.test(first)
+    ) {
+      t = t.slice(first.length).replace(/^\s*\n/, '').trim();
+    }
+  }
   t = t.replace(/^\s*subject:.*\n+/i, '');
   t = t.replace(/^\s*(email|reply|draft|body):\s*\n?/i, '');
   t = t.replace(/\n+\s*(---+|___+)\s*\n[\s\S]*$/, '');

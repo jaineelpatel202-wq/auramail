@@ -59,7 +59,7 @@ export function decodeText(buf: Buffer): string {
   let s = buf.toString('utf8');
   if (s.charCodeAt(0) === 0xfeff) s = s.slice(1);
   // Heuristic latin1 fallback when utf8 decoding produced many replacement chars
-  const bad = (s.match(/�/g) ?? []).length;
+  const bad = (s.match(/\uFFFD/g) ?? []).length;
   if (bad > 5 && bad > s.length / 200) s = buf.toString('latin1');
   return s;
 }

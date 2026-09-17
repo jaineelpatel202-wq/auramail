@@ -4,12 +4,12 @@
  */
 import { db } from '../../db';
 import { encryptJson, tryDecryptJson } from '../../crypto/cipher';
-import { decodeMeta, type MessageRow, type StoredBody, type StoredMeta } from '../store';
+import { decodeMeta, hasReplyPrefix, normalizeSubject, type MessageRow, type StoredBody, type StoredMeta } from '../store';
 import { getSettings } from '../settings';
 import { bodyText, capText, contentTokens, firstName, GREETING_RE, SIGNOFF_RE, splitSentences, stripGreetingAndSignoff, stripQuotedAndSignature } from './text';
 import type { StyleHints } from './engine/compose';
 
-const PROFILE_VERSION = 2;
+const PROFILE_VERSION = 4;
 const MAX_SCAN = 3000;
 const MAX_PAIRS = 400;
 const STALE_MS = 60 * 60_000;
@@ -135,7 +135,7 @@ function accumulate(userId: string, p: StyleProfile, row: OutRow, meta: StoredMe
 
   // Reply memory (real replies only: not forwards, not trivially short)
   const isForward = /^\s*(fwd?|fw|wg|tr)\s*:/i.test(meta.subject);
-  const incoming = withPairs && !isForward && core.split(/\s+/).filter(Boolean).length >= 4 ? findRepliedMessage(userId, row) : undefined;
+  const incoming = withPairs && !isForward && core.split(/\s+/).filter(Boolean).length >= 4 ? findRepliedMessage(userId, row, meta.subject) : undefined;
   if (incoming && core.trim().length > 0) {
     const inMeta = decodeMeta(userId, incoming);
     const inBody = tryDecryptJson<StoredBody | null>(userId, incoming.body_enc, null);
@@ -160,16 +160,21 @@ function accumulate(userId: string, p: StyleProfile, row: OutRow, meta: StoredMe
   }
 }
 
-function findRepliedMessage(userId: string, row: OutRow): MessageRow | undefined {
+function findRepliedMessage(userId: string, row: OutRow, subject: string): MessageRow | undefined {
   if (row.in_reply_to_hash) {
     const byId = db
       .prepare<[string, string], MessageRow>('SELECT * FROM messages WHERE user_id = ? AND message_id_hash = ? AND is_outgoing = 0 LIMIT 1')
       .get(userId, row.in_reply_to_hash);
     if (byId) return byId;
   }
-  return db
+  // Without In-Reply-To, only trust "Re: <same subject>" replies within the same conversation
+  if (!hasReplyPrefix(subject)) return undefined;
+  const candidate = db
     .prepare<[string, string, number], MessageRow>('SELECT * FROM messages WHERE user_id = ? AND thread_id = ? AND is_outgoing = 0 AND is_spam = 0 AND date < ? ORDER BY date DESC LIMIT 1')
     .get(userId, row.thread_id, row.date);
+  if (!candidate) return undefined;
+  const same = normalizeSubject(decodeMeta(userId, candidate).subject).toLowerCase() === normalizeSubject(subject).toLowerCase();
+  return same ? candidate : undefined;
 }
 
 /* ───────────── Persistence ───────────── */

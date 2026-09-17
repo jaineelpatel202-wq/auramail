@@ -4,14 +4,14 @@
  */
 import * as chrono from 'chrono-node';
 import type { AskConversation, AskReference, AskRequest, AskResponse, MessageSummary } from '@shared/types';
-import { db } from '../../db';
+import { db, placeholders } from '../../db';
 import { encryptJson, tryDecryptJson } from '../../crypto/cipher';
 import { newId } from '../../lib/ids';
 import { HttpError } from '../../lib/http';
 import { getMessageDetail, getMessageSummaries } from '../store';
 import { getAccount } from '../accounts';
-import { executeSearch, intersectTokens, parseSearchQuery, postingIds, tokenCount } from '../search/query';
-import { normTokens } from '../search/tokenize';
+import { executeSearch, groupIds, intersectTokens, parseSearchQuery, tokenCount } from '../search/query';
+import { normTokens, termGroup } from '../search/tokenize';
 import { cached } from './cache';
 import { resolveProvider, runAI } from './providers';
 import { attachmentFacts, topSentences } from './engine/analyze';
@@ -234,8 +234,15 @@ export function parseQuestion(userId: string, question: string, previous?: AskSt
 
 /* ───────────── Retrieval ───────────── */
 
+interface Hit {
+  id: string;
+  date: number;
+  threadId: string;
+  isOutgoing: boolean;
+}
+
 interface Retrieved {
-  all: MessageSummary[];
+  all: Hit[];
   /** matched topic-token count per message id */
   topicHits: Map<string, number>;
   topicMode: 'all' | 'some' | 'none';
@@ -250,7 +257,8 @@ function retrieve(userId: string, state: AskState, accountId: string | null, fol
   const topicHits = new Map<string, number>();
   let topicMode: Retrieved['topicMode'] = 'none';
   if (state.topics.length) {
-    const lists = state.topics.map((t) => new Set(postingIds(userId, t)));
+    // topic words match the body, subject or attachment names
+    const lists = state.topics.map((t) => groupIds(userId, termGroup(t, ['subject', 'att'])));
     for (const list of lists) for (const id of list) if (!candidates || candidates.has(id)) topicHits.set(id, (topicHits.get(id) ?? 0) + 1);
     const all = [...topicHits.entries()].filter(([, n]) => n === state.topics.length).map(([id]) => id);
     if (all.length) {
@@ -276,11 +284,36 @@ function retrieve(userId: string, state: AskState, accountId: string | null, fol
   parsed.empty = false;
   const rows = executeSearch(userId, parsed, { scope: accountId ? 'account' : 'all', accountId: accountId ?? undefined, restrictTo: candidates });
   // Without any constraint, don't scan the whole mailbox: most recent 200 are plenty
-  const limited = candidates ? rows.slice(0, 5000) : rows.slice(0, 200);
-  let all = getMessageSummaries(userId, limited.map((r) => r.id)).filter((m) => !m.isSpam && !m.isDraft);
+  const limited = candidates ? rows : rows.slice(0, 200);
+  // Plaintext columns only (no decryption) — counts over thousands of matches stay cheap
+  const light = new Map<string, { thread_id: string; is_outgoing: number; is_spam: number; is_draft: number }>();
+  const ids = limited.map((r) => r.id);
+  for (let i = 0; i < ids.length; i += 900) {
+    const chunk = ids.slice(i, i + 900);
+    const found = db
+      .prepare(`SELECT id, thread_id, is_outgoing, is_spam, is_draft FROM messages WHERE user_id = ? AND id IN (${placeholders(chunk.length)})`)
+      .all(userId, ...chunk) as { id: string; thread_id: string; is_outgoing: number; is_spam: number; is_draft: number }[];
+    for (const f of found) light.set(f.id, f);
+  }
+  let all: Hit[] = [];
+  for (const r of limited) {
+    const l = light.get(r.id);
+    if (!l || l.is_spam || l.is_draft) continue;
+    all.push({ id: r.id, date: r.date, threadId: l.thread_id, isOutgoing: !!l.is_outgoing });
+  }
   if (state.people.length && state.direction === 'from') all = all.filter((m) => !m.isOutgoing);
   if (state.people.length && state.direction === 'to') all = all.filter((m) => m.isOutgoing);
   return { all, topicHits, topicMode };
+}
+
+/** Decrypt summaries on demand (memoised per request). */
+function summaryLoader(userId: string) {
+  const memo = new Map<string, MessageSummary>();
+  return (ids: string[]): MessageSummary[] => {
+    const missing = ids.filter((id) => !memo.has(id));
+    for (const s of getMessageSummaries(userId, missing)) memo.set(s.id, s);
+    return ids.map((id) => memo.get(id)).filter((s): s is MessageSummary => !!s);
+  };
 }
 
 /* ───────────── Answer composition ───────────── */
@@ -361,23 +394,26 @@ async function attachmentSnippets(userId: string, m: MessageSummary, topics: str
   return out;
 }
 
-async function localAnswer(userId: string, question: string, intent: Intent, state: AskState, r: Retrieved, refs: MessageSummary[]): Promise<string> {
+async function localAnswer(userId: string, question: string, intent: Intent, state: AskState, r: Retrieved, refs: MessageSummary[], load: (ids: string[]) => MessageSummary[]): Promise<string> {
   const range = state.rangeLabel ? ` ${state.rangeLabel}` : '';
   const topicText = state.topics.length ? ` about "${state.topics.join(' ')}"` : '';
-  const who = partyLabel(state, r.all);
+  const byDateHits = r.all.slice().sort((a, b) => b.date - a.date);
+  const who = partyLabel(state, load(byDateHits.slice(0, 60).map((h) => h.id)));
   const verb = state.direction === 'to' ? 'sent' : 'received';
   const prep = state.direction === 'to' ? 'to' : 'from';
-  const idx = (m: MessageSummary) => refs.findIndex((x) => x.id === m.id) + 1;
-  const cite = (m: MessageSummary) => (idx(m) > 0 ? ` [${idx(m)}]` : '');
+  const idx = (m: { id: string }) => refs.findIndex((x) => x.id === m.id) + 1;
+  const cite = (m: { id: string }) => (idx(m) > 0 ? ` [${idx(m)}]` : '');
 
   if (r.all.length === 0) {
     const bits = [who || state.people.map((p) => p.term).join(' or ') ? `${prep} ${who || state.people.map((p) => p.term).join(' or ')}` : '', topicText.trim(), range.trim()].filter(Boolean).join(' ');
     return `I couldn't find any emails${bits ? ' ' + bits : ' matching that'}. Try a different name or spelling, fewer keywords, or a wider date range.`;
   }
 
-  const byDate = r.all.slice().sort((a, b) => b.date - a.date);
-  const latest = byDate[0];
-  const first = byDate[byDate.length - 1];
+  const byDate = load(byDateHits.slice(1, 7).map((h) => h.id));
+  const ends = load([byDateHits[0].id, byDateHits[byDateHits.length - 1].id]);
+  if (ends.length === 0) return 'I found matching emails but could not read them (decryption failed).';
+  const latest = ends[0];
+  const first = ends[ends.length - 1];
   const threads = new Set(r.all.map((m) => m.threadId)).size;
   const subjectOf = (m: MessageSummary) => `"${m.subject || '(no subject)'}"`;
   const partial = r.topicMode === 'some' ? ` (matching some of your keywords)` : '';
@@ -410,7 +446,7 @@ async function localAnswer(userId: string, question: string, intent: Intent, sta
       if (r.all.length === 1) return `${s.replace(/\.$/, '')}, on ${whenText(latest.date)} — ${subjectOf(latest)}${cite(latest)}.`;
       s += ` The most recent was on ${whenText(latest.date)} — ${subjectOf(latest)}${cite(latest)}.`;
       s += ` The first was on ${whenText(first.date)} — ${subjectOf(first)}${cite(first)}.`;
-      const others = byDate.slice(1, -1).filter((m) => idx(m) > 0).slice(0, 5);
+      const others = byDate.filter((m) => m.id !== first.id && idx(m) > 0).slice(0, 5);
       if (others.length) s += ` In between: ${others.map((m) => `${formatDay(m.date, false)} (${subjectOf(m)})${cite(m)}`).join(', ')}.`;
       return s;
     }
@@ -511,6 +547,7 @@ export async function ask(userId: string, req: AskRequest): Promise<AskResponse>
   const inputs = { q: question.toLowerCase().replace(/[?!.]+$/, ''), state: { ...state, lastRefIds: undefined }, followUp, prev: followUp ? previous?.lastRefIds : undefined, accountId, mail: mailVersion(userId, accountId), day: new Date().toDateString() };
   const { value, cached: hit } = await cached<{ answer: string; references: AskReference[]; provider: string }>(userId, 'ask', resolved.isLLM ? resolved.provider.id : 'local', resolved.provider.model, inputs, async () => {
     const retrieved = retrieve(userId, state, accountId, followUp ? (previous?.lastRefIds ?? []) : []);
+    const load = summaryLoader(userId);
     const ordered = retrieved.all.slice();
     if (intent === 'first') ordered.sort((a, b) => a.date - b.date);
     else if (state.topics.length && intent !== 'count' && intent !== 'when' && intent !== 'latest') {
@@ -519,13 +556,17 @@ export async function ask(userId: string, req: AskRequest): Promise<AskResponse>
       const span = Math.max(1, newest - oldest);
       ordered.sort((a, b) => (retrieved.topicHits.get(b.id) ?? 0) + (b.date - oldest) / span - ((retrieved.topicHits.get(a.id) ?? 0) + (a.date - oldest) / span));
     } else ordered.sort((a, b) => b.date - a.date);
-    let refs = ordered.slice(0, 8);
+    let refHits = ordered.slice(0, 8);
     // make sure the oldest match is citable for count/when answers
-    if ((intent === 'count' || intent === 'when') && ordered.length > 8) refs = [...ordered.slice(0, 7), ordered[ordered.length - 1]];
+    if ((intent === 'count' || intent === 'when') && ordered.length > 8) {
+      const oldest = ordered.reduce((a, b) => (b.date < a.date ? b : a));
+      refHits = [...ordered.slice(0, 7), oldest];
+    }
+    const refs = load(refHits.map((h) => h.id));
 
     if (refs.length === 0) {
       // nothing to ground an LLM answer on — the extractive wording is precise here
-      return { value: { answer: await localAnswer(userId, question, intent, state, retrieved, refs), references: [], provider: resolved.label }, cacheable: false };
+      return { value: { answer: await localAnswer(userId, question, intent, state, retrieved, refs, load), references: [], provider: resolved.label }, cacheable: false };
     }
     const r = await runAI(resolved, {
       llm: async (p) => {
@@ -545,7 +586,7 @@ export async function ask(userId: string, req: AskRequest): Promise<AskResponse>
           temperature: 0.2,
         });
       },
-      local: () => localAnswer(userId, question, intent, state, retrieved, refs),
+      local: () => localAnswer(userId, question, intent, state, retrieved, refs, load),
     });
     return { value: { answer: r.value.trim(), references: refs.map(toRef), provider: r.label }, cacheable: r.cacheable };
   });

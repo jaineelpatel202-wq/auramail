@@ -60,10 +60,16 @@ export async function fetchJson<T>(url: string, init: RequestInit & { timeoutMs:
   const outer = init.signal;
   if (outer) outer.addEventListener('abort', () => controller.abort(), { once: true });
   try {
-    const res = await fetch(url, { ...init, signal: controller.signal });
+    const res = await fetch(url, { ...init, signal: controller.signal, redirect: 'error' });
     const body = await res.text();
-    if (!res.ok) throw new Error(`HTTP ${res.status}: ${body.slice(0, 200)}`);
-    return JSON.parse(body) as T;
+    // Never echo remote bodies back to the client (these URLs are user-configurable)
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (body.length > 5_000_000) throw new Error('response too large');
+    try {
+      return JSON.parse(body) as T;
+    } catch {
+      throw new Error('invalid JSON response');
+    }
   } finally {
     clearTimeout(timer);
   }

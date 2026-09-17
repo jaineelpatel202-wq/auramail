@@ -1,7 +1,7 @@
 /**
  * Search query engine over the blind index.
- *   1. parse operators / quoted phrases / free terms
- *   2. intersect token posting lists (rarest first)
+ *   1. parse operators / quoted phrases / free terms into AND-ed OR-groups of index tokens
+ *   2. intersect group posting lists (rarest group first)
  *   3. apply scope + SQL filters, order by date desc, collapse duplicate copies (Gmail "All Mail")
  *   4. post-filter quoted phrases by decrypting candidates
  */
@@ -11,15 +11,18 @@ import { searchToken, tryDecryptJson } from '../../crypto/cipher';
 import { decodeMeta, getMessageSummaries, listFolders, type StoredBody } from '../store';
 import { listAccounts } from '../accounts';
 import { bodyText, fold } from '../ai/text';
-import { normTokens } from './tokenize';
+import { MAX_PREFIX, normTokens, termGroup } from './tokenize';
 
 const CATEGORIES: MailCategory[] = ['primary', 'work', 'finance', 'social', 'promotions', 'updates', 'travel', 'personal', 'forums'];
 
+/** OR-group of index tokens (any may match). */
+export type TokenGroup = string[];
+
 export interface ParsedQuery {
-  /** Every token must match (AND) */
-  tokens: string[];
-  /** Tokens that must not match */
-  exclude: string[];
+  /** Every group must match (AND); within a group any token may match (OR) */
+  groups: TokenGroup[];
+  /** Messages matching any of these groups are excluded */
+  exclude: TokenGroup[];
   /** Folded phrases that must appear verbatim (post-filter) */
   phrases: string[];
   hasAttachment?: boolean;
@@ -32,7 +35,7 @@ export interface ParsedQuery {
   after?: number;
   before?: number;
   category?: MailCategory;
-  /** true when the query has any constraint at all */
+  /** true when the query has no constraint at all */
   empty: boolean;
 }
 
@@ -66,21 +69,18 @@ function parseDay(value: string, endOfDay = false): number | undefined {
   return d.getTime();
 }
 
-function addressTokens(field: 'from' | 'to', value: string): string[] {
+function addressGroups(field: 'from' | 'to', value: string): TokenGroup[] {
   const v = fold(value).replace(/^<|>$/g, '').trim();
   if (!v) return [];
-  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) return [`${field}:${v}`];
-  if (/^@?[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(v)) return [`${field}:${v.replace(/^@/, '')}`];
-  return normTokens(v).map((t) => `${field}:${t}`);
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) return [[`${field}:${v}`]];
+  if (/^@?[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(v)) return [[`${field}:${v.replace(/^@/, '')}`]];
+  return normTokens(v).map((t) => [`${field}:${t}`]);
 }
 
-/** Free text → tokens (addresses/domains are split into their parts, which are all indexed). */
-function freeTokens(value: string): string[] {
-  return normTokens(value);
-}
+const freeGroups = (value: string): TokenGroup[] => normTokens(value).map((t) => termGroup(t));
 
 export function parseSearchQuery(q: string, extra: Partial<SearchQuery> = {}): ParsedQuery {
-  const parsed: ParsedQuery = { tokens: [], exclude: [], phrases: [], folderNames: [], accountTerms: [], empty: true };
+  const parsed: ParsedQuery = { groups: [], exclude: [], phrases: [], folderNames: [], accountTerms: [], empty: true };
   const re = /(-?)([a-zA-Z_]+):("([^"]*)"|(\S+))|(-?)"([^"]*)"?|(\S+)/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(q ?? ''))) {
@@ -89,29 +89,29 @@ export function parseSearchQuery(q: string, extra: Partial<SearchQuery> = {}): P
       const op = m[2].toLowerCase();
       const value = (m[4] ?? m[5] ?? '').trim();
       if (!value) continue;
-      const target = negate ? parsed.exclude : parsed.tokens;
+      const target = negate ? parsed.exclude : parsed.groups;
       const lower = value.toLowerCase();
       switch (op) {
         case 'from':
         case 'sender':
-          target.push(...addressTokens('from', value));
+          target.push(...addressGroups('from', value));
           break;
         case 'to':
         case 'cc':
         case 'bcc':
-          target.push(...addressTokens('to', value));
+          target.push(...addressGroups('to', value));
           break;
         case 'subject':
-          target.push(...normTokens(value).map((t) => `subject:${t}`));
+          target.push(...normTokens(value).map((t) => [`subject:${t}`]));
           break;
         case 'att':
         case 'attachment':
         case 'filename':
-          target.push(...normTokens(value).map((t) => `att:${t}`));
+          target.push(...normTokens(value).map((t) => [`att:${t}`]));
           break;
         case 'has':
           if (/^attach/.test(lower)) parsed.hasAttachment = !negate;
-          else target.push(`att:${lower}`); // has:pdf
+          else target.push([`att:${lower}`]); // has:pdf
           break;
         case 'is':
           if (lower === 'unread') parsed.unread = !negate;
@@ -155,40 +155,46 @@ export function parseSearchQuery(q: string, extra: Partial<SearchQuery> = {}): P
           parsed.accountTerms.push(lower);
           break;
         default:
-          target.push(...freeTokens(`${op} ${value}`));
+          target.push(...freeGroups(`${op} ${value}`));
       }
     } else if (m[7] !== undefined) {
       const phrase = m[7].trim();
       if (!phrase) continue;
-      const toks = freeTokens(phrase);
+      const groups = freeGroups(phrase);
       if (m[6] === '-') {
-        if (toks.length === 1) parsed.exclude.push(toks[0]);
+        if (groups.length === 1) parsed.exclude.push(groups[0]);
         continue;
       }
-      parsed.tokens.push(...toks);
-      if (toks.length > 1) parsed.phrases.push(phraseKey(phrase));
+      parsed.groups.push(...groups);
+      if (groups.length > 1) parsed.phrases.push(phraseKey(phrase));
     } else if (m[8] !== undefined) {
       const term = m[8];
-      if (term.startsWith('-') && term.length > 1) {
-        parsed.exclude.push(...freeTokens(term.slice(1)));
-      } else {
-        parsed.tokens.push(...freeTokens(term));
-      }
+      if (term.startsWith('-') && term.length > 1) parsed.exclude.push(...freeGroups(term.slice(1)));
+      else parsed.groups.push(...freeGroups(term));
     }
   }
 
   // Structured params from the query string
-  if (extra.from) parsed.tokens.push(...addressTokens('from', extra.from));
+  if (extra.from) parsed.groups.push(...addressGroups('from', extra.from));
   if (extra.hasAttachment) parsed.hasAttachment = true;
   if (extra.unread) parsed.unread = true;
   if (extra.category) parsed.category = extra.category;
   if (extra.after) parsed.after = parseDay(extra.after) ?? parsed.after;
   if (extra.before) parsed.before = parseDay(extra.before) ?? parsed.before;
 
-  parsed.tokens = [...new Set(parsed.tokens)];
-  parsed.exclude = [...new Set(parsed.exclude)];
+  const dedupe = (groups: TokenGroup[]) => {
+    const seen = new Set<string>();
+    return groups.filter((g) => {
+      const k = g.join('|');
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  };
+  parsed.groups = dedupe(parsed.groups);
+  parsed.exclude = dedupe(parsed.exclude);
   parsed.empty =
-    parsed.tokens.length === 0 &&
+    parsed.groups.length === 0 &&
     parsed.phrases.length === 0 &&
     parsed.hasAttachment === undefined &&
     parsed.unread === undefined &&
@@ -210,21 +216,28 @@ export function phraseKey(s: string): string {
 
 /* ───────────── Posting lists ───────────── */
 
+/** Posting-list size, capped (only used to order intersections — no need to count huge lists exactly). */
+const COUNT_CAP = 20_000;
 export function tokenCount(userId: string, token: string): number {
   return (
-    db.prepare<[string, Buffer], { n: number }>('SELECT COUNT(*) AS n FROM search_index WHERE user_id = ? AND token = ?').get(userId, searchToken(userId, token))?.n ?? 0
+    db
+      .prepare<[string, Buffer, number], { n: number }>('SELECT COUNT(*) AS n FROM (SELECT 1 FROM search_index WHERE user_id = ? AND token = ? LIMIT ?)')
+      .get(userId, searchToken(userId, token), COUNT_CAP)?.n ?? 0
   );
 }
 
 export function postingIds(userId: string, token: string): string[] {
-  return db
-    .prepare('SELECT message_id FROM search_index WHERE user_id = ? AND token = ?')
-    .pluck()
-    .all(userId, searchToken(userId, token)) as string[];
+  return db.prepare('SELECT message_id FROM search_index WHERE user_id = ? AND token = ?').pluck().all(userId, searchToken(userId, token)) as string[];
 }
 
-function filterPosting(userId: string, token: string, ids: string[]): string[] {
-  const out: string[] = [];
+/** Union of posting lists of a group. */
+export function groupIds(userId: string, group: TokenGroup): Set<string> {
+  const out = new Set<string>();
+  for (const t of group) for (const id of postingIds(userId, t)) out.add(id);
+  return out;
+}
+
+function filterPosting(userId: string, token: string, ids: string[], into: Set<string>) {
   const tok = searchToken(userId, token);
   for (let i = 0; i < ids.length; i += 900) {
     const chunk = ids.slice(i, i + 900);
@@ -232,49 +245,58 @@ function filterPosting(userId: string, token: string, ids: string[]): string[] {
       .prepare(`SELECT message_id FROM search_index WHERE user_id = ? AND token = ? AND message_id IN (${placeholders(chunk.length)})`)
       .pluck()
       .all(userId, tok, ...chunk) as string[];
-    out.push(...rows);
+    for (const id of rows) into.add(id);
   }
-  return out;
 }
 
-/**
- * Resolve a token that has no postings: long partial words fall back to their 12-char prefix (the longest
- * prefix indexed), and field-qualified subject terms fall back to the plain token.
- */
-function resolveToken(userId: string, token: string): { token: string; count: number } {
-  let count = tokenCount(userId, token);
-  if (count > 0) return { token, count };
-  const colon = token.indexOf(':');
-  const field = colon > 0 && !token.startsWith('') ? token.slice(0, colon) : '';
-  const word = field ? token.slice(colon + 1) : token;
-  if (field === 'subject' || field === 'att') {
-    const r = resolveToken(userId, word);
-    if (r.count > 0) return r;
+/** Resolve a group's tokens: drop empty ones; long partial words fall back to their 12-char indexed prefix. */
+function resolveGroup(userId: string, group: TokenGroup): { tokens: { token: string; count: number }[]; count: number } {
+  const tokens: { token: string; count: number }[] = [];
+  for (const token of group) {
+    let count = tokenCount(userId, token);
+    let use = token;
+    if (count === 0) {
+      const colon = token.indexOf(':');
+      const field = colon > 0 ? token.slice(0, colon) : '';
+      const word = field ? token.slice(colon + 1) : token;
+      if (field && field !== 'att' && word.length > MAX_PREFIX && !word.includes('@') && !word.includes('.')) {
+        use = `${field}:${word.slice(0, MAX_PREFIX)}`;
+        count = tokenCount(userId, use);
+      }
+    }
+    if (count > 0) tokens.push({ token: use, count });
   }
-  if (word.length > 12 && !word.includes('@') && !word.includes('.')) {
-    const prefixed = (field ? field + ':' : '') + word.slice(0, 12);
-    count = tokenCount(userId, prefixed);
-    if (count > 0) return { token: prefixed, count };
-  }
-  return { token, count: 0 };
+  return { tokens, count: tokens.reduce((a, t) => a + t.count, 0) };
 }
 
-/** AND-intersection of posting lists, rarest first. null = no token constraint. */
-export function intersectTokens(userId: string, tokens: string[]): Set<string> | null {
-  if (tokens.length === 0) return null;
-  const resolved = tokens.map((t) => resolveToken(userId, t)).sort((a, b) => a.count - b.count);
+/** AND-intersection of OR-groups, rarest group first. null = no token constraint. */
+export function intersectGroups(userId: string, groups: TokenGroup[]): Set<string> | null {
+  if (groups.length === 0) return null;
+  const resolved = groups.map((g) => resolveGroup(userId, g)).sort((a, b) => a.count - b.count);
   if (resolved[0].count === 0) return new Set();
-  let ids = postingIds(userId, resolved[0].token);
+  let ids: string[] = [];
+  const first = new Set<string>();
+  for (const t of resolved[0].tokens) for (const id of postingIds(userId, t.token)) first.add(id);
+  ids = [...first];
   for (let i = 1; i < resolved.length && ids.length > 0; i++) {
-    const r = resolved[i];
-    if (ids.length <= 3000 || r.count > ids.length * 4) {
-      ids = filterPosting(userId, r.token, ids);
+    const g = resolved[i];
+    const next = new Set<string>();
+    // Point lookups only pay off when the candidate set is tiny relative to the posting list;
+    // otherwise one sequential read of the list is far cheaper than thousands of random B-tree probes.
+    if (ids.length <= 300 || g.count > ids.length * 30) {
+      for (const t of g.tokens) filterPosting(userId, t.token, ids, next);
+      ids = ids.filter((id) => next.has(id));
     } else {
-      const other = new Set(postingIds(userId, r.token));
-      ids = ids.filter((id) => other.has(id));
+      for (const t of g.tokens) for (const id of postingIds(userId, t.token)) next.add(id);
+      ids = ids.filter((id) => next.has(id));
     }
   }
   return new Set(ids);
+}
+
+/** AND of single tokens (convenience for callers with field-qualified tokens). */
+export function intersectTokens(userId: string, tokens: string[]): Set<string> | null {
+  return intersectGroups(userId, tokens.map((t) => [t]));
 }
 
 /* ───────────── Execution ───────────── */
@@ -289,7 +311,7 @@ export interface ExecuteOptions {
   scope: SearchQuery['scope'];
   accountId?: string;
   folderId?: string;
-  /** Pre-computed candidate ids to AND with the parsed tokens */
+  /** Pre-computed candidate ids to AND with the parsed groups */
   restrictTo?: Set<string> | null;
   /** Max rows to phrase-check by decrypting (keeps worst case bounded) */
   phraseCheckLimit?: number;
@@ -297,15 +319,21 @@ export interface ExecuteOptions {
 
 /** Run a parsed query → deduplicated rows ordered by date desc (all matches, not paginated). */
 export function executeSearch(userId: string, parsed: ParsedQuery, opts: ExecuteOptions): SearchRow[] {
-  let candidates = intersectTokens(userId, parsed.tokens);
+  let candidates = intersectGroups(userId, parsed.groups);
   if (opts.restrictTo) {
     candidates = candidates ? new Set([...candidates].filter((id) => opts.restrictTo!.has(id))) : new Set(opts.restrictTo);
   }
   if (candidates && candidates.size === 0) return [];
-  if (parsed.exclude.length && candidates) {
-    for (const t of parsed.exclude) for (const id of postingIds(userId, t)) candidates.delete(id);
+  let excluded: Set<string> | null = null;
+  if (parsed.exclude.length) {
+    excluded = new Set();
+    for (const g of parsed.exclude) for (const id of groupIds(userId, g)) excluded.add(id);
+    if (candidates) {
+      for (const id of excluded) candidates.delete(id);
+      excluded = null;
+      if (candidates.size === 0) return [];
+    }
   }
-  const excluded = parsed.exclude.length && !candidates ? new Set(parsed.exclude.flatMap((t) => postingIds(userId, t))) : null;
 
   const where: string[] = ['m.user_id = ?'];
   const params: unknown[] = [userId];
@@ -336,9 +364,7 @@ export function executeSearch(userId: string, parsed: ParsedQuery, opts: Execute
     params.push(...folders.map((f) => f.id));
   }
   if (parsed.accountTerms.length) {
-    const accounts = listAccounts(userId).filter((a) =>
-      parsed.accountTerms.some((t) => a.email.toLowerCase().includes(t) || a.displayName.toLowerCase().includes(t)),
-    );
+    const accounts = listAccounts(userId).filter((a) => parsed.accountTerms.some((t) => a.email.toLowerCase().includes(t) || a.displayName.toLowerCase().includes(t)));
     if (accounts.length === 0) return [];
     where.push(`m.account_id IN (${placeholders(accounts.length)})`);
     params.push(...accounts.map((a) => a.id));
@@ -362,24 +388,21 @@ export function executeSearch(userId: string, parsed: ParsedQuery, opts: Execute
 
   type Row = { id: string; date: number; message_id_hash: string | null; special_use: SpecialUse | null };
   const base = `SELECT m.id, m.date, m.message_id_hash, f.special_use FROM messages m JOIN folders f ON f.id = m.folder_id WHERE ${where.join(' AND ')}`;
-  let rows: Row[];
+  let rows: Row[] = [];
   if (candidates && candidates.size <= 5000) {
     const ids = [...candidates];
-    rows = [];
     for (let i = 0; i < ids.length; i += 900) {
       const chunk = ids.slice(i, i + 900);
       rows.push(...(db.prepare(`${base} AND m.id IN (${placeholders(chunk.length)})`).all(...params, ...chunk) as Row[]));
     }
     rows.sort((a, b) => b.date - a.date);
   } else {
-    rows = [];
     for (const r of db.prepare(`${base} ORDER BY m.date DESC`).iterate(...params) as IterableIterator<Row>) {
       if (candidates && !candidates.has(r.id)) continue;
       if (excluded?.has(r.id)) continue;
       rows.push(r);
     }
   }
-  if (excluded && candidates) rows = rows.filter((r) => !excluded.has(r.id));
 
   // Collapse copies of the same Message-ID (e.g. INBOX + [Gmail]/All Mail), preferring real folders
   const out: SearchRow[] = [];
@@ -411,9 +434,7 @@ export function executeSearch(userId: string, parsed: ParsedQuery, opts: Execute
     const hay =
       ' ' +
       phraseKey(
-        [meta.subject, meta.from.name, meta.from.address, ...meta.to.map((a) => `${a.name} ${a.address}`), meta.attachments.map((a) => a.filename).join(' '), bodyText(body)].join(
-          ' \n ',
-        ),
+        [meta.subject, meta.from.name, meta.from.address, ...meta.to.map((a) => `${a.name} ${a.address}`), meta.attachments.map((a) => a.filename).join(' '), bodyText(body)].join(' \n '),
       ) +
       ' ';
     if (parsed.phrases.every((p) => hay.includes(' ' + p + ' '))) checked.push(r);

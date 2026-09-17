@@ -3,7 +3,7 @@ import { bus } from '../../lib/bus';
 import { db } from '../../db';
 import { backfillIndex, enqueueIndex } from './indexer';
 
-export { searchMessages, parseSearchQuery, executeSearch, intersectTokens, postingIds, tokenCount, phraseKey } from './query';
+export { searchMessages, parseSearchQuery, executeSearch, intersectGroups, intersectTokens, groupIds, postingIds, tokenCount, phraseKey } from './query';
 export { indexMessageNow, enqueueIndex } from './indexer';
 
 let started = false;

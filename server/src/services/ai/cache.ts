@@ -25,10 +25,13 @@ function normalize(value: unknown): unknown {
   return value;
 }
 
+/** Bump when prompts or the built-in engine change so stale cached outputs aren't served. */
+const ENGINE_VERSION = 'e3';
+
 export function cacheKey(kind: string, provider: string, model: string, inputs: unknown): string {
   return crypto
     .createHash('sha256')
-    .update(JSON.stringify([kind, provider, model, normalize(inputs)]))
+    .update(JSON.stringify([ENGINE_VERSION, kind, provider, model, normalize(inputs)]))
     .digest('hex');
 }
 

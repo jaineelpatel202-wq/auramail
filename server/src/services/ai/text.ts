@@ -108,9 +108,25 @@ export function stripQuotedAndSignature(text: string): string {
     const trimmed = line.trim();
     if (trimmed.startsWith('>')) continue;
     if (SIGNATURE_MARKERS.some((re) => re.test(trimmed))) break;
-    if (QUOTE_HEADER[0].test(trimmed) || QUOTE_HEADER[1].test(trimmed) || QUOTE_HEADER[4].test(trimmed) || QUOTE_HEADER[5].test(trimmed)) break;
+    const wroteHeader = QUOTE_HEADER[0].test(trimmed) || QUOTE_HEADER[4].test(trimmed) || QUOTE_HEADER[5].test(trimmed);
     // "On Tue, 15 Sep 2026 at 10:00, Priya Shah <priya@…>" wrapped over two lines
-    if (/^\s*On\s.{4,120}$/i.test(trimmed) && /(wrote|writes):\s*$/i.test(lines[i + 1]?.trim() ?? '')) break;
+    const wrappedHeader = /^\s*On\s.{4,120}$/i.test(trimmed) && /(wrote|writes):\s*$/i.test(lines[i + 1]?.trim() ?? '');
+    if (wroteHeader || wrappedHeader) {
+      // Bottom-posting: skip the header + ">"-quoted block and keep any reply written below it.
+      let j = i + (wrappedHeader ? 2 : 1);
+      while (j < lines.length && (!lines[j].trim() || lines[j].trim().startsWith('>'))) j++;
+      if (j < lines.length && lines.slice(i + 1, j).some((l) => l.trim().startsWith('>'))) {
+        i = j - 1;
+        continue;
+      }
+      break;
+    }
+    if (/^-{3,}\s*Forwarded message\s*-{3,}$|^Begin forwarded message:?$/i.test(trimmed)) {
+      // forwarded content is the point of the email — keep it (and its header block)
+      out.push(...lines.slice(i));
+      break;
+    }
+    if (QUOTE_HEADER[1].test(trimmed)) break;
     if (QUOTE_HEADER[2].test(trimmed) && /^\s*From:/i.test(lines[i + 1] ?? '')) break;
     if (/^\s*From:\s.+/i.test(trimmed)) {
       const next = lines.slice(i + 1, i + 4).join('\n');

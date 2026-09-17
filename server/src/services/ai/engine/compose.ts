@@ -6,6 +6,7 @@ import * as chrono from 'chrono-node';
 import type { UserSettings } from '@shared/types';
 import { capitalize, ensureTerminalPunctuation, formatDay, jaccard, normalizeSpaces, splitSentences } from '../text';
 import { analyzeMessage, attachmentFacts, dedupeStrings, flipPerspective, humanWhen, topicOverlap, topSentences, type MessageAnalysis, type QuestionInfo } from './analyze';
+import { summarizeMessageLocal } from './summarize';
 
 export type Tone = UserSettings['ai']['tone'];
 export type Length = 'short' | 'medium' | 'long';
@@ -281,7 +282,7 @@ export function instructionSentences(instruction: string, tone: Tone, ref: Date)
   return { sentences: sentences.filter(Boolean), recipient };
 }
 
-function subjectFromInstruction(instruction: string, ref: Date): string {
+export function subjectFromInstruction(instruction: string, ref: Date): string {
   let s = instruction.trim().split(INSTR_SPLIT)[0] ?? instruction.trim();
   const lead = s.match(/^(?:please\s+)?(?:write|draft|compose|send)?\s*(?:an?\s+)?(?:email|note|message)?\s*(?:to\s+[A-Z][a-z]+\s*)?(?:saying|about|asking|that)?\s*/i);
   if (lead) s = s.slice(lead[0].length);
@@ -294,6 +295,7 @@ function subjectFromInstruction(instruction: string, ref: Date): string {
   s = s
     .replace(/\b(asap|soon|please|today|tomorrow)\b/gi, '')
     .replace(/^(the|a|an|my|our|your|some)\s+/i, '')
+    .replace(/\s+(is|are|was|were)\s+(attached|below|enclosed|ready|done|here)\b.*$/i, '')
     .replace(/\s+(by|on|at|before|until|for)\s*$/i, '')
     .replace(/\s{2,}/g, ' ')
     .replace(/[.!?,;:]+$/, '')
@@ -332,10 +334,12 @@ export function composeDraft(input: ComposeInput): ComposeOutput {
 
   /* ── forward ── */
   if (input.mode === 'forward' && msg) {
-    const summary = topSentences(splitSentences(msg.text), 2).join(' ');
-    const lines = [pick(tone, { professional: 'Hi,', friendly: 'Hi!', formal: 'Hello,', concise: 'Hi,' })];
+    const narrated = summarizeMessageLocal({ ...msg, isOutgoing: false, attachments: input.attachments }).summary;
+    const summary = /\bwrote:/.test(narrated) ? topSentences(splitSentences(msg.text), 2).join(' ') : narrated;
+    const instr = input.instruction ? instructionSentences(input.instruction, tone, ref) : null;
+    const lines = [instr?.recipient ? greetingLine(tone, input.style, instr.recipient) : pick(tone, { professional: 'Hi,', friendly: 'Hi!', formal: 'Hello,', concise: 'Hi,' })];
     lines.push(`Forwarding "${msg.subject}" from ${msg.fromName || msg.fromAddress} (${formatDay(msg.date)}).${summary ? ` In short: ${summary}` : ''}`);
-    if (input.instruction) lines.push(instructionSentences(input.instruction, tone, ref).sentences.join(' '));
+    if (instr) lines.push(instr.sentences.join(' '));
     else lines.push(pick(tone, { professional: 'Sharing for visibility — let me know your thoughts.', friendly: 'Thought you’d want to see this — let me know what you think!', formal: 'I am forwarding this for your information; please let me know your thoughts.', concise: 'FYI.' }));
     lines.push(signoffLines(tone, input.style, name));
     return { text: lines.filter(Boolean).join('\n\n'), usedAttachments };
@@ -389,6 +393,14 @@ export function composeDraft(input: ComposeInput): ComposeOutput {
     const otherDated = a.sentences.find((s) => s !== q.sentence && a.dates.some((d) => d.sentence === s));
     for (const s of answerQuestion(q, tone, a, stance, deadlineFor(q.sentence) ?? (otherDated ? deadlineFor(otherDated) : undefined))) {
       if (!instr.some((i) => jaccard(i, s) > 0.5 || topicOverlap(i, q.sentence) >= 2)) answers.push(s);
+    }
+  }
+  // Sender deadlines ("We would like to sign by Friday.") → reassure
+  for (const s of a.sentences) {
+    const m = s.match(/^(?:we|i)\s+(?:would like|'d like|want|need|plan|hope|intend|aim|are hoping|expect)\s+to\s+(.+?\b(?:by|before|until|no later than)\b.+?)[.!]?$/i);
+    if (m && !stance.negative && a.dates.some((d) => d.sentence === s)) {
+      const x = flipPerspective(m[1]);
+      answers.push(pick(tone, { professional: `Noted that you'd like to ${x} — I'll make sure everything is ready in time.`, friendly: `${capitalize(x)} sounds good — I'll make sure everything's ready!`, formal: `I note that you would like to ${x}; I will ensure everything is in place in good time.`, concise: `${capitalize(x)} works.` }));
     }
   }
   if (a.forUser && !stance.negative) {
