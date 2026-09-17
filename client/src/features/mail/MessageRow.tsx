@@ -84,7 +84,11 @@ function MessageRowImpl({
       ) : checked ? (
         <div className="absolute inset-0 rounded-[16px] bg-fill-active" />
       ) : (
-        <div className="absolute inset-0 rounded-[16px] bg-fill-hover opacity-0 transition-opacity duration-150 group-hover:opacity-100" />
+        <>
+          {/* unread rows carry a soft accent wash so they stand out from read mail at a glance */}
+          {unread && <div className="absolute inset-0 rounded-[16px] bg-[color-mix(in_srgb,var(--accent)_7%,transparent)] dark:bg-[color-mix(in_srgb,var(--accent)_14%,transparent)]" />}
+          <div className="absolute inset-0 rounded-[16px] bg-fill-hover opacity-0 transition-opacity duration-150 group-hover:opacity-100" />
+        </>
       )}
       {justArrived && (
         <motion.div
@@ -97,7 +101,10 @@ function MessageRowImpl({
 
       {/* unread dot */}
       <span
-        className={cn('absolute left-[5px] top-[calc(var(--row-py)+14px)] size-[7px] rounded-full bg-accent transition-transform duration-200', unread ? 'scale-100' : 'scale-0')}
+        className={cn(
+          'absolute left-[3px] top-[calc(var(--row-py)+13px)] size-[9px] rounded-full bg-accent shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_22%,transparent)] transition-transform duration-200',
+          unread ? 'scale-100' : 'scale-0',
+        )}
         aria-hidden
       />
 
@@ -136,7 +143,7 @@ function MessageRowImpl({
       <div className="relative min-w-0 flex-1">
         {/* line 1: sender · meta */}
         <div className="flex items-center gap-2">
-          <span className={cn('min-w-0 truncate text-[0.9375rem] leading-6 text-fg', unread ? 'font-semibold' : 'font-medium')}>
+          <span className={cn('min-w-0 truncate text-[0.9375rem] leading-6', unread ? 'font-bold text-fg' : 'font-normal text-fg-2')}>
             <Highlight text={who} terms={highlight} />
           </span>
           {item.messageCount > 1 && (
@@ -156,7 +163,7 @@ function MessageRowImpl({
         </div>
 
         {/* line 2: subject */}
-        <div className={cn('truncate text-sm leading-5 text-fg', unread ? 'font-semibold' : 'font-normal')}>
+        <div className={cn('truncate text-sm leading-5', unread ? 'font-semibold text-fg' : 'font-normal text-fg-2')}>
           <Highlight text={m.subject || '(no subject)'} terms={highlight} />
         </div>
 

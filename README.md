@@ -15,7 +15,7 @@ A self-hosted, multi-user, **AI-assisted unified inbox** for any IMAP/SMTP mailb
 - Email **categories** (Primary, Work, Finance, Social, Promotions, Updates, Travel, Personal, Forums) and a learning **spam filter**.
 - **Automated filters** ("if sender is X → move to folder Y", mark read, flag, categorize…) applied during sync, or run on existing mail.
 - **Global search** across all accounts, one account or one folder, with operators: `from:` `to:` `subject:` `has:attachment` `is:unread` `is:flagged` `in:sent` `before:` `after:` `"exact phrase"`.
-- **Attachments preview** (PDF, images, Word, Excel/CSV, text) — and draft your reply side-by-side with the file.
+- **Attachments preview** (PDF, images, Word, RTF, Excel/CSV, text) — and draft your reply side-by-side with the file.
 - **Multiple signatures per account**, including raw **HTML signatures**; insert any HTML code into a message and it renders.
 - **Contact book** built automatically from received and sent mail, filterable by domain and domain extension (.com, .io, .co.uk…).
 
