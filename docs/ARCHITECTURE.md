@@ -128,11 +128,19 @@ All routes are under `/api`, JSON in/out, require a session unless noted. List e
 | GET | `/messages/:id` | → `MessageDetail`. **Never** changes flags. If body not yet stored, fetch from IMAP on demand. |
 | POST | `/messages/actions` | `MessageActionRequest` → `{ affected }` |
 | GET | `/threads/:threadId` | → `ThreadDetail` (all folders incl. Sent; oldest first) |
+| GET | `/labels` | → `Label[]` (ordered, with unread counts; Trash/Junk excluded) |
+| POST | `/labels` | `LabelInput` → `Label` (409 on a duplicate name, case-insensitive) |
+| PATCH | `/labels/:id` | `LabelPatch` → `Label` (rename, recolour, reorder) |
+| DELETE | `/labels/:id` | → `{ ok }` — removes the label from every email; emails stay |
 | GET | `/status` | → `AccountStatus[]` |
 | POST | `/status/:accountId/check` | → `AccountStatus` (re-probe IMAP + SMTP now) |
 
 Unified mailboxes (`view=unified&mailbox=…`): inbox/sent/drafts/junk/archive/trash map to each account's special-use folder; `flagged` = flagged=1 across non-trash/junk folders; `unread` = seen=0 in inboxes; `all` = everything except trash/junk.
 Thread list rows group by `thread_id` among messages **in the requested scope**, but `messageCount`, `hasOutgoing`, `participants` consider the whole thread (so replies sitting in Sent are counted and tagged).
+
+Conversation grouping (`store.resolveThread`), in order: In-Reply-To/References → reply-prefixed subject within 60 days → **same normalized subject + a shared participant** (From/To/Cc/Bcc, stored as keyed hashes in `message_addresses`) within 60 days. The user's own addresses (linked accounts and any address they send from) never count as shared, and bounces/auto-replies never group by subject. `services/mail/grouping.ts` regroups mail stored before this rule once, in the background after startup.
+
+Custom labels (`view=label&labelId=…`, actions `label`/`unlabel` with `labelId`) are AuraMail-only and never synced to IMAP. `message_labels` keys emails by `COALESCE(message_id_hash, 'id:' || id)`, so labels survive moves and resyncs; emails that join a labelled conversation inherit its labels. Summaries carry `labelIds`.
 
 ### Agent B — sending, drafts, signatures, filters, contacts, security
 | Method | Path | Body/query → Response |
@@ -236,6 +244,7 @@ Thread list rows group by `thread_id` among messages **in the requested scope**,
 | `outbox:updated` | B | undo-send toast state (E2) |
 | `notification:new` | D | bell badge, browser notification (F) |
 | `settings:updated` | LEAD | theme re-applied |
+| `labels:updated` | labels | refresh label list / counts |
 
 ## 7. Client layout & ownership
 
@@ -266,7 +275,8 @@ client/src/
 
 Mail routes (E1 owns parsing):
 - `/mail` → redirect `/mail/unified/inbox`
-- `/mail/unified/:mailbox` · `/mail/account/:accountId/:mailbox` · `/mail/folder/:folderId`
+- `/mail/unified/:mailbox` · `/mail/account/:accountId/:mailbox` · `/mail/folder/:folderId` · `/mail/label/:labelId`
+- Favourites (side panel) live in `UserSettings.sidebar.favorites`; `UserSettings.reading.openMode` = `split` (reading pane) or `fullscreen` (list hidden while reading, with a conversation side panel).
 - `?thread=<threadId>` selects a conversation; `?message=<id>` scrolls to a message within it.
 
 ## 8. Design system — "Liquid glass", light by default

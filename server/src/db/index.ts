@@ -304,6 +304,37 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX idx_pgp_email ON pgp_keys(user_id, email_hash);
   `,
+  /* v2 — subject + participant conversation grouping, custom labels */ `
+  -- blindHash(address, 'addr') of every From/To/Cc/Bcc address; only for subjects long enough to group on
+  CREATE TABLE message_addresses (
+    message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL,
+    addr_hash TEXT NOT NULL,
+    PRIMARY KEY (message_id, addr_hash)
+  ) WITHOUT ROWID;
+
+  CREATE TABLE labels (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name_hash TEXT NOT NULL,                  -- blindHash(lowercased name, 'label')
+    data_enc TEXT NOT NULL,                   -- {name, color}
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE (user_id, name_hash)
+  );
+
+  -- msg_key = messages.message_id_hash, or 'id:' || messages.id when there is no Message-ID,
+  -- so labels survive moves between folders and mail cache resyncs.
+  CREATE TABLE message_labels (
+    user_id TEXT NOT NULL,
+    msg_key TEXT NOT NULL,
+    label_id TEXT NOT NULL REFERENCES labels(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, msg_key, label_id)
+  ) WITHOUT ROWID;
+  CREATE INDEX idx_message_labels_label ON message_labels(label_id);
+  `,
 ];
 
 export function migrate() {

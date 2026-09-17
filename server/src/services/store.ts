@@ -213,7 +213,68 @@ export function rowToSummary(userId: string, row: Omit<MessageRow, 'body_enc'> |
     hasAttachments: !!row.has_attachments,
     attachments: m.attachments.filter((a) => !a.inline),
     isEncrypted: !!row.is_encrypted,
+    labelIds: labelIdsOf(userId, row),
   };
+}
+
+/* ───────────── Labels & participants ───────────── */
+
+/** Ties labels to an email across folder copies, moves and mail-cache resyncs (see message_labels). */
+export const labelKey = (row: { id: string; message_id_hash: string | null }) => row.message_id_hash ?? `id:${row.id}`;
+
+export function labelIdsOf(userId: string, row: { id: string; message_id_hash: string | null }): string[] {
+  return db
+    .prepare<[string, string], { label_id: string }>('SELECT label_id FROM message_labels WHERE user_id = ? AND msg_key = ?')
+    .all(userId, labelKey(row))
+    .map((r) => r.label_id);
+}
+
+/** Conversations group by subject + a shared participant only within this window. */
+export const GROUPING_WINDOW_MS = 60 * 86_400_000;
+/** Normalized subjects shorter than this never group conversations. */
+export const MIN_GROUP_SUBJECT = 3;
+
+/** Bounces and auto-replies share generic subjects across unrelated conversations — never group on them. */
+const AUTOMATED_SUBJECT =
+  /^(undeliverable|undelivered mail|delivery status notification|delivery (has )?failed|mail delivery (failed|failure|subsystem|system)|returned mail|failure notice|message not delivered|non[- ]?delivery|automatic reply|auto[- ]?reply|autoreply|out of (the )?office)\b/i;
+const AUTOMATED_SENDER = /^(mailer-daemon|postmaster)@/i;
+
+/** Whether an email may join or seed a conversation by subject + participant. */
+export function groupsBySubject(meta: Pick<StoredMeta, 'subject' | 'from'>): boolean {
+  const normalized = normalizeSubject(meta.subject);
+  return normalized.length >= MIN_GROUP_SUBJECT && !AUTOMATED_SUBJECT.test(normalized) && !AUTOMATED_SENDER.test(meta.from?.address?.trim() ?? '');
+}
+
+export function participantHashes(userId: string, meta: Pick<StoredMeta, 'from' | 'to' | 'cc' | 'bcc'>): string[] {
+  const out = new Set<string>();
+  for (const a of [meta.from, ...(meta.to ?? []), ...(meta.cc ?? []), ...(meta.bcc ?? [])]) {
+    const address = a?.address?.trim().toLowerCase();
+    if (address) out.add(hashAddress(userId, address));
+  }
+  return [...out];
+}
+
+const ownAddressCache = new Map<string, { at: number; hashes: Set<string> }>();
+
+/**
+ * Hashes of the user's own addresses — linked mailboxes plus every address they have sent from (aliases) —
+ * never counted as a shared participant.
+ */
+export function ownAddressHashes(userId: string): Set<string> {
+  const hit = ownAddressCache.get(userId);
+  if (hit && Date.now() - hit.at < 60_000) return hit.hashes;
+  const hashes = new Set<string>();
+  for (const r of db.prepare<[string], { data_enc: string }>('SELECT data_enc FROM accounts WHERE user_id = ?').all(userId)) {
+    const email = tryDecryptJson<{ email?: string }>(userId, r.data_enc, {}).email;
+    if (email) hashes.add(hashAddress(userId, email));
+  }
+  for (const r of db
+    .prepare<[string], { from_hash: string }>('SELECT DISTINCT from_hash FROM messages WHERE user_id = ? AND is_outgoing = 1 AND from_hash IS NOT NULL')
+    .all(userId)) {
+    hashes.add(r.from_hash);
+  }
+  ownAddressCache.set(userId, { at: Date.now(), hashes });
+  return hashes;
 }
 
 export function rowToDetail(userId: string, row: MessageRow): MessageDetail {
@@ -311,9 +372,14 @@ export const domainOf = (address: string) => (address.split('@')[1] ?? '').trim(
  * Decide which conversation a message belongs to.
  *  1. In-Reply-To / References match a stored Message-ID (or a stored message references this one)
  *  2. Reply/forward-prefixed subject matching a message from the last 60 days
- *  3. Otherwise a new thread
+ *  3. Same subject and at least one shared participant (not the user's own addresses) within 60 days
+ *  4. Otherwise a new thread
  */
-export function resolveThread(userId: string, meta: Pick<StoredMeta, 'messageId' | 'inReplyTo' | 'references' | 'subject'>, date: number): { threadId: string; isFollowUp: boolean } {
+export function resolveThread(
+  userId: string,
+  meta: Pick<StoredMeta, 'messageId' | 'inReplyTo' | 'references' | 'subject' | 'from' | 'to' | 'cc' | 'bcc'>,
+  date: number,
+): { threadId: string; isFollowUp: boolean } {
   const refs = [meta.inReplyTo, ...meta.references].filter((r): r is string => !!r).map((r) => hashMessageId(userId, r));
   for (const h of refs.reverse()) {
     const hit =
@@ -341,6 +407,22 @@ export function resolveThread(userId: string, meta: Pick<StoredMeta, 'messageId'
       )
       .get(userId, blindHash(userId, normalized.toLowerCase(), 'subject'), date - 60 * 86_400_000, date + 86_400_000);
     if (hit) return { threadId: hit.thread_id, isFollowUp: true };
+  }
+  if (groupsBySubject(meta)) {
+    const own = ownAddressHashes(userId);
+    const people = participantHashes(userId, meta)
+      .filter((h) => !own.has(h))
+      .slice(0, 200);
+    if (people.length) {
+      const hit = db
+        .prepare<(string | number)[], { thread_id: string }>(
+          `SELECT m.thread_id FROM messages m JOIN message_addresses a ON a.message_id = m.id
+           WHERE m.user_id = ? AND m.subject_hash = ? AND m.date BETWEEN ? AND ? AND a.addr_hash IN (${placeholders(people.length)})
+           ORDER BY m.date DESC LIMIT 1`,
+        )
+        .get(userId, blindHash(userId, normalized.toLowerCase(), 'subject'), date - GROUPING_WINDOW_MS, date + GROUPING_WINDOW_MS, ...people);
+      if (hit) return { threadId: hit.thread_id, isFollowUp: refs.length > 0 || hasReplyPrefix(meta.subject) };
+    }
   }
   return { threadId: newId(), isFollowUp: refs.length > 0 || hasReplyPrefix(meta.subject) };
 }
@@ -382,6 +464,8 @@ export function insertMessage(userId: string, input: NewMessageInput): { id: str
   const id = newId();
   const normalized = normalizeSubject(m.subject).toLowerCase();
   const fromAddr = m.from.address.toLowerCase();
+  // Addresses the user sends from stop counting as shared participants right away.
+  if (input.isOutgoing && fromAddr) ownAddressCache.get(userId)?.hashes.add(hashAddress(userId, fromAddr));
   tx(() => {
     db.prepare(
       `INSERT INTO messages (id, user_id, account_id, folder_id, uid, thread_id, message_id_hash, in_reply_to_hash, subject_hash,
@@ -421,6 +505,17 @@ export function insertMessage(userId: string, input: NewMessageInput): { id: str
     for (const ref of new Set([m.inReplyTo, ...m.references].filter((r): r is string => !!r))) {
       refStmt.run(id, userId, hashMessageId(userId, ref));
     }
+    if (groupsBySubject(m)) {
+      const addrStmt = db.prepare('INSERT OR IGNORE INTO message_addresses (message_id, user_id, addr_hash) VALUES (?, ?, ?)');
+      for (const h of participantHashes(userId, m)) addrStmt.run(id, userId, h);
+    }
+    // Emails that join a labelled conversation inherit its labels.
+    db.prepare(
+      `INSERT OR IGNORE INTO message_labels (user_id, msg_key, label_id, created_at)
+       SELECT DISTINCT ?, ?, ml.label_id, ? FROM messages t
+       JOIN message_labels ml ON ml.user_id = t.user_id AND ml.msg_key = COALESCE(t.message_id_hash, 'id:' || t.id)
+       WHERE t.user_id = ? AND t.thread_id = ? AND t.id != ?`,
+    ).run(userId, labelKey({ id, message_id_hash: m.messageId ? hashMessageId(userId, m.messageId) : null }), Date.now(), userId, thread.threadId, id);
   });
   return { id, threadId: thread.threadId, isFollowUp: thread.isFollowUp, inserted: true };
 }

@@ -14,10 +14,11 @@ const CATEGORY = z.enum(['primary', 'work', 'finance', 'social', 'promotions', '
 const MAILBOX = z.enum(['inbox', 'sent', 'drafts', 'flagged', 'unread', 'junk', 'archive', 'trash', 'all']);
 
 const listQuery = z.object({
-  view: z.enum(['unified', 'account', 'folder']).default('unified'),
+  view: z.enum(['unified', 'account', 'folder', 'label']).default('unified'),
   mailbox: MAILBOX.optional(),
   accountId: z.string().min(1).max(64).optional(),
   folderId: z.string().min(1).max(64).optional(),
+  labelId: z.string().min(1).max(64).optional(),
   category: CATEGORY.optional(),
   unreadOnly: qBool.optional(),
   threaded: qBool.optional(),
@@ -30,9 +31,10 @@ const actionBody = z
     messageIds: z.array(z.string().min(1).max(64)).max(10_000).optional(),
     threadIds: z.array(z.string().min(1).max(64)).max(5_000).optional(),
     scopeFolderId: z.string().min(1).max(64).optional(),
-    action: z.enum(['read', 'unread', 'flag', 'unflag', 'archive', 'trash', 'delete', 'spam', 'not_spam', 'move', 'categorize']),
+    action: z.enum(['read', 'unread', 'flag', 'unflag', 'archive', 'trash', 'delete', 'spam', 'not_spam', 'move', 'categorize', 'label', 'unlabel']),
     folderId: z.string().min(1).max(64).optional(),
     category: CATEGORY.optional(),
+    labelId: z.string().min(1).max(64).optional(),
   })
   .refine((b) => (b.messageIds?.length ?? 0) + (b.threadIds?.length ?? 0) > 0, { message: 'messageIds or threadIds is required' });
 

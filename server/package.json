@@ -8,6 +8,7 @@
     "build": "esbuild src/index.ts --bundle --platform=node --format=esm --target=node22 --packages=external --sourcemap --outfile=dist/index.mjs",
     "start": "NODE_ENV=production tsx src/index.ts",
     "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --import ./test/env.mjs --test \"test/**/*.test.ts\"",
     "reset-password": "tsx src/scripts/resetPassword.ts",
     "dev:mail": "tsx src/scripts/devMailServer.ts"
   },

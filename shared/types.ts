@@ -59,6 +59,12 @@ export interface UserSettings {
     conversationView: boolean;
     showFollowUpTags: boolean;
     blockRemoteImages: boolean;
+    /** 'split' shows the email beside the list; 'fullscreen' replaces the list with the email */
+    openMode: 'split' | 'fullscreen';
+  };
+  sidebar: {
+    /** Pinned entries at the top of the mail side panel, in display order */
+    favorites: FavoriteItem[];
   };
   sending: {
     /** Seconds an outgoing email is held so it can be cancelled (0 = send immediately) */
@@ -99,6 +105,11 @@ export interface UserSettings {
     pollMinutes: number;
   };
 }
+
+export type FavoriteItem =
+  | { kind: 'mailbox'; mailbox: UnifiedMailbox }
+  | { kind: 'folder'; folderId: ID }
+  | { kind: 'label'; labelId: ID };
 
 export type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] };
 
@@ -224,6 +235,8 @@ export interface MessageSummary {
   hasAttachments: boolean;
   attachments: AttachmentMeta[];
   isEncrypted: boolean;
+  /** Custom labels on this email */
+  labelIds: ID[];
 }
 
 export type PgpState = 'none' | 'encrypted' | 'decrypted' | 'signed' | 'failed';
@@ -254,6 +267,8 @@ export interface ThreadSummary {
   hasOutgoing: boolean;
   accountIds: ID[];
   lastDate: Millis;
+  /** Custom labels on any email in the conversation */
+  labelIds: ID[];
 }
 
 export interface ThreadDetail {
@@ -270,13 +285,15 @@ export type UnifiedMailbox = 'inbox' | 'sent' | 'drafts' | 'flagged' | 'unread' 
  *   view=unified&mailbox=inbox            (all accounts)
  *   view=account&accountId=..&mailbox=inbox
  *   view=folder&folderId=..
+ *   view=label&labelId=..                 (every account; excludes Trash/Junk)
  *   + category?, unreadOnly?, threaded? (default true), cursor?, limit? (default 50)
  */
 export interface MessageListQuery {
-  view: 'unified' | 'account' | 'folder';
+  view: 'unified' | 'account' | 'folder' | 'label';
   mailbox?: UnifiedMailbox;
   accountId?: ID;
   folderId?: ID;
+  labelId?: ID;
   category?: MailCategory;
   unreadOnly?: boolean;
   threaded?: boolean;
@@ -294,7 +311,7 @@ export interface Paginated<T> {
 export type MessageListResponse = Paginated<ThreadSummary> | Paginated<MessageSummary>;
 
 export type MessageAction =
-  | 'read' | 'unread' | 'flag' | 'unflag' | 'archive' | 'trash' | 'delete' | 'spam' | 'not_spam' | 'move' | 'categorize';
+  | 'read' | 'unread' | 'flag' | 'unflag' | 'archive' | 'trash' | 'delete' | 'spam' | 'not_spam' | 'move' | 'categorize' | 'label' | 'unlabel';
 
 export interface MessageActionRequest {
   messageIds?: ID[];
@@ -304,7 +321,23 @@ export interface MessageActionRequest {
   action: MessageAction;
   folderId?: ID;
   category?: MailCategory;
+  /** For label / unlabel */
+  labelId?: ID;
 }
+
+/* ────────────────────────────── Labels ────────────────────────────── */
+
+export interface Label {
+  id: ID;
+  name: string;
+  color: AccentColor;
+  sortOrder: number;
+  /** Unread emails carrying the label (Trash/Junk excluded) */
+  unreadCount: number;
+}
+
+export interface LabelInput { name: string; color: AccentColor }
+export interface LabelPatch { name?: string; color?: AccentColor; sortOrder?: number }
 
 /* ────────────────────────────── Attachments ────────────────────────────── */
 
@@ -737,6 +770,7 @@ export type RealtimeEvent =
   | { type: 'sync:progress'; accountId: ID; done: number; total: number; folder: string }
   | { type: 'outbox:updated'; item: OutboxItem }
   | { type: 'notification:new'; notification: AppNotification }
-  | { type: 'settings:updated'; settings: UserSettings };
+  | { type: 'settings:updated'; settings: UserSettings }
+  | { type: 'labels:updated' };
 
 export interface ApiError { error: string; details?: unknown }

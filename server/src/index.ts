@@ -13,6 +13,7 @@ import { startContacts } from './services/contacts';
 import { startSearch } from './services/search';
 import { startAI } from './services/ai';
 import { startNotifications } from './services/notifications';
+import { startConversationRegrouping } from './services/mail/grouping';
 
 const app = express();
 app.disable('x-powered-by');
@@ -54,6 +55,7 @@ async function main() {
   server.requestTimeout = 0; // SSE
 
   startMailEngine().catch((err) => console.error('[mail] engine failed to start', err));
+  startConversationRegrouping();
   setInterval(purgeExpiredSessions, 60 * 60_000).unref();
 
   const shutdown = async () => {

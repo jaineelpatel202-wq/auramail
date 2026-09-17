@@ -22,6 +22,7 @@ import {
   updateMessageBody,
   type FolderRow,
 } from '../store';
+import { setLabelOnMessages } from '../labels';
 import { requestSync, withImap } from './engine';
 import { ensureSpecialFolder, syncFolders } from './folders';
 import { findAttachment, parseMessageSource, rewriteCidLinks, type ParsedMessage } from './parse';
@@ -305,6 +306,7 @@ async function permanentDelete(userId: string, rows: TargetRow[], touched: Set<s
 /** Apply a user action (read/unread/flag/move/archive/trash/delete/spam/not_spam/categorize) locally AND on the IMAP server. */
 export async function applyMessageAction(userId: string, req: MessageActionRequest): Promise<{ affected: number }> {
   if (req.action === 'categorize' && (!req.category || !CATEGORIES.includes(req.category))) throw new HttpError(400, 'A valid category is required');
+  if ((req.action === 'label' || req.action === 'unlabel') && !req.labelId) throw new HttpError(400, 'labelId is required');
   let destForMove: FolderRow | undefined;
   if (req.action === 'move') {
     if (!req.folderId) throw new HttpError(400, 'folderId is required for move');
@@ -330,6 +332,12 @@ export async function applyMessageAction(userId: string, req: MessageActionReque
       tx(() => {
         for (const r of rows) stmt.run(req.category, r.id, userId);
       });
+      publishUpdates(userId, rows, new Set(), rows.map((r) => r.id));
+      return { affected: rows.length };
+    }
+    case 'label':
+    case 'unlabel': {
+      setLabelOnMessages(userId, req.labelId!, rows, req.action === 'label');
       publishUpdates(userId, rows, new Set(), rows.map((r) => r.id));
       return { affected: rows.length };
     }

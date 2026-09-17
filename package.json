@@ -16,6 +16,7 @@
     "postinstall": "npm run build",
     "start": "npm run build && npm run start -w server",
     "typecheck": "npm run typecheck -w server && npm run typecheck -w client",
+    "test": "npm run test -w server",
     "admin:reset-password": "npm run reset-password -w server --",
     "dev:mail": "npm run dev:mail -w server"
   },

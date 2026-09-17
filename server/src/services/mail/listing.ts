@@ -4,7 +4,7 @@
 import type { Address, Folder, MessageListQuery, MessageSummary, Paginated, SpecialUse, ThreadSummary } from '@shared/types';
 import { db, placeholders } from '../../db';
 import { HttpError } from '../../lib/http';
-import { decodeFolder, decodeMeta, getFolderRow, rowToSummary, SUMMARY_COLUMNS, type FolderRow, type MessageRow, type StoredMeta } from '../store';
+import { decodeFolder, decodeMeta, getFolderRow, labelIdsOf, rowToSummary, SUMMARY_COLUMNS, type FolderRow, type MessageRow, type StoredMeta } from '../store';
 import { decodeCursor, encodeCursor } from './util';
 
 const M_COLUMNS = SUMMARY_COLUMNS.split(',')
@@ -28,7 +28,16 @@ function buildScope(userId: string, q: MessageListQuery): Scope {
   const params: (string | number)[] = [userId];
   let binned = false;
 
-  if (q.view === 'folder') {
+  if (q.view === 'label') {
+    if (!q.labelId) throw new HttpError(400, 'labelId is required for view=label');
+    const owns = db.prepare('SELECT 1 FROM labels WHERE id = ? AND user_id = ?').get(q.labelId, userId);
+    if (!owns) throw new HttpError(404, 'Label not found');
+    clauses.push(
+      "COALESCE(m.message_id_hash, 'id:' || m.id) IN (SELECT msg_key FROM message_labels WHERE user_id = ? AND label_id = ?)",
+      NOT_BINNED_OR_VIRTUAL,
+    );
+    params.push(userId, q.labelId);
+  } else if (q.view === 'folder') {
     if (!q.folderId) throw new HttpError(400, 'folderId is required for view=folder');
     const folder = getFolderRow(userId, q.folderId);
     if (!folder) throw new HttpError(404, 'Folder not found');
@@ -198,6 +207,7 @@ export function listThreadSummaries(userId: string, q: MessageListQuery): Pagina
         hasOutgoing: rows.some((r) => !!r.is_outgoing),
         accountIds: [...new Set(rows.map((r) => r.account_id))],
         lastDate: g.last_date,
+        labelIds: [...new Set(rows.flatMap((r) => labelIdsOf(userId, r)))],
       });
     }
   }

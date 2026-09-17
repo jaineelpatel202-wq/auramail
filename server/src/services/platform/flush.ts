@@ -3,9 +3,10 @@
  *
  *  everything    linked accounts (→ folders, messages, refs, attachment cache, outbox, account signatures/filters),
  *                drafts, all filters & signatures, contacts, notifications, AI cache/profiles/conversations, spam model,
- *                search index, uploads, encrypted blobs, settings (reset to defaults).
+ *                search index, uploads, encrypted blobs, settings (reset to defaults), custom labels.
  *                Kept: the login itself, push subscriptions, calendar/cloud integrations, OpenPGP keys.
- *  mail          folders + messages for every account (account configs stay; the mail engine resyncs from scratch)
+ *  mail          folders + messages for every account (account configs stay; the mail engine resyncs from scratch).
+ *                Labels stay and re-attach to the resynced emails (they are keyed by Message-ID).
  *  ai            AI cache, learned writing profiles, Ask-AI conversations
  *  contacts      contact book
  *  notifications notification history
@@ -75,6 +76,7 @@ export function flushUserData(userId: string, scope: FlushScope) {
         run('DELETE FROM uploads WHERE user_id = ?', userId);
         run('DELETE FROM search_index WHERE user_id = ?', userId);
         run('DELETE FROM user_settings WHERE user_id = ?', userId);
+        run('DELETE FROM labels WHERE user_id = ?', userId);
       });
       deleteUserBlobs(userId);
       forgetSettings(userId);

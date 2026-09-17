@@ -1,4 +1,4 @@
-import type { DeepPartial, UserSettings } from '@shared/types';
+import type { DeepPartial, FavoriteItem, UnifiedMailbox, UserSettings } from '@shared/types';
 import { db } from '../db';
 import { decryptJson, encryptJson } from '../crypto/cipher';
 import { publish } from '../realtime/hub';
@@ -20,6 +20,10 @@ export const DEFAULT_SETTINGS: UserSettings = {
     conversationView: true,
     showFollowUpTags: true,
     blockRemoteImages: false,
+    openMode: 'split',
+  },
+  sidebar: {
+    favorites: (['inbox', 'flagged', 'drafts', 'sent', 'junk', 'archive', 'trash'] as const).map((mailbox) => ({ kind: 'mailbox', mailbox })),
   },
   sending: {
     undoSendSeconds: 10,
@@ -62,6 +66,29 @@ export const DEFAULT_SETTINGS: UserSettings = {
 
 const cache = new Map<string, UserSettings>();
 
+const MAILBOXES: UnifiedMailbox[] = ['inbox', 'sent', 'drafts', 'flagged', 'unread', 'junk', 'archive', 'trash', 'all'];
+const ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** Keep only well-formed, de-duplicated favourites (the client sends the whole list). */
+function sanitizeFavorites(value: unknown): FavoriteItem[] {
+  if (!Array.isArray(value)) return DEFAULT_SETTINGS.sidebar.favorites;
+  const seen = new Set<string>();
+  const out: FavoriteItem[] = [];
+  for (const v of value.slice(0, 100)) {
+    const item = v as Partial<Record<string, unknown>>;
+    let fav: FavoriteItem | null = null;
+    if (item?.kind === 'mailbox' && MAILBOXES.includes(item.mailbox as UnifiedMailbox)) fav = { kind: 'mailbox', mailbox: item.mailbox as UnifiedMailbox };
+    else if (item?.kind === 'folder' && typeof item.folderId === 'string' && ID.test(item.folderId)) fav = { kind: 'folder', folderId: item.folderId };
+    else if (item?.kind === 'label' && typeof item.labelId === 'string' && ID.test(item.labelId)) fav = { kind: 'label', labelId: item.labelId };
+    if (!fav) continue;
+    const key = JSON.stringify(fav);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(fav);
+  }
+  return out;
+}
+
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
@@ -86,6 +113,7 @@ export function getSettings(userId: string): UserSettings {
   const row = db.prepare<[string], { data_enc: string }>('SELECT data_enc FROM user_settings WHERE user_id = ?').get(userId);
   const stored = row ? decryptJson<DeepPartial<UserSettings>>(userId, row.data_enc) : {};
   const settings = mergeKnown(structuredClone(DEFAULT_SETTINGS), stored);
+  settings.sidebar.favorites = sanitizeFavorites(settings.sidebar.favorites);
   cache.set(userId, settings);
   return settings;
 }
@@ -94,6 +122,8 @@ export function updateSettings(userId: string, patch: DeepPartial<UserSettings>)
   const next = mergeKnown(getSettings(userId), patch);
   next.sending.undoSendSeconds = Math.max(0, Math.min(60, Math.round(next.sending.undoSendSeconds)));
   next.reading.markAsReadDelaySeconds = Math.max(0, Math.min(30, next.reading.markAsReadDelaySeconds));
+  if (next.reading.openMode !== 'fullscreen') next.reading.openMode = 'split';
+  next.sidebar.favorites = sanitizeFavorites(next.sidebar.favorites);
   next.sync.initialDays = Math.max(1, Math.min(3650, Math.round(next.sync.initialDays)));
   next.sync.pollMinutes = Math.max(1, Math.min(120, Math.round(next.sync.pollMinutes)));
   db.prepare(
