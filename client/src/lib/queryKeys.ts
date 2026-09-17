@@ -5,6 +5,7 @@ export const qk = {
   accounts: ['accounts'] as const,
   presets: ['accounts', 'presets'] as const,
   folders: ['folders'] as const,
+  labels: ['labels'] as const,
   messagesAll: ['messages'] as const,
   messages: (query: object) => ['messages', query] as const,
   message: (id: string) => ['message', id] as const,

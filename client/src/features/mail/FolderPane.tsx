@@ -1,20 +1,23 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { AnimatePresence, motion } from 'motion/react';
-import { AlertTriangle, ChevronRight, PanelLeftClose, PanelLeftOpen, Plus, RefreshCw, Settings2 } from 'lucide-react';
-import type { Account, AccountStatus, Folder, SpecialUse, UnifiedMailbox } from '@shared/types';
-import { IconButton, Skeleton } from '@/components/ui';
-import { useLocalStorage } from '@/lib/hooks';
+import { AlertTriangle, ArrowDown, ArrowUp, ChevronRight, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pencil, Plus, RefreshCw, Settings2, Star, StarOff, Trash2, X } from 'lucide-react';
+import type { Account, AccountStatus, FavoriteItem, Folder, Label, SpecialUse, UnifiedMailbox } from '@shared/types';
+import { IconButton, MenuItem, MenuSeparator, Popover, Skeleton, useConfirm } from '@/components/ui';
+import { useLocalStorage, useSettings, useUpdateSettings } from '@/lib/hooks';
 import { useRealtimeEvent } from '@/lib/realtime';
 import { useSettingsModal } from '@/lib/stores';
 import { cn, initials, timeAgo } from '@/lib/utils';
 import { accountUnread, buildFolderTree, groupFoldersByAccount, type FolderNode } from './folderTree';
 import { MailboxIcon } from './icons';
+import { LabelDialog, LabelIcon, useLabelMutations, useLabels } from './labels';
 import { useAccountStatuses } from './mailApi';
 import { folderDisplayName, folderRoute, MAILBOX_LABEL, mailPath, type MailRoute, type MailScope } from './mailRoutes';
 import { springs } from './motion';
 
-const FAVORITES: UnifiedMailbox[] = ['inbox', 'flagged', 'drafts', 'sent', 'junk', 'archive', 'trash'];
+const DEFAULT_FAVORITES: FavoriteItem[] = (['inbox', 'flagged', 'drafts', 'sent', 'junk', 'archive', 'trash'] as const).map((mailbox) => ({ kind: 'mailbox', mailbox }));
+
+const favKey = (f: FavoriteItem) => (f.kind === 'mailbox' ? `m:${f.mailbox}` : f.kind === 'folder' ? `f:${f.folderId}` : `l:${f.labelId}`);
 
 interface FolderPaneProps {
   scope: MailScope;
@@ -55,12 +58,126 @@ function folderActive(folder: Folder, scope: MailScope) {
   return false;
 }
 
+/** Unread (or draft) count shown next to a folder. */
+function folderCount(folder: Folder) {
+  const special = folder.specialUse;
+  if (special === 'drafts') return folder.totalCount;
+  if (special === 'sent' || special === 'trash' || special === 'all') return 0;
+  return folder.unreadCount;
+}
+
+interface ResolvedFavorite {
+  item: FavoriteItem;
+  key: string;
+  to: string;
+  route: MailRoute;
+  label: string;
+  title?: string;
+  icon: ReactNode;
+  count: number;
+  strong: boolean;
+  dot?: string;
+}
+
+function resolveFavorites(
+  favorites: FavoriteItem[],
+  foldersById: Map<string, Folder>,
+  labelsById: Map<string, Label>,
+  accounts: Account[],
+): ResolvedFavorite[] {
+  const out: ResolvedFavorite[] = [];
+  for (const item of favorites) {
+    if (item.kind === 'mailbox') {
+      const route: MailRoute = { kind: 'unified', mailbox: item.mailbox };
+      out.push({ item, key: favKey(item), to: mailPath(route), route, label: item.mailbox === 'inbox' ? 'All inboxes' : MAILBOX_LABEL[item.mailbox], icon: <MailboxIcon kind={item.mailbox} />, count: 0, strong: false });
+    } else if (item.kind === 'folder') {
+      const folder = foldersById.get(item.folderId);
+      if (!folder) continue;
+      const account = accounts.find((a) => a.id === folder.accountId);
+      const route = folderRoute(folder);
+      out.push({
+        item,
+        key: favKey(item),
+        to: mailPath(route),
+        route,
+        label: folderDisplayName(folder),
+        title: account ? `${account.email} · ${folder.path}` : folder.path,
+        icon: <MailboxIcon kind={folder.specialUse ?? 'folder'} />,
+        count: folderCount(folder),
+        strong: folder.specialUse === 'inbox',
+        dot: accounts.length > 1 ? account?.color : undefined,
+      });
+    } else {
+      const label = labelsById.get(item.labelId);
+      if (!label) continue;
+      const route: MailRoute = { kind: 'label', labelId: label.id };
+      out.push({ item, key: favKey(item), to: mailPath(route), route, label: label.name, icon: <LabelIcon color={label.color} />, count: label.unreadCount, strong: false });
+    }
+  }
+  return out;
+}
+
 export function FolderPane({ scope, accounts, folders, foldersLoading, collapsed, onToggleCollapsed, lockCollapsed }: FolderPaneProps) {
   const [collapsedAccounts, setCollapsedAccounts] = useLocalStorage<Record<string, boolean>>('am.mail.collapsedAccounts', {});
   const [collapsedFolders, setCollapsedFolders] = useLocalStorage<Record<string, boolean>>('am.mail.collapsedFolders', {});
   const openSettings = useSettingsModal((s) => s.openSettings);
   const byAccount = useMemo(() => groupFoldersByAccount(folders), [folders]);
   const sortedAccounts = useMemo(() => [...accounts].sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt - b.createdAt), [accounts]);
+
+  const { data: settings } = useSettings();
+  const updateSettings = useUpdateSettings();
+  const { data: labels } = useLabels();
+  const { remove: removeLabel } = useLabelMutations();
+  const confirm = useConfirm();
+  const [editingFavorites, setEditingFavorites] = useState(false);
+  const [labelDialog, setLabelDialog] = useState<{ label: Label | null } | null>(null);
+
+  const favorites = settings?.sidebar?.favorites ?? DEFAULT_FAVORITES;
+  const foldersById = useMemo(() => new Map((folders ?? []).map((f) => [f.id, f])), [folders]);
+  const labelsById = useMemo(() => new Map((labels ?? []).map((l) => [l.id, l])), [labels]);
+  const resolved = useMemo(() => {
+    const list = resolveFavorites(favorites, foldersById, labelsById, sortedAccounts);
+    for (const r of list) {
+      if (r.item.kind === 'mailbox') {
+        const c = favoriteCount(folders, r.item.mailbox);
+        r.count = c.count;
+        r.strong = c.strong;
+      }
+    }
+    return list;
+  }, [favorites, foldersById, labelsById, sortedAccounts, folders]);
+
+  const saveFavorites = (next: FavoriteItem[]) => updateSettings.mutate({ sidebar: { favorites: next } });
+  const isFavorite = (item: FavoriteItem) => favorites.some((f) => favKey(f) === favKey(item));
+  const toggleFavorite = (item: FavoriteItem) =>
+    saveFavorites(isFavorite(item) ? favorites.filter((f) => favKey(f) !== favKey(item)) : [...favorites, item]);
+
+  const favoriteMenuItem = (item: FavoriteItem, close: () => void) => {
+    const on = isFavorite(item);
+    return (
+      <MenuItem
+        icon={on ? <StarOff /> : <Star />}
+        onClick={() => {
+          close();
+          toggleFavorite(item);
+        }}
+      >
+        {on ? 'Remove from Favourites' : 'Add to Favourites'}
+      </MenuItem>
+    );
+  };
+
+  const deleteLabelWithConfirm = async (label: Label) => {
+    const ok = await confirm({
+      title: `Delete the label “${label.name}”?`,
+      description: 'The label is removed from every email. The emails themselves are not deleted.',
+      confirmLabel: 'Delete label',
+      danger: true,
+    });
+    if (!ok) return;
+    removeLabel.mutate(label.id);
+    if (isFavorite({ kind: 'label', labelId: label.id })) saveFavorites(favorites.filter((f) => favKey(f) !== favKey({ kind: 'label', labelId: label.id })));
+  };
 
   return (
     <motion.aside
@@ -82,28 +199,126 @@ export function FolderPane({ scope, accounts, folders, foldersLoading, collapsed
 
       <div className={cn('scroll-area min-h-0 flex-1 pb-3', collapsed ? 'px-2' : 'px-2.5')}>
         {collapsed ? (
-          <CollapsedRail scope={scope} folders={folders} accounts={sortedAccounts} byAccount={byAccount} />
+          <CollapsedRail scope={scope} favorites={resolved} accounts={sortedAccounts} byAccount={byAccount} />
         ) : (
           <>
-            <SectionLabel>Favorites</SectionLabel>
+            <SectionHeader
+              action={
+                <button
+                  type="button"
+                  onClick={() => setEditingFavorites((v) => !v)}
+                  className="rounded-md px-1.5 py-0.5 text-[0.6875rem] font-semibold text-accent-text hover:bg-fill-hover"
+                  aria-pressed={editingFavorites}
+                >
+                  {editingFavorites ? 'Done' : 'Edit'}
+                </button>
+              }
+            >
+              Favourites
+            </SectionHeader>
             <div className="flex flex-col gap-px">
-              {FAVORITES.map((mb) => {
-                const route: MailRoute = { kind: 'unified', mailbox: mb };
-                const { count, strong } = favoriteCount(folders, mb);
-                return (
-                  <NavRow
-                    key={mb}
-                    to={mailPath(route)}
-                    active={isRouteActive(route, scope)}
-                    icon={<MailboxIcon kind={mb} />}
-                    label={mb === 'inbox' ? 'All inboxes' : MAILBOX_LABEL[mb]}
-                    count={count}
-                    strongCount={strong}
-                    depth={0}
-                  />
-                );
-              })}
+              {editingFavorites
+                ? resolved.map((fav, i) => (
+                    <FavoriteEditRow
+                      key={fav.key}
+                      fav={fav}
+                      canUp={i > 0}
+                      canDown={i < resolved.length - 1}
+                      onMove={(dir) => {
+                        const keys = resolved.map((r) => r.key);
+                        const j = i + dir;
+                        [keys[i], keys[j]] = [keys[j], keys[i]];
+                        // keep favourites that are temporarily unresolved (e.g. folders still loading) at the end
+                        const byKey = new Map(favorites.map((f) => [favKey(f), f]));
+                        const ordered = keys.map((k) => byKey.get(k)!).filter(Boolean);
+                        saveFavorites([...ordered, ...favorites.filter((f) => !keys.includes(favKey(f)))]);
+                      }}
+                      onRemove={() => toggleFavorite(fav.item)}
+                    />
+                  ))
+                : resolved.map((fav) => (
+                    <NavRow
+                      key={fav.key}
+                      to={fav.to}
+                      active={isRouteActive(fav.route, scope)}
+                      icon={fav.icon}
+                      label={fav.label}
+                      title={fav.title}
+                      count={fav.count}
+                      strongCount={fav.strong}
+                      dot={fav.dot}
+                      depth={0}
+                      menu={(close) => favoriteMenuItem(fav.item, close)}
+                    />
+                  ))}
+              {resolved.length === 0 && (
+                <p className="px-2.5 py-1 text-xs leading-5 text-fg-3">Pin folders and labels here with their ⋯ menu.</p>
+              )}
+              {editingFavorites && (
+                <p className="px-2.5 pt-1 text-xs leading-5 text-fg-3">
+                  Add folders and labels from their ⋯ menu.{' '}
+                  {!favorites.some((f) => f.kind === 'mailbox') && (
+                    <button type="button" className="font-medium text-accent-text hover:underline" onClick={() => saveFavorites([...DEFAULT_FAVORITES, ...favorites])}>
+                      Restore built-in mailboxes
+                    </button>
+                  )}
+                </p>
+              )}
             </div>
+
+            <section className="mt-4">
+              <SectionHeader
+                action={
+                  <IconButton label="New label" size="sm" onClick={() => setLabelDialog({ label: null })}>
+                    <Plus />
+                  </IconButton>
+                }
+              >
+                Labels
+              </SectionHeader>
+              <div className="flex flex-col gap-px">
+                {(labels ?? []).map((label) => {
+                  const route: MailRoute = { kind: 'label', labelId: label.id };
+                  return (
+                    <NavRow
+                      key={label.id}
+                      to={mailPath(route)}
+                      active={isRouteActive(route, scope)}
+                      icon={<LabelIcon color={label.color} />}
+                      label={label.name}
+                      count={label.unreadCount}
+                      depth={0}
+                      menu={(close) => (
+                        <>
+                          {favoriteMenuItem({ kind: 'label', labelId: label.id }, close)}
+                          <MenuItem
+                            icon={<Pencil />}
+                            onClick={() => {
+                              close();
+                              setLabelDialog({ label });
+                            }}
+                          >
+                            Rename or recolour
+                          </MenuItem>
+                          <MenuSeparator />
+                          <MenuItem
+                            danger
+                            icon={<Trash2 />}
+                            onClick={() => {
+                              close();
+                              void deleteLabelWithConfirm(label);
+                            }}
+                          >
+                            Delete label
+                          </MenuItem>
+                        </>
+                      )}
+                    />
+                  );
+                })}
+                {labels && labels.length === 0 && <p className="px-2.5 py-1 text-xs leading-5 text-fg-3">Tag emails across all your accounts.</p>}
+              </div>
+            </section>
 
             {sortedAccounts.map((account) => {
               const accountFolders = byAccount.get(account.id) ?? [];
@@ -157,6 +372,7 @@ export function FolderPane({ scope, accounts, folders, foldersLoading, collapsed
                               scope={scope}
                               collapsedFolders={collapsedFolders}
                               onToggle={(id, isOpen) => setCollapsedFolders({ ...collapsedFolders, [id]: isOpen })}
+                              menu={(folder, close) => favoriteMenuItem({ kind: 'folder', folderId: folder.id }, close)}
                             />
                           )}
                         </div>
@@ -171,12 +387,36 @@ export function FolderPane({ scope, accounts, folders, foldersLoading, collapsed
       </div>
 
       <SyncFooter collapsed={collapsed} onManage={() => openSettings('accounts')} />
+      <LabelDialog open={!!labelDialog} label={labelDialog?.label} onClose={() => setLabelDialog(null)} />
     </motion.aside>
   );
 }
 
-function SectionLabel({ children }: { children: ReactNode }) {
-  return <div className="px-2.5 pt-1 pb-1.5 text-[0.6875rem] font-semibold tracking-wide text-fg-3 uppercase">{children}</div>;
+function SectionHeader({ children, action }: { children: ReactNode; action?: ReactNode }) {
+  return (
+    <div className="flex h-7 items-center justify-between pr-1 pb-0.5">
+      <div className="px-2.5 text-[0.6875rem] font-semibold tracking-wide text-fg-3 uppercase">{children}</div>
+      {action}
+    </div>
+  );
+}
+
+function FavoriteEditRow({ fav, canUp, canDown, onMove, onRemove }: { fav: ResolvedFavorite; canUp: boolean; canDown: boolean; onMove: (dir: -1 | 1) => void; onRemove: () => void }) {
+  return (
+    <div className="flex h-8 items-center gap-2 rounded-[11px] pr-1 pl-2 hover:bg-fill-hover" title={fav.title}>
+      <span className="flex size-[18px] shrink-0 items-center justify-center text-fg-2 [&_svg]:size-[17px]">{fav.icon}</span>
+      <span className="min-w-0 flex-1 truncate text-[0.8125rem] leading-5 font-medium text-fg">{fav.label}</span>
+      <IconButton label={`Move ${fav.label} up`} size="sm" disabled={!canUp} onClick={() => onMove(-1)}>
+        <ArrowUp />
+      </IconButton>
+      <IconButton label={`Move ${fav.label} down`} size="sm" disabled={!canDown} onClick={() => onMove(1)}>
+        <ArrowDown />
+      </IconButton>
+      <IconButton label={`Remove ${fav.label} from Favourites`} size="sm" className="hover:text-danger" onClick={onRemove}>
+        <X />
+      </IconButton>
+    </div>
+  );
 }
 
 function FolderTree({
@@ -185,12 +425,14 @@ function FolderTree({
   scope,
   collapsedFolders,
   onToggle,
+  menu,
 }: {
   nodes: FolderNode[];
   depth: number;
   scope: MailScope;
   collapsedFolders: Record<string, boolean>;
   onToggle: (id: string, isOpen: boolean) => void;
+  menu?: (folder: Folder, close: () => void) => ReactNode;
 }) {
   return (
     <>
@@ -198,7 +440,6 @@ function FolderTree({
         const hasChildren = children.length > 0;
         const open = !collapsedFolders[folder.id];
         const special = folder.specialUse;
-        const count = special === 'drafts' ? folder.totalCount : special === 'sent' || special === 'trash' || special === 'all' ? 0 : folder.unreadCount;
         return (
           <div key={folder.id} className="flex flex-col gap-px">
             <NavRow
@@ -207,15 +448,16 @@ function FolderTree({
               icon={<MailboxIcon kind={special ?? 'folder'} />}
               label={folderDisplayName(folder)}
               title={folder.path}
-              count={count}
+              count={folderCount(folder)}
               strongCount={special === 'inbox'}
               depth={depth + 1}
               expandable={hasChildren}
               expanded={open}
               onToggle={() => onToggle(folder.id, open)}
               muted={!folder.selectable}
+              menu={folder.selectable && menu ? (close) => menu(folder, close) : undefined}
             />
-            {hasChildren && open && <FolderTree nodes={children} depth={depth + 1} scope={scope} collapsedFolders={collapsedFolders} onToggle={onToggle} />}
+            {hasChildren && open && <FolderTree nodes={children} depth={depth + 1} scope={scope} collapsedFolders={collapsedFolders} onToggle={onToggle} menu={menu} />}
           </div>
         );
       })}
@@ -236,6 +478,8 @@ function NavRow({
   expanded,
   onToggle,
   muted,
+  dot,
+  menu,
 }: {
   to?: string;
   active: boolean;
@@ -249,6 +493,10 @@ function NavRow({
   expanded?: boolean;
   onToggle?: () => void;
   muted?: boolean;
+  /** Small colour dot (e.g. the account of a pinned folder) */
+  dot?: string;
+  /** "⋯" menu content; the button shows on hover, and always on touch screens */
+  menu?: (close: () => void) => ReactNode;
 }) {
   const indent = 8 + Math.max(0, depth - 1) * 14 + (depth > 0 ? 14 : 0);
   const content = (
@@ -256,15 +504,24 @@ function NavRow({
       {active && <motion.span layoutId="mail-folder-active" transition={springs.layout} className="absolute inset-0 rounded-[11px] bg-accent-soft" />}
       <span className={cn('relative flex size-[18px] shrink-0 items-center justify-center [&_svg]:size-[17px]', active ? 'text-accent-text' : muted ? 'text-fg-3' : 'text-fg-2')}>{icon}</span>
       <span className={cn('relative min-w-0 flex-1 truncate text-[0.8125rem] leading-5', active ? 'font-semibold text-accent-text' : muted ? 'font-medium text-fg-2' : 'font-medium text-fg')}>{label}</span>
-      {count > 0 && (
-        <span className={cn('relative text-xs tabular-nums', active ? 'font-semibold text-accent-text' : strongCount ? 'font-semibold text-fg' : 'text-fg-3')}>{count > 9999 ? '9999+' : count}</span>
+      {(count > 0 || dot) && (
+        <span className={cn('relative flex items-center gap-1.5', menu && 'transition-opacity group-hover/nav:opacity-0')}>
+          {dot && <span className="size-1.5 rounded-full" style={{ background: dot }} aria-hidden />}
+          {count > 0 && (
+            <span className={cn('text-xs tabular-nums', active ? 'font-semibold text-accent-text' : strongCount ? 'font-semibold text-fg' : 'text-fg-3')}>{count > 9999 ? '9999+' : count}</span>
+          )}
+        </span>
       )}
     </>
   );
-  const rowClass = cn('group/row relative flex h-8 min-w-0 flex-1 items-center gap-2.5 rounded-[11px] pr-2.5 transition-colors', !active && 'hover:bg-fill-hover');
+  const rowClass = cn(
+    'group/row relative flex h-8 min-w-0 flex-1 items-center gap-2.5 rounded-[11px] pr-2.5 transition-colors',
+    !active && 'hover:bg-fill-hover',
+    menu && '[@media(hover:none)]:pr-9',
+  );
 
   return (
-    <div className="relative flex items-center" title={title}>
+    <div className="group/nav relative flex items-center" title={title}>
       {expandable && (
         <button
           type="button"
@@ -286,6 +543,29 @@ function NavRow({
           {content}
         </button>
       )}
+      {menu && (
+        <Popover
+          width={230}
+          align="end"
+          trigger={({ toggle, ref, open }) => (
+            <button
+              ref={ref}
+              type="button"
+              aria-label={`More actions for ${label}`}
+              title="More actions"
+              onClick={toggle}
+              className={cn(
+                'absolute right-1 z-10 flex size-7 items-center justify-center rounded-lg text-fg-3 transition-opacity hover:bg-fill-active hover:text-fg focus-visible:opacity-100 [@media(hover:none)]:opacity-100',
+                open ? 'bg-fill-active opacity-100' : 'opacity-0 group-hover/nav:opacity-100',
+              )}
+            >
+              <MoreHorizontal className="size-4" />
+            </button>
+          )}
+        >
+          {(close) => menu(close)}
+        </Popover>
+      )}
     </div>
   );
 }
@@ -300,24 +580,23 @@ function FolderSkeleton() {
   );
 }
 
-function CollapsedRail({ scope, folders, accounts, byAccount }: { scope: MailScope; folders: Folder[] | undefined; accounts: Account[]; byAccount: Map<string, Folder[]> }) {
+function CollapsedRail({ scope, favorites, accounts, byAccount }: { scope: MailScope; favorites: ResolvedFavorite[]; accounts: Account[]; byAccount: Map<string, Folder[]> }) {
   return (
     <div className="flex flex-col items-center gap-1">
-      {FAVORITES.map((mb) => {
-        const route: MailRoute = { kind: 'unified', mailbox: mb };
-        const active = isRouteActive(route, scope);
-        const { count } = favoriteCount(folders, mb);
+      {favorites.map((fav) => {
+        const active = isRouteActive(fav.route, scope);
+        const showDot = fav.count > 0 && !(fav.item.kind === 'mailbox' && fav.item.mailbox === 'drafts');
         return (
           <Link
-            key={mb}
-            to={mailPath(route)}
-            title={mb === 'inbox' ? 'All inboxes' : MAILBOX_LABEL[mb]}
-            aria-label={mb === 'inbox' ? 'All inboxes' : MAILBOX_LABEL[mb]}
-            className={cn('relative flex size-11 items-center justify-center rounded-xl transition-colors', active ? 'text-accent-text' : 'text-fg-2 hover:bg-fill-hover hover:text-fg')}
+            key={fav.key}
+            to={fav.to}
+            title={fav.title ?? fav.label}
+            aria-label={fav.label}
+            className={cn('relative flex size-11 items-center justify-center rounded-xl transition-colors [&_svg]:size-[19px]', active ? 'text-accent-text' : 'text-fg-2 hover:bg-fill-hover hover:text-fg')}
           >
             {active && <motion.span layoutId="mail-folder-active" transition={springs.layout} className="absolute inset-0 rounded-xl bg-accent-soft" />}
-            <MailboxIcon kind={mb} className="relative size-[19px]" />
-            {count > 0 && mb !== 'drafts' && <span className="absolute top-2 right-2 size-2 rounded-full bg-accent shadow-[0_0_0_2px_var(--glass-strong)]" />}
+            <span className="relative flex">{fav.icon}</span>
+            {showDot && <span className="absolute top-2 right-2 size-2 rounded-full bg-accent shadow-[0_0_0_2px_var(--glass-strong)]" />}
           </Link>
         );
       })}

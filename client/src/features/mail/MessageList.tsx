@@ -14,6 +14,7 @@ import {
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
+  Tag,
   Trash2,
   X,
 } from 'lucide-react';
@@ -22,6 +23,7 @@ import { Button, EmptyState, IconButton, Popover, Spinner } from '@/components/u
 import { errorMessage } from '@/lib/api';
 import { CATEGORY_META, cn } from '@/lib/utils';
 import { FolderPickerList } from './FolderPicker';
+import { LabelPicker } from './labels';
 import { MailboxIcon } from './icons';
 import type { ListItem } from './mailApi';
 import { CATEGORIES, isRecipientMailbox, showsCategories, type MailScope } from './mailRoutes';
@@ -51,6 +53,7 @@ export interface MessageListProps {
   onQuickAction: (item: ListItem, action: QuickAction) => void;
   onBulk: (action: BulkAction) => void;
   onBulkMove: (folder: Folder) => void;
+  onBulkLabel: (labelId: string, add: boolean) => void;
   category: MailCategory | null;
   onCategory: (c: MailCategory | null) => void;
   unreadOnly: boolean;
@@ -290,7 +293,7 @@ function Chip({ active, onClick, children, layoutId }: { active: boolean; onClic
   );
 }
 
-function BulkBar({ items, checked, onCheckAll, onBulk, onBulkMove, scope }: MessageListProps) {
+function BulkBar({ items, checked, onCheckAll, onBulk, onBulkMove, onBulkLabel, scope }: MessageListProps) {
   const selected = items.filter((i) => checked.has(i.key));
   const allChecked = items.length > 0 && selected.length === items.length;
   const anyUnread = selected.some((i) => i.unreadCount > 0);
@@ -299,6 +302,10 @@ function BulkBar({ items, checked, onCheckAll, onBulk, onBulkMove, scope }: Mess
   const singleAccount = accountIds.size === 1 ? [...accountIds][0] : null;
   const isTrash = scope.kind === 'trash';
   const isJunk = scope.kind === 'junk';
+  const labelCounts = new Map<string, number>();
+  for (const i of selected) for (const id of i.labelIds) labelCounts.set(id, (labelCounts.get(id) ?? 0) + 1);
+  const appliedLabels = new Set([...labelCounts].filter(([, n]) => n === selected.length).map(([id]) => id));
+  const partialLabels = new Set([...labelCounts].filter(([, n]) => n < selected.length).map(([id]) => id));
 
   return (
     <div className="flex h-[68px] items-center gap-1 pr-2 pl-3">
@@ -344,6 +351,17 @@ function BulkBar({ items, checked, onCheckAll, onBulk, onBulkMove, scope }: Mess
             }}
           />
         )}
+      </Popover>
+      <Popover
+        width={260}
+        align="end"
+        trigger={({ toggle, ref, open }) => (
+          <IconButton ref={ref} label="Label (L)" size="sm" onClick={toggle} active={open} data-label-button>
+            <Tag />
+          </IconButton>
+        )}
+      >
+        <LabelPicker applied={appliedLabels} partial={partialLabels} onToggle={(label, add) => onBulkLabel(label.id, add)} />
       </Popover>
       {isJunk ? (
         <IconButton label="Not spam" size="sm" onClick={() => onBulk('not_spam')}>

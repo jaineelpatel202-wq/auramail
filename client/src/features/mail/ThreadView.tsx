@@ -11,24 +11,28 @@ import {
   Mail,
   MailOpen,
   MessagesSquare,
+  PanelRightClose,
+  PanelRightOpen,
   Reply,
   ReplyAll,
   ShieldAlert,
   ShieldCheck,
+  Tag,
   Trash2,
   X,
 } from 'lucide-react';
 import type { Account, Folder, MessageDetail } from '@shared/types';
 import { ApiError, errorMessage } from '@/lib/api';
-import { Badge, Button, Divider, EmptyState, IconButton, Popover, Skeleton, type BadgeTone } from '@/components/ui';
-import { useAccounts, useFolders, useSettings } from '@/lib/hooks';
+import { Avatar, Badge, Button, Divider, EmptyState, IconButton, Popover, Skeleton, type BadgeTone } from '@/components/ui';
+import { useAccounts, useFolders, useLocalStorage, useSettings } from '@/lib/hooks';
 import { useComposer } from '@/lib/stores';
-import { CATEGORY_META, cn, displayName } from '@/lib/utils';
+import { CATEGORY_META, cn, displayName, formatListDate } from '@/lib/utils';
 import { AiAssist } from './AiAssist';
 import { visibleAttachments, type AttachmentRef } from './AttachmentList';
 import { AttachmentPreview } from './AttachmentPreview';
 import { EventSuggestion } from './EventSuggestion';
 import { FolderPickerList } from './FolderPicker';
+import { LabelChips, LabelPicker, useLabelMap } from './labels';
 import { MessageCard } from './MessageCard';
 import { replyTarget, useMailCommands, useThread, type ActionTarget, type ListItem } from './mailApi';
 import { folderDisplayName, type MailboxKind } from './mailRoutes';
@@ -50,6 +54,8 @@ export interface ThreadViewProps {
   onBack?: () => void;
   /** Called right before the conversation leaves the current view */
   onBeforeRemove?: () => void;
+  /** Full-screen reading: offers the conversation side panel */
+  fullscreen?: boolean;
 }
 
 /** Side-by-side preview needs room for both the email and the file; otherwise stack them, or overlay on tiny panes. */
@@ -59,13 +65,16 @@ function previewLayout(width: number, height: number): 'side' | 'bottom' | 'over
   return 'overlay';
 }
 
-export function ThreadView({ threadId, focusMessageId, onlyMessageId, scopeFolderId, scopeKind, listItem, onClose, onBack, onBeforeRemove }: ThreadViewProps) {
+export function ThreadView({ threadId, focusMessageId, onlyMessageId, scopeFolderId, scopeKind, listItem, onClose, onBack, onBeforeRemove, fullscreen }: ThreadViewProps) {
   const { data: thread, isLoading, isError, error, refetch } = useThread(threadId);
   const { data: settings } = useSettings();
   const { data: accounts } = useAccounts();
   const { data: folders } = useFolders();
   const commands = useMailCommands();
   const openComposer = useComposer((s) => s.openComposer);
+  const labelMap = useLabelMap();
+  const [panelPref, setPanelPref] = useLocalStorage('am.mail.threadPanel', true);
+  const [panelActiveId, setPanelActiveId] = useState<string | null>(focusMessageId ?? null);
 
   const [rootEl, setRootEl] = useState<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -155,6 +164,19 @@ export function ThreadView({ threadId, focusMessageId, onlyMessageId, scopeFolde
     });
   };
 
+  const jumpTo = (id: string) => {
+    setPanelActiveId(id);
+    setShowFull(true);
+    setShowAll(true);
+    setExplicitOpen((prev) => new Set(prev).add(id));
+    setExplicitClosed((prev) => {
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+    requestAnimationFrame(() => scrollRef.current?.querySelector(`[data-message-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+  };
+
   const openAttachment = useCallback((ref: AttachmentRef) => {
     setPreview((cur) => (cur && cur.message.id === ref.message.id && cur.attachment.id === ref.attachment.id ? null : ref));
   }, []);
@@ -214,6 +236,13 @@ export function ThreadView({ threadId, focusMessageId, onlyMessageId, scopeFolde
   const threadAccounts = [...new Set(allMessages.map((m) => m.accountId))].map((id) => accountsById.get(id)).filter((a): a is Account => !!a);
   const participants = uniqueParticipants(allMessages, accountsById);
   const canReplyAll = !!latestIncoming && latestIncoming.to.length + latestIncoming.cc.length > 1;
+  const labelCounts = new Map<string, number>();
+  for (const m of allMessages) for (const id of m.labelIds ?? []) labelCounts.set(id, (labelCounts.get(id) ?? 0) + 1);
+  const threadLabelIds = [...labelCounts.keys()];
+  const appliedLabels = new Set([...labelCounts].filter(([, n]) => n === allMessages.length).map(([id]) => id));
+  const partialLabels = new Set([...labelCounts].filter(([, n]) => n < allMessages.length).map(([id]) => id));
+  const canShowPanel = !!fullscreen && allMessages.length > 1;
+  const showPanel = canShowPanel && panelPref && !preview;
 
   const removeThread = async (action: 'archive' | 'trash' | 'delete' | 'spam' | 'not_spam') => {
     if (!target) return;
@@ -297,7 +326,22 @@ export function ThreadView({ threadId, focusMessageId, onlyMessageId, scopeFolde
         >
           <Flag className={anyFlagged ? 'fill-current' : undefined} />
         </IconButton>
+        <Popover
+          width={260}
+          trigger={({ toggle, ref, open }) => (
+            <IconButton ref={ref} label="Label (L)" onClick={toggle} active={open} data-label-button>
+              <Tag />
+            </IconButton>
+          )}
+        >
+          <LabelPicker applied={appliedLabels} partial={partialLabels} onToggle={(label, add) => target && void commands.setLabel([target], label.id, add)} />
+        </Popover>
         <div className="ml-auto flex items-center gap-0.5">
+          {canShowPanel && (
+            <IconButton label={panelPref ? 'Hide conversation panel' : 'Show conversation panel'} active={panelPref} onClick={() => setPanelPref(!panelPref)}>
+              {panelPref ? <PanelRightClose /> : <PanelRightOpen />}
+            </IconButton>
+          )}
           {onClose && (
             <IconButton label="Close (Esc)" onClick={onClose}>
               <X />
@@ -328,6 +372,7 @@ export function ThreadView({ threadId, focusMessageId, onlyMessageId, scopeFolde
                   You replied
                 </Badge>
               )}
+              <LabelChips ids={threadLabelIds} labels={labelMap} max={8} />
               {threadAccounts.map((a) => (
                 <span key={a.id} className="inline-flex items-center gap-1.5 rounded-md px-1.5 text-xs text-fg-2" title={a.email}>
                   <span className="size-2 rounded-full" style={{ background: a.color }} />
@@ -427,6 +472,55 @@ export function ThreadView({ threadId, focusMessageId, onlyMessageId, scopeFolde
       transition={{ duration: 0.2, ease: [0.2, 0.8, 0.2, 1] }}
     >
       {threadColumn}
+      <AnimatePresence initial={false}>
+        {showPanel && (
+          <motion.aside
+            key="conversation-panel"
+            aria-label="Emails in this conversation"
+            className="flex min-h-0 w-[300px] shrink-0 flex-col border-l border-separator"
+            initial={{ opacity: 0, x: 24 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: 24 }}
+            transition={springs.panel}
+          >
+            <div className="flex h-14 shrink-0 items-center px-4 hairline-b">
+              <span className="text-sm font-semibold text-fg">In this conversation</span>
+              <span className="ml-2 rounded-md bg-fill-active px-1.5 text-[0.6875rem] leading-[1.1rem] font-semibold text-fg-2 tabular-nums">{allMessages.length}</span>
+            </div>
+            <ol className="scroll-area min-h-0 flex-1 p-2">
+              {allMessages.map((m) => {
+                const current = m.id === panelActiveId;
+                return (
+                  <li key={m.id}>
+                    <button
+                      type="button"
+                      onClick={() => jumpTo(m.id)}
+                      aria-current={current ? 'true' : undefined}
+                      className={cn('flex w-full gap-2.5 rounded-[12px] px-2.5 py-2 text-left transition-colors', current ? 'bg-accent-soft' : 'hover:bg-fill-hover')}
+                    >
+                      <span className="relative mt-0.5 shrink-0">
+                        <Avatar name={m.from.name} email={m.from.address} size={28} />
+                        {!m.seen && <span className="absolute -top-0.5 -left-0.5 size-2.5 rounded-full bg-accent shadow-[0_0_0_2px_var(--glass-strong)]" aria-label="Unread" />}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-baseline gap-2">
+                          <span className={cn('min-w-0 flex-1 truncate text-[0.8125rem] leading-5', m.seen ? 'font-medium text-fg-2' : 'font-semibold text-fg')}>
+                            {m.isOutgoing ? 'You' : displayName(m.from) || m.from.address}
+                          </span>
+                          <time className="shrink-0 text-[0.6875rem] text-fg-3 tabular-nums" dateTime={new Date(m.date).toISOString()}>
+                            {formatListDate(m.date)}
+                          </time>
+                        </span>
+                        <span className="line-clamp-2 text-xs leading-[1.05rem] text-fg-2 break-words">{m.snippet || m.subject || 'No preview'}</span>
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
+          </motion.aside>
+        )}
+      </AnimatePresence>
       <AnimatePresence>
         {preview &&
           (layout === 'side' ? (

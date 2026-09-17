@@ -41,6 +41,7 @@ export interface ListItem {
   accountIds: string[];
   participants: Address[];
   date: number;
+  labelIds: string[];
 }
 
 export function isThreadSummary(x: ThreadSummary | MessageSummary): x is ThreadSummary {
@@ -64,6 +65,7 @@ export function normalizeItem(x: ThreadSummary | MessageSummary): ListItem {
       accountIds: x.accountIds,
       participants: x.participants,
       date: x.lastDate,
+      labelIds: x.labelIds ?? [],
     };
   }
   return {
@@ -81,6 +83,7 @@ export function normalizeItem(x: ThreadSummary | MessageSummary): ListItem {
     accountIds: [x.accountId],
     participants: [x.from, ...x.to],
     date: x.date,
+    labelIds: x.labelIds ?? [],
   };
 }
 
@@ -139,9 +142,17 @@ function flagPatch(req: MessageActionRequest): Patch | null {
       return () => ({ flagged: false });
     case 'categorize':
       return req.category ? () => ({ category: req.category! }) : null;
+    case 'label':
+    case 'unlabel':
+      return req.labelId ? (m) => ({ labelIds: withLabel(m.labelIds, req.labelId!, req.action === 'label') }) : null;
     default:
       return null;
   }
+}
+
+function withLabel(ids: string[] | undefined, labelId: string, add: boolean): string[] {
+  const rest = (ids ?? []).filter((id) => id !== labelId);
+  return add ? [...rest, labelId] : rest;
 }
 
 const REMOVING = new Set(['archive', 'trash', 'delete', 'spam', 'not_spam', 'move']);
@@ -168,6 +179,13 @@ function patchThreadSummary(t: ThreadSummary, req: MessageActionRequest): Thread
       break;
     case 'categorize':
       if (req.category) latest.category = req.category;
+      break;
+    case 'label':
+    case 'unlabel':
+      if (req.labelId) {
+        next.labelIds = withLabel(t.labelIds, req.labelId, req.action === 'label');
+        latest.labelIds = withLabel(t.latest.labelIds, req.labelId, req.action === 'label');
+      }
       break;
   }
   return next;
@@ -398,7 +416,24 @@ export function useMailCommands() {
     [qc],
   );
 
-  return useMemo(() => ({ markRead, setFlag, remove, moveTo }), [markRead, setFlag, remove, moveTo]);
+  /** Add or remove a custom label. Conversations are labelled as a whole (every email, in every folder). */
+  const setLabel = useCallback(
+    async (targets: ActionTarget[], labelId: string, add: boolean) => {
+      if (!targets.length) return false;
+      const action = add ? 'label' : 'unlabel';
+      const threadIds = [...new Set(targets.filter((t) => t.threaded && !t.messageIds).map((t) => t.threadId))];
+      const messageIds = [...new Set(targets.filter((t) => !t.threaded || t.messageIds).flatMap((t) => t.messageIds ?? [t.messageId]))];
+      const reqs: MessageActionRequest[] = [];
+      if (threadIds.length) reqs.push({ action, threadIds, labelId });
+      if (messageIds.length) reqs.push({ action, messageIds, labelId });
+      const ok = await send(qc, reqs);
+      void qc.invalidateQueries({ queryKey: qk.labels });
+      return ok;
+    },
+    [qc],
+  );
+
+  return useMemo(() => ({ markRead, setFlag, remove, moveTo, setLabel }), [markRead, setFlag, remove, moveTo, setLabel]);
 }
 
 export type MailCommands = ReturnType<typeof useMailCommands>;

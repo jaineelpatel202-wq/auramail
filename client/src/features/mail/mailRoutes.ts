@@ -1,15 +1,16 @@
-import type { Account, Folder, MailCategory, MessageListQuery, SpecialUse, UnifiedMailbox } from '@shared/types';
+import type { Account, Folder, Label, MailCategory, MessageListQuery, SpecialUse, UnifiedMailbox } from '@shared/types';
 
 /**
  * Mail routes (ARCHITECTURE §7):
- *   /mail/unified/:mailbox · /mail/account/:accountId/:mailbox · /mail/folder/:folderId
+ *   /mail/unified/:mailbox · /mail/account/:accountId/:mailbox · /mail/folder/:folderId · /mail/label/:labelId
  *   ?thread=<threadId> selects a conversation; ?message=<id> focuses a message within it.
  *   E1 extras: ?category=<MailCategory> · ?unread=1
  */
 export type MailRoute =
   | { kind: 'unified'; mailbox: UnifiedMailbox }
   | { kind: 'account'; accountId: string; mailbox: UnifiedMailbox }
-  | { kind: 'folder'; folderId: string };
+  | { kind: 'folder'; folderId: string }
+  | { kind: 'label'; labelId: string };
 
 export const MAILBOXES: readonly UnifiedMailbox[] = ['inbox', 'sent', 'drafts', 'flagged', 'unread', 'junk', 'archive', 'trash', 'all'];
 
@@ -68,6 +69,7 @@ export function parseMailPath(pathname: string): MailRoute | null {
     return null;
   }
   if (parts[1] === 'folder' && parts[2]) return { kind: 'folder', folderId: parts[2] };
+  if (parts[1] === 'label' && parts[2]) return { kind: 'label', labelId: parts[2] };
   return null;
 }
 
@@ -79,6 +81,8 @@ export function mailPath(route: MailRoute): string {
       return `/mail/account/${encodeURIComponent(route.accountId)}/${route.mailbox}`;
     case 'folder':
       return `/mail/folder/${encodeURIComponent(route.folderId)}`;
+    case 'label':
+      return `/mail/label/${encodeURIComponent(route.labelId)}`;
   }
 }
 
@@ -114,7 +118,22 @@ export interface MailScope {
   unified: boolean;
 }
 
-export function resolveScope(route: MailRoute, folders: Folder[] | undefined, accounts: Account[] | undefined): MailScope {
+export function resolveScope(route: MailRoute, folders: Folder[] | undefined, accounts: Account[] | undefined, labels?: Label[]): MailScope {
+  if (route.kind === 'label') {
+    const label = labels?.find((l) => l.id === route.labelId);
+    return {
+      route,
+      accountId: null,
+      folderId: null,
+      mailbox: null,
+      folder: null,
+      account: null,
+      kind: 'all',
+      title: label?.name ?? 'Label',
+      subtitle: 'Label · every account',
+      unified: true,
+    };
+  }
   if (route.kind === 'unified') {
     return {
       route,
@@ -175,7 +194,9 @@ export function routeToListQuery(route: MailRoute, opts: { category?: MailCatego
       ? { view: 'unified', mailbox: route.mailbox }
       : route.kind === 'account'
         ? { view: 'account', accountId: route.accountId, mailbox: route.mailbox }
-        : { view: 'folder', folderId: route.folderId };
+        : route.kind === 'label'
+          ? { view: 'label', labelId: route.labelId }
+          : { view: 'folder', folderId: route.folderId };
   if (opts.category) base.category = opts.category;
   if (opts.unreadOnly) base.unreadOnly = true;
   base.threaded = opts.threaded;

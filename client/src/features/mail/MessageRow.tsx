@@ -5,6 +5,7 @@ import type { Account, MailCategory } from '@shared/types';
 import { Avatar, Badge, type BadgeTone } from '@/components/ui';
 import { CATEGORY_META, cn, displayName, formatListDate } from '@/lib/utils';
 import { Highlight } from './Highlight';
+import { LabelChips, useLabelMap } from './labels';
 import type { ListItem } from './mailApi';
 import { springs } from './motion';
 
@@ -68,7 +69,9 @@ function MessageRowImpl({
   const category = m.category as MailCategory;
   const catMeta = CATEGORY_META[category];
   const showCat = showCategory && category !== 'primary' && !!catMeta;
-  const tags = (showFollowUp && item.isFollowUp) || item.hasOutgoing || showCat || m.isSpam;
+  const labels = useLabelMap();
+  const hasLabels = item.labelIds.some((id) => labels.has(id));
+  const tags = (showFollowUp && item.isFollowUp) || item.hasOutgoing || showCat || m.isSpam || hasLabels;
 
   return (
     <div
@@ -191,6 +194,7 @@ function MessageRowImpl({
               </Badge>
             )}
             {showCat && <Badge tone={catMeta.tone as BadgeTone}>{catMeta.label}</Badge>}
+            {hasLabels && <LabelChips ids={item.labelIds} labels={labels} />}
           </div>
         )}
       </div>

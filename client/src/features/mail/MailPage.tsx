@@ -10,6 +10,7 @@ import { qk } from '@/lib/queryKeys';
 import { useRealtimeEvent } from '@/lib/realtime';
 import { useComposer, useMailContext } from '@/lib/stores';
 import { FolderPane } from './FolderPane';
+import { useLabels } from './labels';
 import { ReadingEmpty, WelcomeEmpty } from './Illustrations';
 import { flattenPages, replyTarget, targetFromItem, useMailCommands, useMessageList, type ListItem, type RemoveAction } from './mailApi';
 import { isCategory, parseMailPath, resolveScope, routeToListQuery, showsCategories, type MailRoute } from './mailRoutes';
@@ -41,7 +42,8 @@ function MailWorkspace({ route }: { route: MailRoute }) {
   const openComposer = useComposer((s) => s.openComposer);
   const setMailContext = useMailContext((s) => s.setContext);
 
-  const scope = useMemo(() => resolveScope(route, folders, accounts), [route, folders, accounts]);
+  const { data: labels } = useLabels();
+  const scope = useMemo(() => resolveScope(route, folders, accounts, labels), [route, folders, accounts, labels]);
   const accountsById = useMemo(() => new Map<string, Account>((accounts ?? []).map((a) => [a.id, a])), [accounts]);
 
   useEffect(() => {
@@ -220,6 +222,13 @@ function MailWorkspace({ route }: { route: MailRoute }) {
     [checkedItems, commands, removeItems],
   );
 
+  const onBulkLabel = useCallback(
+    (labelId: string, add: boolean) => {
+      void commands.setLabel(checkedItems.map(targetFromItem), labelId, add);
+    },
+    [checkedItems, commands],
+  );
+
   const onBulkMove = useCallback(
     (folder: Folder) => {
       const keys = new Set(checkedItems.map((i) => i.key));
@@ -351,6 +360,15 @@ function MailWorkspace({ route }: { route: MailRoute }) {
         case 'f':
           replyWith('forward');
           break;
+        case 'l': {
+          // Open the label picker of whichever toolbar is visible (bulk bar or open conversation).
+          const button = [...document.querySelectorAll<HTMLButtonElement>('[data-label-button]')].find((b) => b.offsetParent !== null);
+          if (button) {
+            e.preventDefault();
+            button.click();
+          }
+          break;
+        }
       }
     };
     window.addEventListener('keydown', onKey);
@@ -360,9 +378,13 @@ function MailWorkspace({ route }: { route: MailRoute }) {
   /* ── render ── */
   if (accounts && accounts.length === 0) return <WelcomeEmpty />;
 
-  const folderCollapsed = narrow || folderCollapsedPref;
-  const showList = !compact || !threadId;
-  const showReading = !compact || !!threadId;
+  // Full screen: the list gives way to the open email (kept mounted so its scroll position survives).
+  const fullscreen = settings?.reading.openMode === 'fullscreen';
+  const singlePane = compact || fullscreen;
+  const readingFullscreen = fullscreen && !compact && !!threadId;
+  const folderCollapsed = narrow || folderCollapsedPref || readingFullscreen;
+  const listHidden = singlePane && !!threadId;
+  const showReading = !singlePane || !!threadId;
 
   return (
     <MotionConfig reducedMotion={settings?.appearance.reduceMotion ? 'always' : 'user'}>
@@ -373,12 +395,16 @@ function MailWorkspace({ route }: { route: MailRoute }) {
           folders={folders}
           foldersLoading={foldersLoading}
           collapsed={folderCollapsed}
-          lockCollapsed={narrow}
+          lockCollapsed={narrow || readingFullscreen}
           onToggleCollapsed={() => setFolderCollapsedPref(!folderCollapsedPref)}
         />
 
-        {showList && (
-          <div className={compact ? 'flex min-h-0 min-w-0 flex-1' : 'relative flex min-h-0 shrink-0'} style={compact ? undefined : { width: listWidth }}>
+        {(
+          <div
+            className={singlePane ? 'flex min-h-0 min-w-0 flex-1' : 'relative flex min-h-0 shrink-0'}
+            style={singlePane ? undefined : { width: listWidth }}
+            hidden={listHidden}
+          >
             <MessageList
               className="w-full"
               scope={scope}
@@ -401,6 +427,7 @@ function MailWorkspace({ route }: { route: MailRoute }) {
               onQuickAction={onQuickAction}
               onBulk={onBulk}
               onBulkMove={onBulkMove}
+              onBulkLabel={onBulkLabel}
               category={category}
               onCategory={(c) => updateParams({ category: c, thread: null, message: null })}
               unreadOnly={unreadOnly}
@@ -410,7 +437,7 @@ function MailWorkspace({ route }: { route: MailRoute }) {
               newKeys={newKeys}
               unreadTotal={unreadTotal}
             />
-            {!compact && (
+            {!singlePane && (
               <ResizeHandle
                 width={listWidth}
                 min={LIST_MIN}
@@ -439,7 +466,8 @@ function MailWorkspace({ route }: { route: MailRoute }) {
                 scopeKind={scope.kind}
                 listItem={openItem}
                 onClose={() => open(null)}
-                onBack={compact ? () => open(null) : undefined}
+                onBack={singlePane ? () => open(null) : undefined}
+                fullscreen={readingFullscreen}
                 onBeforeRemove={() => {
                   if (!openKey) return;
                   const next = neighbourOf(new Set([openKey]));

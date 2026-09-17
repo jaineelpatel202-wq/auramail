@@ -24,7 +24,11 @@ function handle(event: RealtimeEvent) {
       queryClient.invalidateQueries({ queryKey: qk.folders });
       queryClient.invalidateQueries({ queryKey: qk.threadAll });
       queryClient.invalidateQueries({ queryKey: qk.dashboardAll });
+      queryClient.invalidateQueries({ queryKey: qk.labels });
       if (event.type === 'mail:new') queryClient.invalidateQueries({ queryKey: qk.contactsAll });
+      break;
+    case 'labels:updated':
+      queryClient.invalidateQueries({ queryKey: qk.labels });
       break;
     case 'folders:updated':
       queryClient.invalidateQueries({ queryKey: qk.folders });
