@@ -11,4 +11,8 @@ process.env.AURAMAIL_DATA_DIR ??= path.join(os.homedir(), 'auramail-data');
 process.env.HOST ??= '0.0.0.0';
 
 register({ tsconfig: path.join(import.meta.dirname, 'tsconfig.json') });
-await import('./src/index.ts');
+// No top-level await: some hosts load the entry file with require(), which rejects it.
+import('./src/index.ts').catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
