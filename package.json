@@ -13,6 +13,7 @@
   "scripts": {
     "dev": "concurrently -k -n api,web -c cyan,magenta \"npm:dev -w server\" \"npm:dev -w client\"",
     "build": "npm run build -w client",
+    "postinstall": "npm run build",
     "start": "npm run build && npm run start -w server",
     "typecheck": "npm run typecheck -w server && npm run typecheck -w client",
     "admin:reset-password": "npm run reset-password -w server --",

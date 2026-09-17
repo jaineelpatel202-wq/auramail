@@ -18,13 +18,14 @@ If you need always-on sync and push notifications, use a VPS instead. The earlie
 
 | Setting | Value |
 |---|---|
-| Framework preset | **Express** (or *Other*) |
+| Framework preset | **Express** |
 | Branch | `main` |
 | Node.js version | **22** |
 | Root directory | **`/`**. It may auto-detect `client` or `server` because this is a monorepo, so change it back |
-| Build command | `build` |
-| Output directory | *(leave empty)* |
-| Entry file | **`server/start.mjs`** |
+| Package manager | npm |
+| Entry file | **`server/start.mjs`**. The preset defaults to `server.js`, which doesn't exist |
+
+No build command is needed: `npm install` runs the web build through the root `postinstall` script. If your preset shows a build command and output directory, leave both empty.
 
 Use the free temporary domain for now. You can connect your own domain later.
 
