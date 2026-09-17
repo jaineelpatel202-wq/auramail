@@ -1,9 +1,9 @@
-import Database from 'better-sqlite3';
+import { Database } from './sqlite';
 import { config } from '../config';
 import { setWrappedDekLoader } from '../crypto/keys';
 
 /**
- * SQLite (WAL) via better-sqlite3 — synchronous API.
+ * SQLite (WAL) via Node's built-in node:sqlite (see ./sqlite.ts) — synchronous API.
  *
  * ENCRYPTION RULE: every column ending in `_enc` holds ciphertext from crypto/cipher.ts
  * (user-owned rows use the owner's key; `users.profile_enc` and `app_config.value_enc` use the instance key).
@@ -11,10 +11,10 @@ import { setWrappedDekLoader } from '../crypto/keys';
  */
 
 export const db = new Database(config.dbFile);
-db.pragma('journal_mode = WAL');
-db.pragma('foreign_keys = ON');
-db.pragma('synchronous = NORMAL');
-db.pragma('busy_timeout = 5000');
+db.exec('PRAGMA journal_mode = WAL');
+db.exec('PRAGMA foreign_keys = ON');
+db.exec('PRAGMA synchronous = NORMAL');
+db.exec('PRAGMA busy_timeout = 5000');
 
 const MIGRATIONS: string[] = [
   /* v1 */ `
@@ -307,12 +307,12 @@ const MIGRATIONS: string[] = [
 ];
 
 export function migrate() {
-  const current = db.pragma('user_version', { simple: true }) as number;
+  const current = db.prepare<[], { user_version: number }>('PRAGMA user_version').get()!.user_version;
   for (let v = current; v < MIGRATIONS.length; v++) {
-    db.transaction(() => {
+    tx(() => {
       db.exec(MIGRATIONS[v]);
-      db.pragma(`user_version = ${v + 1}`);
-    })();
+      db.exec(`PRAGMA user_version = ${v + 1}`);
+    });
     console.log(`[db] migrated to v${v + 1}`);
   }
 }
@@ -322,9 +322,9 @@ migrate();
 const dekStmt = db.prepare<[string], { wrapped_dek: string }>('SELECT wrapped_dek FROM users WHERE id = ?');
 setWrappedDekLoader((userId) => dekStmt.get(userId)?.wrapped_dek);
 
-/** Run fn inside a transaction (better-sqlite3 transactions are synchronous). */
+/** Run fn inside a transaction (synchronous; nested calls use savepoints). */
 export function tx<T>(fn: () => T): T {
-  return db.transaction(fn)();
+  return db.transaction(fn);
 }
 
 /** Build `?, ?, ?` placeholders for IN clauses. */

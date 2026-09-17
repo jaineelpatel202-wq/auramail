@@ -7,7 +7,7 @@ This document is the **contract** every contributor builds against. Read it full
 
 | Layer | Choice |
 |---|---|
-| Server | Node 22, TypeScript run by `tsx` (no build step), Express 5, better-sqlite3 (WAL), zod 4 |
+| Server | Node 22, TypeScript run by `tsx` (no build step), Express 5, built-in `node:sqlite` (WAL), zod 4 |
 | Mail | `imapflow` (IMAP + IDLE), `nodemailer` (SMTP + MIME building via `nodemailer/lib/mail-composer`), `mailparser` (`simpleParser`) |
 | AI (local only) | Built-in heuristic engine (always available) + optional Ollama (`http://127.0.0.1:11434`) or any OpenAI-compatible **local** endpoint (LM Studio). No cloud AI. Responses cached encrypted in `ai_cache`. |
 | Docs/attachments | `pdf-parse` v2 (`import { PDFParse } from 'pdf-parse'`), `mammoth` (docx→html/text), `exceljs` (xlsx), `chrono-node` (dates), `html-to-text`, `sanitize-html` |

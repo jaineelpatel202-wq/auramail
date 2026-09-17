@@ -47,7 +47,7 @@ A self-hosted, multi-user, **AI-assisted unified inbox** for any IMAP/SMTP mailb
 
 ## Requirements
 
-- Node.js 22+
+- Node.js 22.13+ (uses the built-in `node:sqlite`)
 - macOS, Linux or Windows
 
 ## Quick start

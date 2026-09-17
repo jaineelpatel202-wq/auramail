@@ -66,7 +66,8 @@ From now on every push to `main` redeploys automatically. **Redeploy** in hPanel
 
 ## Troubleshooting
 
-- **Build fails installing `better-sqlite3`**: the native SQLite module didn't install on Hostinger's build server. Copy the build log. The fix is switching to Node's built-in SQLite.
+- **`ExperimentalWarning: SQLite is an experimental feature`** in the runtime logs is expected. AuraMail uses Node's built-in SQLite, so nothing needs compiling on Hostinger.
+- **`EBADENGINE … react-router … node >=22.22.0`** during install is only a warning. The web app still builds on Hostinger's Node 22.
 - **Site doesn't respond after a successful build**: check **Runtime logs** for `[auramail] API listening on …`. If it's missing, the log shows why startup failed.
 - **Login doesn't stick**: `PUBLIC_URL` must be the exact `https://` address you're browsing.
 - **New mail only appears after a refresh**: Hostinger's proxy is buffering the live update stream. Everything else still works.
