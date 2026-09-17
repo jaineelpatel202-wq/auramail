@@ -12,7 +12,7 @@
 import { TextDecoder } from 'node:util';
 import { Tokenize, deEncapsulateSync } from 'rtf-stream-parser';
 // Not re-exported from the package root, but part of its published dist.
-import { recodeSymbolFontText } from 'rtf-stream-parser/dist/src/decode';
+import { recodeSymbolFontText } from 'rtf-stream-parser/dist/src/decode.js';
 
 export interface RtfConversion {
   html: string;
