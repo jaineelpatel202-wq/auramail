@@ -52,10 +52,15 @@ export function cacheAttachmentText(userId: string, messageId: string, attachmen
 
 const inflight = new Map<string, Promise<string>>();
 
+/** Text cached before RTF support was raw RTF markup — re-extract it. */
+function isStaleText(text: string): boolean {
+  return text.trimStart().startsWith('{\\rtf');
+}
+
 /** Extracted plain text of a message attachment ('' for images/unsupported). Cached encrypted. */
 export async function getAttachmentText(userId: string, messageId: string, attachmentId: string): Promise<string> {
   const cached = readCachedText(userId, messageId, attachmentId);
-  if (cached !== null) return cached;
+  if (cached !== null && !isStaleText(cached)) return cached;
   const key = `${userId}:${messageId}:${attachmentId}`;
   const existing = inflight.get(key);
   if (existing) return existing;
@@ -110,7 +115,8 @@ export async function getAttachmentPreview(userId: string, messageId: string, at
   if (kind === 'unsupported' || kind === 'audio' || kind === 'video' || meta.size > MAX_PARSE_BYTES) return { ...base, kind: 'unsupported' };
   const file = await getAttachmentContent(userId, messageId, attachmentId);
   const result = await extractAttachment(file.content, file.filename || meta.filename, file.contentType || meta.contentType);
-  if (readCachedText(userId, messageId, attachmentId) === null) cacheAttachmentText(userId, messageId, attachmentId, result.text, file.size);
+  const cachedText = readCachedText(userId, messageId, attachmentId);
+  if (cachedText === null || isStaleText(cachedText)) cacheAttachmentText(userId, messageId, attachmentId, result.text, file.size);
   return { ...result.preview, filename: meta.filename, contentType: file.contentType || meta.contentType };
 }
 

@@ -5,8 +5,9 @@
 import type { AttachmentPreview } from '@shared/types';
 import sanitizeHtml from 'sanitize-html';
 import { htmlToText } from '../ai/text';
+import { convertRtf, looksLikeRtf } from './rtf';
 
-export type AttachmentKind = 'image' | 'pdf' | 'docx' | 'xlsx' | 'xls' | 'csv' | 'tsv' | 'text' | 'html' | 'audio' | 'video' | 'unsupported';
+export type AttachmentKind = 'image' | 'pdf' | 'docx' | 'rtf' | 'doc' | 'xlsx' | 'xls' | 'csv' | 'tsv' | 'text' | 'html' | 'audio' | 'video' | 'unsupported';
 
 export const MAX_TEXT_PREVIEW_BYTES = 200 * 1024;
 const MAX_SHEETS = 3;
@@ -16,7 +17,7 @@ const MAX_CSV_ROWS = 500;
 /** Extracted text kept in the cache (prompt building trims further). */
 export const MAX_EXTRACTED_TEXT = 120_000;
 
-const TEXT_EXT = new Set(['txt', 'text', 'md', 'markdown', 'log', 'json', 'ics', 'ical', 'eml', 'yaml', 'yml', 'ini', 'cfg', 'conf', 'rtf', 'vcf', 'srt', 'nfo']);
+const TEXT_EXT = new Set(['txt', 'text', 'md', 'markdown', 'log', 'json', 'ics', 'ical', 'eml', 'yaml', 'yml', 'ini', 'cfg', 'conf', 'vcf', 'srt', 'nfo']);
 const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'avif', 'heic', 'heif', 'ico', 'tif', 'tiff']);
 
 export function extensionOf(filename: string): string {
@@ -31,6 +32,9 @@ export function detectKind(filename: string, contentType: string): AttachmentKin
   if (ct.startsWith('image/') || IMAGE_EXT.has(ext)) return 'image';
   if (ct === 'application/pdf' || ext === 'pdf') return 'pdf';
   if (ct.includes('wordprocessingml') || ext === 'docx') return 'docx';
+  if (ext === 'rtf' || ct === 'application/rtf' || ct === 'text/rtf' || ct === 'application/x-rtf' || ct === 'text/richtext') return 'rtf';
+  // Legacy Word files are often RTF inside; the content is sniffed before previewing.
+  if (ext === 'doc' || ext === 'wri' || ct === 'application/msword') return 'doc';
   if (ct.includes('spreadsheetml') || ext === 'xlsx' || ext === 'xlsm') return 'xlsx';
   if (ct === 'application/vnd.ms-excel' || ext === 'xls') return 'xls';
   if (ext === 'tsv' || ct === 'text/tab-separated-values') return 'tsv';
@@ -198,6 +202,39 @@ const HTML_ATTACHMENT_SANITIZE: sanitizeHtml.IOptions = {
   allowedSchemesByTag: { img: ['data'] }, // no remote images (tracking pixels)
 };
 
+/** RTF output keeps real formatting through a strict inline-style whitelist (no url(), expressions or positioning). */
+const RTF_SANITIZE: sanitizeHtml.IOptions = {
+  ...DOCX_SANITIZE,
+  allowedTags: [...(DOCX_SANITIZE.allowedTags as string[]), 'div'],
+  allowedAttributes: {
+    ...(DOCX_SANITIZE.allowedAttributes as Record<string, string[]>),
+    a: ['href', 'title', 'target', 'rel'],
+    div: ['style'],
+    p: ['style'],
+    span: ['style'],
+    table: ['style'],
+    td: ['colspan', 'rowspan', 'style'],
+  },
+  allowedStyles: {
+    '*': {
+      color: [/^#[0-9a-f]{6}$/i],
+      'background-color': [/^#[0-9a-f]{6}$/i],
+      'font-size': [/^\d{1,2}(\.\d+)?pt$/],
+      'font-family': [/^'[\w .-]{1,48}'(,\s*serif)?$/, /^'Times New Roman',serif$/],
+      'text-align': [/^(left|right|center|justify)$/],
+      'text-indent': [/^-?\d{1,4}px$/],
+      'margin-left': [/^\d{1,4}px$/],
+      margin: [/^[\d.]+(em|px)?( [\d.]+(em|px)?){0,3}$/],
+      'white-space': [/^(pre|pre-wrap)$/],
+      'line-height': [/^[\d.]{1,4}$/],
+      border: [/^1px solid #[0-9a-f]{6}$/i],
+      'border-collapse': [/^collapse$/],
+      padding: [/^\d{1,2}px( \d{1,2}px)?$/],
+      'vertical-align': [/^(top|middle|bottom)$/],
+    },
+  },
+};
+
 /* ───────────── Public API ───────────── */
 
 export interface ExtractResult {
@@ -208,7 +245,9 @@ export interface ExtractResult {
 
 /** Build preview + text for an attachment whose bytes are available. */
 export async function extractAttachment(content: Buffer, filename: string, contentType: string): Promise<ExtractResult> {
-  const kind = detectKind(filename, contentType);
+  let kind = detectKind(filename, contentType);
+  // Trust the bytes over the label: RTF saved as .doc / sent as octet-stream still previews.
+  if ((kind === 'doc' || kind === 'text' || kind === 'unsupported') && looksLikeRtf(content)) kind = 'rtf';
   const base = { filename, contentType, size: content.length };
   try {
     switch (kind) {
@@ -229,6 +268,13 @@ export async function extractAttachment(content: Buffer, filename: string, conte
         return {
           preview: { ...base, kind: 'html', html: truncated ? clean.slice(0, 2_000_000) : clean, truncated },
           text: raw.value.slice(0, MAX_EXTRACTED_TEXT),
+        };
+      }
+      case 'rtf': {
+        const rtf = convertRtf(content);
+        return {
+          preview: { ...base, kind: 'html', html: sanitizeHtml(rtf.html, RTF_SANITIZE), truncated: rtf.truncated },
+          text: rtf.text.slice(0, MAX_EXTRACTED_TEXT),
         };
       }
       case 'xlsx':
@@ -280,7 +326,14 @@ export async function extractAttachment(content: Buffer, filename: string, conte
 /** Plain text only (skips HTML sanitising work where possible). */
 export async function extractText(content: Buffer, filename: string, contentType: string): Promise<string> {
   const kind = detectKind(filename, contentType);
-  if (kind === 'image' || kind === 'audio' || kind === 'video' || kind === 'unsupported') return '';
+  if (kind === 'rtf' || ((kind === 'doc' || kind === 'text' || kind === 'unsupported') && looksLikeRtf(content))) {
+    try {
+      return convertRtf(content).text.slice(0, MAX_EXTRACTED_TEXT);
+    } catch {
+      return '';
+    }
+  }
+  if (kind === 'image' || kind === 'audio' || kind === 'video' || kind === 'unsupported' || kind === 'doc') return '';
   if (kind === 'docx') {
     try {
       const mammoth = (await import('mammoth')).default;
