@@ -118,6 +118,22 @@ suspend fun Api.deleteUser(id: String): OkResult = delete("/users/${enc(id)}")
 suspend fun Api.aiStatus(): AIStatus = get("/ai/status")
 suspend fun Api.clearAiCache(): ClearCacheResult = post("/ai/cache/clear")
 
+/* AuraAI memory */
+suspend fun Api.auraMemory(): AuraMemory = get("/ai/aura")
+suspend fun Api.addAuraNote(text: String, accountId: String?): AuraNote =
+    send("POST", "/ai/aura/notes", buildJsonObject {
+        put("text", text)
+        put("accountId", jsonNullable(accountId))
+    })
+suspend fun Api.deleteAuraNote(id: String): OkResult = delete("/ai/aura/notes/${enc(id)}")
+suspend fun Api.deleteAuraLesson(id: String): OkResult = delete("/ai/aura/lessons/${enc(id)}")
+/** [what] is "lessons", "vectors" or "all". */
+suspend fun Api.forgetAura(what: String): OkResult = send("POST", "/ai/aura/forget", buildJsonObject { put("what", what) })
+
+/* Gemma models (admin only) */
+suspend fun Api.downloadGemmaModel(model: String): GemmaStatus = send("POST", "/ai/gemma/download", buildJsonObject { put("model", model) })
+suspend fun Api.deleteGemmaModel(model: String): GemmaStatus = delete("/ai/gemma/models/${enc(model)}")
+
 suspend fun Api.flush(scope: String): OkResult =
     send("POST", "/data/flush", buildJsonObject {
         put("scope", scope)

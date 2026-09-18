@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ForwardToInbox
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Delete
@@ -157,6 +158,7 @@ fun FiltersSection(vm: MainViewModel) {
     var pwError by remember { mutableStateOf<String?>(null) }
 
     SettingsPage(vm, SettingsId.Filters, actions = {
+        GlassIconButton(Icons.AutoMirrored.Outlined.ForwardToInbox, "Divert log", { vm.navigate(Route.DivertLog()) })
         GlassIconButton(Icons.Outlined.Add, "New filter", { vm.navigate(Route.FilterEditor(null)) })
     }) {
         Callout("Runs automatically during sync", "Every new message is checked against your enabled filters from top to bottom as it arrives. Use the arrows to change priority. To sort mail you already have, use Run now.", icon = Icons.Outlined.Bolt)
@@ -231,6 +233,7 @@ fun FiltersSection(vm: MainViewModel) {
                         PlainIconButton(Icons.Outlined.KeyboardArrowUp, "Move up", { reorder(i, i - 1) }, enabled = i > 0)
                         PlainIconButton(Icons.Outlined.KeyboardArrowDown, "Move down", { reorder(i, i + 1) }, enabled = i < list.lastIndex)
                         Spacer(Modifier.weight(1f))
+                        if (f.actions.any { it.type == "forward" }) PlainIconButton(Icons.AutoMirrored.Outlined.ForwardToInbox, "Divert log for ${f.name}", { vm.navigate(Route.DivertLog(f.id, f.name)) })
                         PlainIconButton(Icons.Outlined.PlayArrow, "Run “${f.name}” on existing mail", { confirmRun = f }, tint = c.accentText)
                         PlainIconButton(Icons.Outlined.Edit, "Edit ${f.name}", { vm.navigate(Route.FilterEditor(f)) })
                         PlainIconButton(Icons.Outlined.Delete, "Delete ${f.name}", { confirmDelete = f }, tint = c.danger)
@@ -238,6 +241,7 @@ fun FiltersSection(vm: MainViewModel) {
                 }
             }
             AuraButton("New filter", { vm.navigate(Route.FilterEditor(null)) }, Modifier.fillMaxWidth(), icon = Icons.Outlined.Add)
+            AuraButton("Divert log", { vm.navigate(Route.DivertLog()) }, Modifier.fillMaxWidth(), kind = com.auramail.app.ui.design.ButtonKind.Secondary, icon = Icons.AutoMirrored.Outlined.ForwardToInbox)
         }
     }
 

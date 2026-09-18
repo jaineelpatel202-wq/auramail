@@ -15,12 +15,18 @@ struct WindowChrome: NSViewRepresentable {
         required init?(coder: NSCoder) { fatalError() }
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            apply()
+            // SwiftUI finishes configuring scene windows after the first layout; apply again once it has.
+            DispatchQueue.main.async { [weak self] in self?.apply() }
+        }
+
+        private func apply() {
             guard let w = window else { return }
             w.titlebarAppearsTransparent = true
             w.styleMask.insert(.fullSizeContentView)
             if hideTitle { w.titleVisibility = .hidden }
             w.titlebarSeparatorStyle = .none
-            w.toolbar?.showsBaselineSeparator = false
+            if hideTitle, let tb = w.toolbar, tb.items.isEmpty { w.toolbar = nil }
         }
     }
 }

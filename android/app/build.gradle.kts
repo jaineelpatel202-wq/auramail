@@ -7,6 +7,11 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+// Firebase Cloud Messaging needs app/google-services.json (from the Firebase console). Without it the app still
+// builds and runs; push is simply unavailable and the Notifications settings explain why.
+val hasFirebaseConfig = file("google-services.json").exists()
+if (hasFirebaseConfig) apply(plugin = "com.google.gms.google-services")
+
 // Release signing is read from android/keystore.properties (git-ignored). Without it the release build is unsigned.
 val keystoreProps = Properties().apply {
     val f = rootProject.file("keystore.properties")
@@ -24,6 +29,7 @@ android {
         versionCode = 1
         versionName = "1.0.0"
         // Default server; can be changed on the sign-in screen.
+        buildConfigField("boolean", "HAS_FIREBASE_CONFIG", hasFirebaseConfig.toString())
         buildConfigField("String", "DEFAULT_SERVER", "\"https://khaki-panther-852719.hostingersite.com\"")
     }
 
@@ -90,6 +96,10 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.2")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.2")
     implementation("androidx.lifecycle:lifecycle-process:2.9.2")
+    // Push: data-only pings from the AuraMail server; the app fetches the notification itself.
+    implementation(platform("com.google.firebase:firebase-bom:34.0.0"))
+    implementation("com.google.firebase:firebase-messaging")
+
     // App lock (fingerprint / face / screen-lock PIN). Needs a FragmentActivity host.
     implementation("androidx.biometric:biometric:1.1.0")
 

@@ -1,9 +1,16 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { parse, route } from '../lib/http';
-import { uid } from '../auth/sessions';
+import { requireAdmin, uid } from '../auth/sessions';
 import {
+  addNote,
   ask,
+  auraStats,
+  deleteMemory,
+  forgetAura,
+  gemmaStatus,
+  listLessons,
+  listNotes,
   checkWriting,
   clearCache,
   deleteConversation,
@@ -17,6 +24,9 @@ import {
   summarize,
 } from '../services/ai';
 import { requireMessage } from '../services/ai/context';
+import { deleteModel, downloadModel, fitsMachine, MODELS, type ModelId } from '../services/ai/runtime/models';
+import { stopRuntime } from '../services/ai/runtime/host';
+import { HttpError } from '../lib/http';
 
 /** OWNER: Agent C — AI endpoints (all processing is local to this server). */
 export const aiRouter = Router();
@@ -137,5 +147,74 @@ aiRouter.post(
   '/cache/clear',
   route(async (req, res) => {
     res.json({ ok: true, removed: clearCache(uid(req)) });
+  }),
+);
+
+/* ───────────── AuraAI memory ───────────── */
+
+aiRouter.get(
+  '/aura',
+  route(async (req, res) => {
+    const userId = uid(req);
+    res.json({ notes: listNotes(userId), lessons: listLessons(userId), stats: auraStats(userId) });
+  }),
+);
+
+aiRouter.post(
+  '/aura/notes',
+  route(async (req, res) => {
+    const body = parse(z.object({ text: z.string().min(1).max(500), accountId: id.nullish() }), req.body);
+    res.json(addNote(uid(req), body.text, body.accountId ?? null));
+  }),
+);
+
+aiRouter.delete(
+  '/aura/notes/:id',
+  route(async (req, res) => {
+    deleteMemory(uid(req), parse(id, req.params.id), 'note');
+    res.json({ ok: true });
+  }),
+);
+
+aiRouter.delete(
+  '/aura/lessons/:id',
+  route(async (req, res) => {
+    deleteMemory(uid(req), parse(id, req.params.id), 'lesson');
+    res.json({ ok: true });
+  }),
+);
+
+aiRouter.post(
+  '/aura/forget',
+  route(async (req, res) => {
+    const { what } = parse(z.object({ what: z.enum(['lessons', 'vectors', 'all']) }), req.body);
+    forgetAura(uid(req), what);
+    res.json({ ok: true });
+  }),
+);
+
+/* ───────────── Private Gemma models (instance-wide, admin only) ───────────── */
+
+const modelId = z.enum(Object.keys(MODELS) as [ModelId, ...ModelId[]]);
+
+aiRouter.post(
+  '/gemma/download',
+  requireAdmin,
+  route(async (req, res) => {
+    const { model } = parse(z.object({ model: modelId }), req.body);
+    if (!fitsMachine(model)) throw new HttpError(400, `${MODELS[model].label} needs more memory than this server has`);
+    void downloadModel(model).catch((err) => console.warn(`[ai] ${model} download failed:`, (err as Error).message));
+    res.json(gemmaStatus());
+  }),
+);
+
+aiRouter.delete(
+  '/gemma/models/:model',
+  requireAdmin,
+  route(async (req, res) => {
+    const model = parse(modelId, req.params.model);
+    stopRuntime();
+    deleteModel(model);
+    res.json(gemmaStatus());
   }),
 );

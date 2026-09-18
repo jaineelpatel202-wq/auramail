@@ -12,6 +12,18 @@ struct NotificationSettings: View {
                           icon: "bell.badge", isOn: n.enabled) { model.save(["notifications": ["enabled": $0]]) }
             }
 
+            SettingsGroup(title: "This Mac", description: "Stored on this Mac only.") {
+                SettingsCard {
+                    ToggleRow(title: "Keep running in background", description: "When you close the window AuraMail stays in the menu bar, so new-mail and failed-send notifications keep arriving. Quit from the menu bar icon.",
+                              icon: "menubar.rectangle", isOn: model.keepRunning) { model.keepRunning = $0 }
+                    SettingRow(title: "System notifications", description: "macOS may ask for permission the first time. Manage banners and sounds in System Settings → Notifications → AuraMail.", icon: "bell.and.waves.left.and.right") {
+                        Button("Open System Settings") {
+                            if let u = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") { NSWorkspace.shared.open(u) }
+                        }.auraButton(.secondary, .small).fixedSize()
+                    }
+                }
+            }
+
             SettingsGroup(title: "Push", description: "Get notified even when AuraMail isn’t open.") {
                 SettingsCard {
                     ToggleRow(title: "Use push notifications", description: "Your account-wide preference. Each signed-in browser or device keeps its own subscription.",

@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -231,10 +232,27 @@ fun PasswordPromptDialog(
 }
 
 /** Modal bottom sheet with the glass look. */
+/** True only in screenshot tests: sheets draw inline instead of in a separate window. */
+val LocalInlineSheets = androidx.compose.runtime.staticCompositionLocalOf { false }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GlassSheet(onDismiss: () -> Unit, title: String? = null, content: @Composable ColumnScope.() -> Unit) {
     val c = Aura.colors
+    if (LocalInlineSheets.current) {
+        // Screenshot tests: Robolectric doesn't draw the sheet's own window, so render the same content in place.
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)), contentAlignment = Alignment.BottomCenter) {
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(if (c.dark) Color(0xFF1A1C24) else Color(0xFFF7F8FB))
+                    .padding(horizontal = 18.dp).padding(top = 28.dp, bottom = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (title != null) Text(title, style = MaterialTheme.typography.titleLarge, color = c.text)
+                content()
+            }
+        }
+        return
+    }
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -286,7 +304,8 @@ fun OptionCard(
         ) {
             leading?.invoke()
             Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Wraps so a badge next to a long title drops to its own line instead of being squeezed.
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                     Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = c.text)
                     badge?.invoke()
                 }

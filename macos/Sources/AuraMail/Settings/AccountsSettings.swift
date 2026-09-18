@@ -2,9 +2,9 @@ import SwiftUI
 
 /* ───────── Status helpers (web accountUi.describeStatus) ───────── */
 
-struct StatusView { let label: String; let color: Color; let detail: String?; let busy: Bool; let problem: Bool }
+struct AccountStatusSummary { let label: String; let color: Color; let detail: String?; let busy: Bool; let problem: Bool }
 
-func describeStatus(_ status: AccountStatus?, syncEnabled: Bool) -> StatusView {
+func describeStatus(_ status: AccountStatus?, syncEnabled: Bool) -> AccountStatusSummary {
     if !syncEnabled { return .init(label: "Paused", color: .ink3, detail: "Sync is turned off for this account.", busy: false, problem: false) }
     guard let s = status else { return .init(label: "Waiting", color: .ink3, detail: nil, busy: false, problem: false) }
     if s.sync.inProgress || s.imap.state == "syncing" {

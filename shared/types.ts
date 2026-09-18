@@ -84,7 +84,9 @@ export interface UserSettings {
     calendarSuggestions: boolean;
   };
   ai: {
-    provider: 'local' | 'ollama' | 'openai_compatible';
+    provider: 'local' | 'gemma' | 'ollama' | 'openai_compatible';
+    /** Private Gemma model that runs inside this server (provider 'gemma') */
+    gemmaModel: 'gemma3-1b' | 'gemma4-e2b';
     ollamaUrl: string;
     ollamaModel: string;
     compatibleUrl: string;
@@ -92,6 +94,12 @@ export interface UserSettings {
     compatibleApiKey: string;
     tone: 'professional' | 'friendly' | 'concise' | 'formal';
     learnFromSent: boolean;
+    /** Match past emails by meaning with EmbeddingGemma (falls back to keywords when it isn't downloaded) */
+    semanticMemory: boolean;
+    /** AuraAI: bring your notes and what it knows about the sender into every AI feature */
+    auraMemory: boolean;
+    /** AuraAI: learn from AI drafts you actually send (teacher → student) */
+    auraLessons: boolean;
     smartSuggestions: boolean;
     writingAssist: boolean;
     cacheResponses: boolean;
@@ -616,6 +624,60 @@ export interface AIStatus {
   models: string[];
   cacheEntries: number;
   note?: string;
+  gemma: GemmaStatus;
+  aura: AuraStats;
+}
+
+export type GemmaModelId = UserSettings['ai']['gemmaModel'] | 'embeddinggemma-300m';
+
+export interface GemmaModelInfo {
+  id: GemmaModelId;
+  label: string;
+  kind: 'chat' | 'embed';
+  sizeMB: number;
+  ramMB: number;
+  installed: boolean;
+  /** false when this server doesn't have the memory to ever load it */
+  fits: boolean;
+  download?: { state: 'downloading' | 'verifying' | 'done' | 'error'; received: number; total: number; error?: string };
+}
+
+export interface GemmaStatus {
+  /** node-llama-cpp / transformers.js are installed on this server */
+  runtimeInstalled: { chat: boolean; embed: boolean };
+  models: GemmaModelInfo[];
+  running: boolean;
+  loaded: string[];
+  totalMemoryMB: number;
+  lastError?: string;
+  cooldownMinutes: number;
+}
+
+export interface AuraStats {
+  notes: number;
+  lessons: number;
+  /** past replies with a semantic (EmbeddingGemma) vector */
+  embeddedReplies: number;
+  replies: number;
+}
+
+export interface AuraNote {
+  id: ID;
+  text: string;
+  /** null = applies to every account */
+  accountId: ID | null;
+  createdAt: Millis;
+}
+
+export interface AuraLesson {
+  id: ID;
+  accountId: ID;
+  subject: string;
+  from: string;
+  /** what AuraAI learned to write (the version you actually sent) */
+  text: string;
+  model: string;
+  createdAt: Millis;
 }
 
 export interface AIDraftRequest {

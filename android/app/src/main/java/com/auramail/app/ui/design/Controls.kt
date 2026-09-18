@@ -202,7 +202,7 @@ fun <T> SegmentedControl(
             .height(height)
             .graphicsLayer { alpha = if (enabled) 1f else 0.5f }
             .clip(RoundedCornerShape(12.dp))
-            .background(c.fillActive.copy(alpha = if (c.dark) 0.6f else 0.55f))
+            .background(c.fillActive.copy(alpha = c.fillActive.alpha * 0.8f))
             .padding(3.dp),
     ) {
         val segment = maxWidth / options.size
@@ -546,7 +546,7 @@ fun <T> SelectField(
 fun Stepper(value: Int, onChange: (Int) -> Unit, range: IntRange, step: Int = 1, format: (Int) -> String = { "$it" }, enabled: Boolean = true) {
     val c = Aura.colors
     Row(
-        Modifier.clip(RoundedCornerShape(12.dp)).background(c.fillActive.copy(alpha = 0.6f)).graphicsLayer { alpha = if (enabled) 1f else 0.5f },
+        Modifier.clip(RoundedCornerShape(12.dp)).background(c.fillActive.copy(alpha = c.fillActive.alpha * 0.8f)).graphicsLayer { alpha = if (enabled) 1f else 0.5f },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(

@@ -68,6 +68,11 @@ enum EmailHTML {
         return h
     }
 
+    /// True when the body quotes an earlier message (collapsed behind “Show quoted text”).
+    static func hasQuote(_ html: String) -> Bool {
+        html.range(of: #"<blockquote|class=["'][^"']*(gmail_quote|am-quote|yahoo_quoted)|id=["']divRplyFwdMsg"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
     static func escape(_ s: String) -> String {
         s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
@@ -77,7 +82,8 @@ enum EmailHTML {
         s.replacingOccurrences(of: #"(https?://[^\s<]+)"#, with: "<a href=\"$1\">$1</a>", options: .regularExpression)
     }
 
-    static func wrap(_ body: String, dark: Bool = false) -> String {
+    static func wrap(_ body: String, dark: Bool = false, hideQuotes: Bool = false) -> String {
+        let quotes = hideQuotes ? "blockquote,.gmail_quote,.am-quote,.yahoo_quoted,#divRplyFwdMsg,#divRplyFwdMsg~*{display:none!important}" : ""
         let adaptive = dark ? "html,body{background:#1b1d25!important;color:#e9ebf0!important;} *{background-color:transparent!important;color:inherit!important;border-color:#3a3f4b!important;} a{color:#7fb5ff!important;} img{opacity:.92}" : ""
         return """
         <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
@@ -90,6 +96,7 @@ enum EmailHTML {
           a{color:#1f5ad6;}
           blockquote{margin:8px 0 8px 4px;padding-left:12px;border-left:3px solid #cfd5df;color:#363b47;}
           \(adaptive)
+          \(quotes)
         </style></head><body>\(body)</body></html>
         """
     }
@@ -102,65 +109,129 @@ struct EmailWebView: NSViewRepresentable {
     let html: String
     let allowRemote: Bool
     var dark = false
+    var hideQuotes = false
     var onMailto: (URL) -> Void = { _ in }
     @Binding var height: CGFloat
 
-    private static var blockRules: WKContentRuleList?
-    private static let rulesJSON = #"[{"trigger":{"url-filter":"^https?://"},"action":{"type":"block"}}]"#
+    fileprivate static var blockRules: WKContentRuleList?
+    fileprivate static let rulesJSON = #"[{"trigger":{"url-filter":"^https?://"},"action":{"type":"block"}}]"#
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeNSView(context: Context) -> WKWebView {
-        let cfg = WKWebViewConfiguration()
-        cfg.websiteDataStore = .nonPersistent()
-        cfg.defaultWebpagePreferences.allowsContentJavaScript = false
-        cfg.setURLSchemeHandler(AttachmentSchemeHandler(api: api), forURLScheme: AttachmentSchemeHandler.scheme)
-        let web = NoScrollWebView(frame: .zero, configuration: cfg)
-        web.navigationDelegate = context.coordinator
-        web.setValue(false, forKey: "drawsBackground")
-        return web
+    func makeNSView(context: Context) -> NSView {
+        let host = EmailBodyHost()
+        context.coordinator.host = host
+        context.coordinator.installWebView()
+        return host
     }
 
-    func updateNSView(_ web: WKWebView, context: Context) {
+    func updateNSView(_ host: NSView, context: Context) {
         context.coordinator.parent = self
-        let key = "\(html.hashValue)-\(allowRemote)-\(dark)"
+        let key = "\(html.hashValue)-\(allowRemote)-\(dark)-\(hideQuotes)"
         guard context.coordinator.loadedKey != key else { return }
         context.coordinator.loadedKey = key
-        let doc = EmailHTML.wrap(html, dark: dark)
-        let rules = web.configuration.userContentController
-        rules.removeAllContentRuleLists()
-        if allowRemote {
-            web.loadHTMLString(doc, baseURL: nil)
-        } else if let r = Self.blockRules {
-            rules.add(r)
-            web.loadHTMLString(doc, baseURL: nil)
-        } else {
-            WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "am-block-remote", encodedContentRuleList: Self.rulesJSON) { list, _ in
-                if let list {
-                    Self.blockRules = list
-                    rules.add(list)
-                    web.loadHTMLString(doc, baseURL: nil)
-                } else {
-                    // Fail closed: without the block list, show the body with every remote reference removed.
-                    web.loadHTMLString(EmailHTML.wrap(EmailHTML.stripRemote(html), dark: dark), baseURL: nil)
-                }
-            }
-        }
+        context.coordinator.load()
     }
+
+    #if DEBUG
+    static let live = NSHashTable<WKWebView>.weakObjects()
+    #endif
 
     final class Coordinator: NSObject, WKNavigationDelegate {
         var parent: EmailWebView
         var loadedKey: String?
+        /// The exact document last loaded, so it can be restored if WebKit's renderer dies.
+        var lastDocument: String?
+        var startedAt: Date?
+        weak var host: EmailBodyHost?
+        private(set) var web: NoScrollWebView?
         init(_ p: EmailWebView) { parent = p }
 
+        /// Every body gets its own configuration and non-persistent data store, so a web view whose renderer crashed
+        /// shares no broken state with any other; a replacement is built from scratch the same way.
+        func installWebView() {
+            guard let host else { return }
+            if let old = web {
+                old.navigationDelegate = nil
+                old.stopLoading()
+                old.removeFromSuperview()
+            }
+            let cfg = WKWebViewConfiguration()
+            cfg.websiteDataStore = .nonPersistent()
+            cfg.defaultWebpagePreferences.allowsContentJavaScript = false
+            cfg.setURLSchemeHandler(AttachmentSchemeHandler(api: parent.api), forURLScheme: AttachmentSchemeHandler.scheme)
+            let w = NoScrollWebView(frame: host.bounds, configuration: cfg)
+            w.autoresizingMask = [.width, .height]
+            w.navigationDelegate = self
+            w.setValue(false, forKey: "drawsBackground")
+            // Line wrapping (and so height) depends on width: re-measure when the pane is resized.
+            w.onWidthChange = { [weak self, weak w] in if let w { self?.measure(w) } }
+            host.addSubview(w)
+            web = w
+            #if DEBUG
+            EmailWebView.live.add(w)
+            #endif
+        }
+
+        /// Loads the current document, with remote content blocked (or stripped if the block list is unavailable).
+        func load() {
+            guard let web else { return }
+            let p = parent
+            let doc = EmailHTML.wrap(p.html, dark: p.dark, hideQuotes: p.hideQuotes)
+            let stripped = EmailHTML.wrap(EmailHTML.stripRemote(p.html), dark: p.dark, hideQuotes: p.hideQuotes)
+            let rules = web.configuration.userContentController
+            rules.removeAllContentRuleLists()
+            if p.allowRemote {
+                lastDocument = doc
+                web.loadHTMLString(doc, baseURL: nil)
+            } else if let r = EmailWebView.blockRules {
+                lastDocument = doc
+                rules.add(r)
+                web.loadHTMLString(doc, baseURL: nil)
+            } else {
+                lastDocument = stripped
+                WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "am-block-remote", encodedContentRuleList: EmailWebView.rulesJSON) { [weak self, weak web] list, _ in
+                    guard let self, let web else { return }
+                    if let list {
+                        EmailWebView.blockRules = list
+                        rules.add(list)
+                        self.lastDocument = doc
+                        web.loadHTMLString(doc, baseURL: nil)
+                    } else {
+                        // Fail closed: without the block list, show the body with every remote reference removed.
+                        web.loadHTMLString(stripped, baseURL: nil)
+                    }
+                }
+            }
+        }
+
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { startedAt = Date() }
+
+        /// WebKit renders in a separate process that macOS may kill under memory pressure; the view then stays
+        /// blank until something reloads it. Reload the same (already sanitized / remote-blocked) document.
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            #if DEBUG
+            FileHandle.standardError.write(Data("[email-body] renderer terminated — rebuilding the web view\n".utf8))
+            if ProcessInfo.processInfo.environment["AURAMAIL_NO_WEB_RECOVERY"] != nil { return }
+            #endif
+            guard webView === web else { return }
+            // Don't trust a view whose renderer died: replace it with a new instance and reload the same document.
+            installWebView()
+            load()
+        }
+
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            #if DEBUG
+            let pid = rendererPID(webView)
+            if let t = startedAt { FileHandle.standardError.write(Data(String(format: "[email-body] loaded in %.0f ms (renderer pid %d)\n", Date().timeIntervalSince(t) * 1000, pid).utf8)) }
+            #endif
             measure(webView)
             // Images may still be arriving; measure again shortly.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self.measure(webView) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.measure(webView) }
         }
 
-        private func measure(_ web: WKWebView) {
+        func measure(_ web: WKWebView) {
             // evaluateJavaScript runs in the app's world even when page scripts are disabled.
             web.evaluateJavaScript("Math.max(document.body.scrollHeight, document.documentElement.scrollHeight)") { v, _ in
                 if let h = v as? CGFloat, h > 0, abs(h - self.parent.height) > 1 { self.parent.height = min(h, 40_000) }
@@ -186,7 +257,27 @@ struct EmailWebView: NSViewRepresentable {
     }
 }
 
+#if DEBUG
+/// WebKit's renderer process id for a web view (debug diagnostics only; -1 if unavailable).
+func rendererPID(_ w: WKWebView) -> Int32 {
+    guard w.responds(to: Selector(("_webProcessIdentifier"))) else { return -1 }
+    return (w.value(forKey: "_webProcessIdentifier") as? NSNumber)?.int32Value ?? -1
+}
+#endif
+
+/// Hosts the current email web view (swapped for a fresh one if its renderer dies).
+final class EmailBodyHost: NSView {
+    override var isFlipped: Bool { true }
+    override func scrollWheel(with event: NSEvent) { nextResponder?.scrollWheel(with: event) }
+}
+
 /// Lets the outer SwiftUI ScrollView handle scrolling.
 final class NoScrollWebView: WKWebView {
+    var onWidthChange: (() -> Void)?
     override func scrollWheel(with event: NSEvent) { nextResponder?.scrollWheel(with: event) }
+    override func setFrameSize(_ newSize: NSSize) {
+        let changed = abs(newSize.width - frame.width) > 1
+        super.setFrameSize(newSize)
+        if changed { onWidthChange?() }
+    }
 }

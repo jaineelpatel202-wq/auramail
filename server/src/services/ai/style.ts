@@ -8,6 +8,7 @@ import { decodeMeta, hasReplyPrefix, normalizeSubject, type MessageRow, type Sto
 import { getSettings } from '../settings';
 import { bodyText, capText, contentTokens, firstName, GREETING_RE, SIGNOFF_RE, splitSentences, stripGreetingAndSignoff, stripQuotedAndSignature } from './text';
 import type { StyleHints } from './engine/compose';
+import { cosine, deleteVectors, indexMissing, loadVectors, relevance, tryEmbed } from './aura/vectors';
 
 const PROFILE_VERSION = 4;
 const MAX_SCAN = 3000;
@@ -415,6 +416,54 @@ export function similarReplies(userId: string, subject: string, text: string, li
       let sim = norm ? dot / (norm * qnorm) : 0;
       if (accountId && pair.accountId === accountId) sim *= 1.05;
       return { pair, similarity: Math.min(1, sim) };
+    })
+    .filter((x) => x.similarity > 0)
+    .sort((a, b) => b.similarity - a.similarity)
+    .slice(0, limit);
+}
+
+/* ───────────── Semantic reply memory (EmbeddingGemma) ───────────── */
+
+function pairKeyText(pair: Pick<ReplyPair, 'incomingSubject' | 'incomingText'>): string {
+  return `${pair.incomingSubject.replace(/^(re|fwd?|aw):\s*/gi, '')}\n${pair.incomingText}`;
+}
+
+/** Queue vectors for reply pairs that don't have one yet (no-op when semantic memory is off or unavailable). */
+export function indexReplyMemory(userId: string) {
+  const profile = getProfile(userId, '');
+  if (!profile?.pairs.length) return;
+  // Drop vectors of replies that fell out of the (bounded) reply memory
+  const live = new Set(profile.pairs.map((p) => `pair:${p.replyId}`));
+  const stale = [...loadVectors(userId).keys()].filter((k) => k.startsWith('pair:') && !live.has(k));
+  if (stale.length) deleteVectors(userId, stale);
+  indexMissing(
+    userId,
+    profile.pairs.map((p) => ({ key: `pair:${p.replyId}`, text: pairKeyText(p) })),
+  );
+}
+
+/**
+ * Like similarReplies, but matches by meaning when EmbeddingGemma vectors exist: "can we push our call to Thursday?"
+ * finds the reply you wrote to "is it OK to move the meeting to later in the week?" even with no words in common.
+ * Keyword similarity still counts, and is used alone when semantic memory is unavailable.
+ */
+export async function similarRepliesSmart(userId: string, subject: string, text: string, limit = 3, accountId?: string): Promise<{ pair: ReplyPair; similarity: number; semantic: boolean }[]> {
+  const keyword = similarReplies(userId, subject, text, 50, accountId);
+  const profile = getProfile(userId, '');
+  if (!profile?.pairs.length) return [];
+  indexReplyMemory(userId);
+  const vectors = loadVectors(userId);
+  const [q] = (vectors.size ? await tryEmbed(userId, [pairKeyText({ incomingSubject: subject, incomingText: capText(text, 1200) })]) : null) ?? [];
+  if (!q) return keyword.slice(0, limit).map((k) => ({ ...k, semantic: false }));
+  const kw = new Map(keyword.map((k) => [k.pair.replyId, k.similarity]));
+  return profile.pairs
+    .map((pair) => {
+      const v = vectors.get(`pair:${pair.replyId}`);
+      const lexical = kw.get(pair.replyId) ?? 0;
+      if (!v) return { pair, similarity: lexical, semantic: false };
+      let sim = Math.max(lexical, 0.7 * relevance(cosine(q, v)) + 0.3 * lexical);
+      if (accountId && pair.accountId === accountId) sim = Math.min(1, sim * 1.05);
+      return { pair, similarity: sim, semantic: true };
     })
     .filter((x) => x.similarity > 0)
     .sort((a, b) => b.similarity - a.similarity)

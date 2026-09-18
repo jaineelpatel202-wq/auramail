@@ -9,7 +9,7 @@ This document is the **contract** every contributor builds against. Read it full
 |---|---|
 | Server | Node 22, TypeScript run by `tsx` (no build step), Express 5, built-in `node:sqlite` (WAL), zod 4 |
 | Mail | `imapflow` (IMAP + IDLE), `nodemailer` (SMTP + MIME building via `nodemailer/lib/mail-composer`), `mailparser` (`simpleParser`) |
-| AI (local only) | Built-in heuristic engine (always available) + optional Ollama (`http://127.0.0.1:11434`) or any OpenAI-compatible **local** endpoint (LM Studio). No cloud AI. Responses cached encrypted in `ai_cache`. |
+| AI (local only) | Built-in heuristic engine (always available) + in-process **Gemma** (llama.cpp in a child process, `services/ai/runtime`) + optional Ollama (`http://127.0.0.1:11434`) or any OpenAI-compatible **local** endpoint (LM Studio). No cloud AI. Responses cached encrypted in `ai_cache`. **AuraAI** (`services/ai/aura`): encrypted notes/lessons in `ai_memory`, EmbeddingGemma vectors in `ai_vectors`. |
 | Docs/attachments | `pdf-parse` v2 (`import { PDFParse } from 'pdf-parse'`), `mammoth` (docx→html/text), `exceljs` (xlsx), `chrono-node` (dates), `html-to-text`, `sanitize-html` |
 | Security | `openpgp` v6 (E2E), `web-push` (VAPID) |
 | Client | React 19, Vite 8, Tailwind CSS 4 (CSS-first, tokens in `client/src/styles/index.css`), react-router 8 (`import … from 'react-router'`), @tanstack/react-query 5, zustand 5, `motion` (`import { motion, AnimatePresence } from 'motion/react'`), lucide-react, recharts 3, dompurify, date-fns 4, three (login scene), sonner (toasts) |
@@ -70,7 +70,9 @@ server/src/
   services/pgp/*           B  OpenPGP keys, encrypt/sign outgoing, decrypt/verify incoming
   routes/send.ts uploads.ts drafts.ts signatures.ts filters.ts contacts.ts security.ts   B
 
-  services/ai/*            C  providers (local/ollama/openai-compatible), cache, drafting, suggestions, style learning, writing check, summaries, Ask-AI RAG, calendar event extraction
+  services/ai/*            C  providers (local/gemma/ollama/openai-compatible), cache, drafting, suggestions, style learning, writing check, summaries, Ask-AI RAG, calendar event extraction
+  services/ai/runtime/*    C  private model host: pinned model manifest + downloader, child-process worker (Gemma via node-llama-cpp, EmbeddingGemma via transformers.js)
+  services/ai/aura/*       C  AuraAI: notes, lessons (AI drafts you sent), semantic vectors, per-request context for drafts/suggestions/Ask AI
   services/search/*        C  blind index maintenance + query engine
   services/attachments/*   C  text extraction + previews (pdf/docx/xlsx/csv/text/images)
   routes/search.ts ai.ts attachments.ts   C

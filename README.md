@@ -25,7 +25,9 @@ A self-hosted, multi-user, **AI-assisted unified inbox** for any IMAP/SMTP mailb
 - Writing suggestions (spelling, grammar, clarity, tone) and one-click rewrites.
 - Summaries, action items and **calendar event detection** ("Add to Google Calendar").
 - **Ask AI** page: ask questions about your mail ("when did I last hear from Priya?") and get answers with links to the source threads.
-- Built-in engine works out of the box; connect **Ollama** or any local OpenAI-compatible server (LM Studio) for richer output. Responses are cached (encrypted) to save tokens and time.
+- **Gemma inside AuraMail**: Google's open Gemma model runs in the server itself (no API, no Google account, nothing sent anywhere). One click downloads it.
+- **AuraAI**, the assistant's private memory: matches your past emails by meaning (EmbeddingGemma), remembers notes you give it, and learns from the AI drafts you edit and send — then reuses those lessons even when no model is loaded.
+- Built-in engine works out of the box; you can also connect **Ollama** or any local OpenAI-compatible server (LM Studio). Responses are cached (encrypted) to save tokens and time.
 
 **Dashboard & status**
 - Weekly overview across all accounts: received/sent trends, **emails received per sender**, sender × day heatmap, accounts, categories, domains — all filterable.
@@ -101,16 +103,32 @@ Copy `.env.example` to `.env`. Key settings:
 | `AURAMAIL_DATA_DIR` | Location of the encrypted database, attachment cache and master key |
 | `AURAMAIL_MASTER_KEY` | Optional 32-byte base64 master key (otherwise generated in the data dir) |
 | `AURAMAIL_ALLOW_PRIVATE_HOSTS` | `1` lets production connect to mail servers on private/LAN addresses (blocked by default to prevent SSRF; always allowed in development) |
+| `AURAMAIL_MODELS_DIR` | Where Gemma / EmbeddingGemma are stored (default `<data dir>/models`) |
 | `AURAMAIL_DISABLE_BREACH_CHECK` | `1` skips the Have I Been Pwned breached-password check (e.g. on servers without outbound internet) |
 | `GOOGLE_CLIENT_ID/SECRET`, `MICROSOFT_CLIENT_ID/SECRET/TENANT` | Optional OAuth clients (can also be set by an admin in Settings) |
 
 > **Back up the master key** (`server/data/master.key` or your env var). Without it the encrypted data cannot be recovered.
 
-### Local AI (optional)
+### Private AI (optional)
+
+**Gemma on this server** (no extra software): Settings → Private AI → *Gemma — private, on this server*, then (as admin)
+**Download** the chat model and EmbeddingGemma. Files come from pinned Hugging Face revisions, are checked against
+SHA-256 hashes and stored in `<data dir>/models`; that one-time download is the only network traffic the AI makes.
+
+| Model | Download | Memory while loaded | Use |
+|---|---|---|---|
+| Gemma 3 1B (default) | 769 MB | ~1.2 GB | drafts, summaries, Ask AI |
+| Gemma 4 E2B | 2.9 GB | ~3.9 GB | better writing; needs ~5 GB+ free |
+| EmbeddingGemma 300M | 208 MB | ~0.45 GB | AuraAI: finds similar past emails by meaning |
+
+Models run in a separate process that starts on first use and unloads after 10 idle minutes; if it runs out of memory
+only that process stops and AuraMail falls back to the built-in engine.
+
+**Ollama** instead:
 
 ```bash
 brew install ollama        # or see https://ollama.com
-ollama pull llama3.2:3b
+ollama pull gemma3:4b
 ```
 
 Then Settings → Private AI → Ollama.

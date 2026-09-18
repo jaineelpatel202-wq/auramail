@@ -109,6 +109,14 @@ struct UserSettings: Codable, Equatable {
         var writingAssist = true
         var cacheResponses = true
         var includeAttachments = true
+        /// Private Gemma model run inside the server (provider "gemma"): "gemma3-1b" | "gemma4-e2b"
+        var gemmaModel = "gemma3-1b"
+        /// Match past emails by meaning with EmbeddingGemma
+        var semanticMemory = true
+        /// AuraAI: bring notes and sender knowledge into AI features
+        var auraMemory = true
+        /// AuraAI: learn from AI drafts the user sends
+        var auraLessons = true
     }
     struct Spam: Codable, Equatable { var enabled = true; var sensitivity = "medium"; var moveToJunk = true }
     struct Sync: Codable, Equatable { var initialDays = 90; var pollMinutes = 5 }
@@ -123,6 +131,22 @@ struct UserSettings: Codable, Equatable {
     var sync = Sync()
 
     static let fallback = UserSettings()
+}
+
+/// Tolerant decoding: older servers don't send the newer AI keys, so every field falls back to its default.
+extension UserSettings.AI {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = Self()
+        func v<T: Decodable>(_ k: CodingKeys, _ fallback: T) -> T { (try? c.decodeIfPresent(T.self, forKey: k)) ?? fallback }
+        self.init(provider: v(.provider, d.provider), ollamaUrl: v(.ollamaUrl, d.ollamaUrl), ollamaModel: v(.ollamaModel, d.ollamaModel),
+                  compatibleUrl: v(.compatibleUrl, d.compatibleUrl), compatibleModel: v(.compatibleModel, d.compatibleModel),
+                  compatibleApiKey: v(.compatibleApiKey, d.compatibleApiKey), tone: v(.tone, d.tone), learnFromSent: v(.learnFromSent, d.learnFromSent),
+                  smartSuggestions: v(.smartSuggestions, d.smartSuggestions), writingAssist: v(.writingAssist, d.writingAssist),
+                  cacheResponses: v(.cacheResponses, d.cacheResponses), includeAttachments: v(.includeAttachments, d.includeAttachments),
+                  gemmaModel: v(.gemmaModel, d.gemmaModel), semanticMemory: v(.semanticMemory, d.semanticMemory),
+                  auraMemory: v(.auraMemory, d.auraMemory), auraLessons: v(.auraLessons, d.auraLessons))
+    }
 }
 
 struct ServerEndpoint: Codable, Hashable {
@@ -232,6 +256,11 @@ struct MessageSummary: Codable, Identifiable, Hashable {
     var isOutgoing: Bool
     var hasAttachments: Bool
     var labelIds: [String]?
+    var category: String?
+    var isDraft: Bool?
+    var isSpam: Bool?
+    var isFollowUp: Bool?
+    var isEncrypted: Bool?
 }
 
 struct Security: Codable, Hashable { var pgp: String; var signatureValid: Bool?; var signedBy: String? }
@@ -257,6 +286,10 @@ struct MessageDetail: Codable, Identifiable, Hashable {
     var html: String?
     var text: String?
     var security: Security?
+    var category: String?
+    var isDraft: Bool?
+    var isSpam: Bool?
+    var isFollowUp: Bool?
 }
 
 struct ThreadSummary: Codable, Identifiable, Hashable {
@@ -277,7 +310,7 @@ struct ThreadDetail: Codable { let threadId: String; var subject: String; var me
 
 struct Page<T: Codable>: Codable { var items: [T]; var nextCursor: String?; var total: Int? }
 
-struct SearchResponse: Codable { var items: [MessageSummary]; var total: Int; var nextCursor: String? }
+struct SearchResponse: Codable { var items: [MessageSummary]; var total: Int; var nextCursor: String?; var tookMs: Double? }
 
 struct ActionRequest: Encodable {
     var action: String
@@ -285,6 +318,7 @@ struct ActionRequest: Encodable {
     var messageIds: [String]?
     var folderId: String?
     var labelId: String?
+    var category: String?
 }
 
 enum AttachmentRef: Codable, Hashable {
@@ -322,6 +356,10 @@ struct SendRequest: Codable {
     var mode: String
     var relatedMessageId: String?
     var attachments: [AttachmentRef]
+    var encrypt: Bool?
+    var sign: Bool?
+    var draftId: String?
+    var replacesMessageId: String?
 }
 
 struct SendResponse: Codable { let outboxId: String; let undoSeconds: Int }
@@ -341,6 +379,8 @@ struct NewMailPreview: Codable { let messageId: String; let threadId: String; le
 
 struct RealtimeEvent: Decodable {
     let type: String
+    let notification: AppNotification?
+    let item: OutboxItem?
     let messages: [NewMailPreview]?
     let settings: UserSettings?
     let status: AccountStatus?

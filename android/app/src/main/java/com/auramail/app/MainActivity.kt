@@ -109,6 +109,12 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
+        // Tapped a new-mail notification: open that conversation.
+        intent?.getStringExtra(com.auramail.app.push.Notifier.EXTRA_THREAD)?.let { threadId ->
+            intent.removeExtra(com.auramail.app.push.Notifier.EXTRA_THREAD)
+            vm.openFromNotification(threadId)
+            return
+        }
         val data = intent?.data ?: return
         if (data.scheme.equals("mailto", true) && vm.phase != Phase.SignedOut) vm.navigate(Route.Compose(mailtoDraft(data)))
     }

@@ -19,6 +19,7 @@ class AuraMailApp : Application() {
         api = Api(this)
         realtime = Realtime(api)
         wipeLocalCaches()
+        runCatching { com.auramail.app.push.Notifier.ensureChannels(this) }
     }
 
     /** Remove anything a previous session left behind (opened attachments, WebView cache). */

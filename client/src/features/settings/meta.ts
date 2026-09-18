@@ -123,7 +123,7 @@ export const SECTIONS: SectionMeta[] = [
     icon: Sparkles,
     tint: ['#b794ff', '#7c3aed'],
     group: 'intelligence',
-    keywords: 'ai ollama llm model local private assistant writing suggestions tone cache lm studio openai',
+    keywords: 'ai auraai aura gemma gemini embeddinggemma memory notes lessons learn ollama llm model local private assistant writing suggestions tone cache lm studio openai',
   },
   {
     id: 'spam',

@@ -48,6 +48,7 @@ import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.MonitorHeart
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Outbox
 import androidx.compose.material.icons.outlined.Report
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.StarOutline
@@ -144,6 +145,19 @@ fun AppShell(vm: MainViewModel) {
     val open: () -> Unit = { scope.launch { drawer.open() } }
     val current = vm.current
 
+    // Ask for the notification permission once, the first time the signed-in app appears (Android 13+).
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val permission = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        if (android.os.Build.VERSION.SDK_INT >= 33 && !vm.askedNotificationPermission && vm.settings.notifications.enabled &&
+            androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            vm.askedNotificationPermission = true
+            kotlinx.coroutines.delay(1_500)
+            runCatching { permission.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
+        }
+    }
+
     CompositionLocalProvider(LocalOpenDrawer provides open) {
         ModalNavigationDrawer(
             drawerState = drawer,
@@ -184,8 +198,17 @@ private fun Screen(vm: MainViewModel, route: Route) {
         is Route.Compose -> ComposeScreen(vm, route.draft)
         is Route.Search -> SearchScreen(vm, route.query)
         Route.Dashboard -> DashboardScreen(vm)
+        Route.Outbox -> com.auramail.app.ui.mail.OutboxScreen(vm)
+        is Route.DivertLog -> com.auramail.app.ui.settings.DivertLogScreen(vm, route.filterId, route.filterName)
         is Route.Attachment -> AttachmentScreen(vm, route)
-        is Route.Area -> PlaceholderScreen(vm, route.area)
+        is Route.Area -> when (route.area) {
+            AppArea.Ask -> com.auramail.app.ui.ask.AskScreen(vm)
+            AppArea.Contacts -> com.auramail.app.ui.contacts.ContactsScreen(vm)
+            AppArea.Notifications -> com.auramail.app.ui.notifications.NotificationsScreen(vm)
+            AppArea.Status -> com.auramail.app.ui.status.StatusScreen(vm)
+            // Mail, Dashboard and Settings have their own routes (areaRoute) and never arrive here.
+            else -> com.auramail.app.ui.mail.MailboxScreen(vm)
+        }
         Route.Settings -> SettingsScreen(vm)
         is Route.Section -> SettingsSectionScreen(vm, route.id)
         is Route.AccountDetail -> AccountDetailScreen(vm, route.accountId)
@@ -286,7 +309,7 @@ fun AppDrawer(vm: MainViewModel, go: (() -> Unit) -> Unit) {
                     AppArea.Settings -> vm.backStack.any { it == Route.Settings }
                     else -> vm.backStack.any { it == route }
                 }
-                AreaRow(area, selected) { go { vm.openArea(route) } }
+                AreaRow(area, selected, badge = if (area == AppArea.Notifications) vm.unreadNotifications else 0) { go { vm.openArea(route) } }
             }
             item { DrawerHeader("Favorites", "Edit favorites") { go { vm.openArea(Route.Settings); vm.navigate(Route.Section(SettingsId.Favorites)) } } }
             if (favorites.isEmpty()) item { DrawerHint("Pin mailboxes, folders and labels in Settings → Favorites.") }
@@ -330,6 +353,9 @@ fun AppDrawer(vm: MainViewModel, go: (() -> Unit) -> Unit) {
                 items(otherBoxes, key = { "more-$it" }) { DrawerItem(mailboxEntry(it)) }
             }
             item {
+                DrawerItem(DrawerEntry("outbox", "Outbox", Icons.Outlined.Outbox, null, 0, false, vm.current == Route.Outbox) { go { vm.navigate(Route.Outbox) } })
+            }
+            item {
                 Spacer(Modifier.height(10.dp))
                 DrawerItem(DrawerEntry("logout", "Sign out", Icons.AutoMirrored.Outlined.Logout, null, 0, false, false) { go { vm.logout() } })
             }
@@ -347,7 +373,7 @@ fun folderCount(f: Folder): Int = when (f.specialUse) {
 }
 
 @Composable
-private fun AreaRow(area: AppArea, selected: Boolean, onClick: () -> Unit) {
+private fun AreaRow(area: AppArea, selected: Boolean, badge: Int = 0, onClick: () -> Unit) {
     val c = Aura.colors
     val (icon, tint) = areaTile(area)
     Row(
@@ -366,8 +392,12 @@ private fun AreaRow(area: AppArea, selected: Boolean, onClick: () -> Unit) {
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             color = if (selected) c.accentText else c.text,
         )
-        if (area != AppArea.Mail && area != AppArea.Settings && area != AppArea.Dashboard) {
-            Text("Soon", style = MaterialTheme.typography.labelSmall, color = c.text3)
+        if (badge > 0) {
+            Text(
+                if (badge > 99) "99+" else "$badge",
+                Modifier.clip(RoundedCornerShape(50)).background(c.accent).padding(horizontal = 7.dp, vertical = 1.dp),
+                style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = c.onAccent,
+            )
         }
     }
 }

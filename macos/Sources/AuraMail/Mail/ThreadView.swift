@@ -22,7 +22,19 @@ struct ThreadView: View {
                             Text(d.subject.isEmpty ? "(no subject)" : d.subject)
                                 .auraFont(22, .bold).foregroundStyle(.ink).textSelection(.enabled)
                             let labels = Array(Set(d.messages.flatMap { $0.labelIds ?? [] })).compactMap { model.label($0) }
-                            if !labels.isEmpty { HStack { ForEach(labels) { LabelChip(name: $0.name, color: $0.color) } } }
+                            let followUp = model.settings.reading.showFollowUpTags && d.messages.contains { $0.isFollowUp == true }
+                            let cat = d.messages.last?.category.flatMap { $0 == "primary" ? nil : categoryMeta[$0] }
+                            if !labels.isEmpty || followUp || cat != nil {
+                                HStack(spacing: 6) {
+                                    if followUp { LabelChip(name: "Follow-up", color: "violet") }
+                                    if let cat { LabelChip(name: cat.0, color: cat.1) }
+                                    ForEach(labels) { LabelChip(name: $0.name, color: $0.color) }
+                                }
+                            }
+                            if let latest = d.messages.last(where: { !$0.isOutgoing }) ?? d.messages.last, latest.isDraft != true {
+                                AIAssistCard(message: latest, threadId: d.threadId, messageCount: d.messages.count).id(latest.id)
+                                EventSuggestionCard(message: latest).id("ev-" + latest.id)
+                            }
                             ForEach(Array(d.messages.enumerated()), id: \.element.id) { i, m in
                                 let open = expanded[m.id] ?? (i == d.messages.count - 1 || (!m.seen && i >= d.messages.count - 3))
                                 MessageCard(m: m, open: open) { expanded[m.id] = !open }
@@ -76,7 +88,7 @@ struct ThreadView: View {
             }
             Spacer()
             IconButton(symbol: "archivebox", help: "Archive") { model.act([threadId], "archive") }
-            IconButton(symbol: "trash", help: "Move to Trash") { model.act([threadId], "trash") }
+            IconButton(symbol: model.inTrashOrJunk ? "trash.slash" : "trash", help: model.inTrashOrJunk ? "Delete forever" : "Move to Trash") { deleteOrTrash(model, [threadId]) }
             IconButton(symbol: flagged ? "star.fill" : "star", help: flagged ? "Unflag" : "Flag", tint: flagged ? .orange : nil) { model.act([threadId], flagged ? "unflag" : "flag") }
             Menu {
                 Button("Mark as Unread") { model.act([threadId], "unread"); model.selectedThread = nil }
@@ -90,7 +102,15 @@ struct ThreadView: View {
                         }
                     }
                 }
+                Menu("Categorize") {
+                    ForEach(FilterText.categories, id: \.0) { c in
+                        Button { model.act([threadId], "categorize", category: c.0) } label: {
+                            if detail?.messages.last?.category == c.0 { Label(c.1, systemImage: "checkmark") } else { Text(c.1) }
+                        }
+                    }
+                }
                 Button(isJunk ? "Not Junk" : "Report Junk") { model.act([threadId], isJunk ? "not_spam" : "spam") }
+                if model.inTrashOrJunk { Button("Delete Forever", role: .destructive) { model.act([threadId], "delete") } }
             } label: { Image(systemName: "ellipsis.circle").auraFont(14).foregroundStyle(.ink2) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().padding(.horizontal, 6)
         }
@@ -123,6 +143,7 @@ struct MessageCard: View {
     @State private var height: CGFloat = 80
     @State private var showDetails = false
     @State private var previewURL: URL?
+    @State private var showQuote = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -136,6 +157,10 @@ struct MessageCard: View {
                         Spacer(minLength: 8)
                         Text(shortDate(m.date)).auraFont(12.5).foregroundStyle(.ink2).lineLimit(1).fixedSize()
                             .help(longDate(m.date))
+                        if m.isDraft == true {
+                            Button { model.compose = ComposeDraft(imapDraft: m) } label: { Label("Continue editing", systemImage: "pencil.line") }
+                                .auraButton(.secondary, .small)
+                        }
                     }
                     if open {
                         Text("to " + (m.to + m.cc).map { model.ownAddresses.contains($0.address.lowercased()) ? "me" : $0.display }.joined(separator: ", "))
@@ -169,11 +194,19 @@ struct MessageCard: View {
                 }
                 EmailWebView(api: model.api, html: prepared.html, allowRemote: allowRemote || !model.settings.reading.blockRemoteImages,
                              dark: theme.dark && model.settings.appearance.emailBodyTheme == "adaptive",
+                             hideQuotes: EmailHTML.hasQuote(prepared.html) && !showQuote,
                              onMailto: { model.compose = mailtoDraft($0) }, height: $height)
                     .frame(height: height)
                     .background(theme.dark && model.settings.appearance.emailBodyTheme == "adaptive" ? Color(hex: "1b1d25") : Color.white)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     .padding(.horizontal, 10)
+                if EmailHTML.hasQuote(prepared.html) {
+                    Button { withAnimation { showQuote.toggle() } } label: {
+                        HStack(spacing: 5) { Image(systemName: "ellipsis").auraFont(11, .bold); Text(showQuote ? "Hide quoted text" : "Show quoted text") }
+                            .auraFont(12, .medium).foregroundStyle(.ink2).padding(.horizontal, 10).frame(height: 24).background(Color.washActive, in: Capsule())
+                    }
+                    .buttonStyle(.plain).padding(.horizontal, 14).padding(.top, 8)
+                }
                 let files = m.attachments.filter { a in
                     !(a.inline && (a.contentId.map { (m.html ?? "").localizedCaseInsensitiveContains($0.trimmingCharacters(in: CharacterSet(charactersIn: "<>"))) } ?? false))
                 }
@@ -191,6 +224,7 @@ struct MessageCard: View {
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.hairline))
         .shadow(color: .black.opacity(0.06), radius: 10, y: 4)
         .quickLookPreview($previewURL)
+        .debugHook(model) { a in if a == "load-images" { allowRemote = true } }
     }
 
     private var details: some View {
@@ -225,7 +259,15 @@ struct AttachmentChip: View {
             .auraFont(12.5).background(Color.washActive, in: Capsule())
         }
         .buttonStyle(.plain)
-        .contextMenu { Button("Save As…") { save() } }
+        .contextMenu {
+            Button("Quick Look") { open() }
+            Button("Save As…") { save() }
+            let providers = cloudProviders(model.integrations)
+            if !providers.isEmpty {
+                Divider()
+                ForEach(providers, id: \.0) { p in Button("Save to \(p.1)") { saveToCloud(p.0, p.1) } }
+            }
+        }
         .onChange(of: previewURL) { old, new in if let old, new == nil { try? FileManager.default.removeItem(at: old) } }
     }
 
@@ -243,6 +285,17 @@ struct AttachmentChip: View {
         Task {
             defer { busy = false }
             do { previewURL = try await download() } catch { model.show(error.localizedDescription) }
+        }
+    }
+
+    private func saveToCloud(_ provider: String, _ name: String) {
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                let url = try await model.api.saveToCloud(provider: provider, messageId: messageId, attachmentId: a.id)
+                model.show("Saved “\(a.filename)” to \(name)", action: url == nil ? nil : "Open") { if let url, let u = URL(string: url), ["https", "http"].contains(u.scheme ?? "") { NSWorkspace.shared.open(u) } }
+            } catch { model.show(error.localizedDescription) }
         }
     }
 

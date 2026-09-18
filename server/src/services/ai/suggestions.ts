@@ -7,8 +7,11 @@ import { resolveProvider, runAI } from './providers';
 import { greetingLine, quickReplies, signoffLines } from './engine/compose';
 import { analyzeMessage, humanWhen } from './engine/analyze';
 import { loadMessageContext, sha, userFirstName } from './context';
-import { capText, firstName, GREETING_RE, jaccard, splitSentences, stripGreetingAndSignoff } from './text';
-import { getProfile, getStyleSummary, similarReplies } from './style';
+import { capText, GREETING_RE, jaccard, splitSentences, stripGreetingAndSignoff } from './text';
+import { getProfile, getStyleSummary } from './style';
+import { buildAuraContext } from './aura/context';
+import { countMemory } from './aura/memory';
+import { loadVectors } from './aura/vectors';
 import { parseJsonLoose, SYSTEM_BASE } from './prompts';
 
 const MIN_SIMILARITY = 0.18;
@@ -18,7 +21,7 @@ function escapeRe(s: string) {
 }
 
 /** Adapt a past reply to the current message: greeting name, old sender's name, proposed time. */
-function adaptReply(reply: string, oldFirst: string, newFirst: string, newWhen?: string): string {
+export function adaptReply(reply: string, oldFirst: string, newFirst: string, newWhen?: string): string {
   const lines = reply.split('\n');
   const gi = lines.findIndex((l) => l.trim());
   if (gi >= 0 && GREETING_RE.test(lines[gi].trim())) {
@@ -49,30 +52,36 @@ export async function getSuggestions(userId: string, messageId: string): Promise
   const style = getStyleSummary(userId, d.accountId);
   const profile = getProfile(userId, '');
   const resolved = await resolveProvider(userId);
-  const inputs = { messageId, content: sha(ctx.text), tone: settings.ai.tone, profile: profile ? `${profile.builtAt}:${profile.pairs.length}` : 'none', style: [style.greeting, style.signoff, style.signName] };
+  const inputs = {
+    messageId,
+    content: sha(ctx.text),
+    tone: settings.ai.tone,
+    profile: profile ? `${profile.builtAt}:${profile.pairs.length}` : 'none',
+    style: [style.greeting, style.signoff, style.signName],
+    aura: [settings.ai.auraMemory, settings.ai.semanticMemory, countMemory(userId, 'lesson'), loadVectors(userId).size],
+  };
 
   const { value, cached: hit } = await cached<ReplySuggestion[]>(userId, 'suggestions', resolved.isLLM ? resolved.provider.id : 'local', resolved.provider.model, inputs, async () => {
     const out: ReplySuggestion[] = [];
     const analysis = analyzeMessage(ctx.text, new Date(d.date), { hasAttachments: d.attachments.some((a) => !a.inline) });
     const proposed = analysis.questions.find((q) => q.kind === 'availability' && q.when)?.when?.text;
 
-    // 1. learned from past replies
-    if (profile) {
-      for (const { pair, similarity } of similarReplies(userId, d.subject, ctx.text, 4, d.accountId)) {
-        if (similarity < MIN_SIMILARITY) continue;
-        if (pair.replyId === messageId) continue;
-        const oldFirst = firstName(pair.incomingFromName, pair.incomingFromAddress);
-        const text = adaptReply(pair.replyText, oldFirst, ctx.fromFirst, proposed);
+    // 1. learned: your own past replies and AuraAI lessons for similar mail
+    if (profile || settings.ai.auraMemory) {
+      const aura = await buildAuraContext(userId, { accountId: d.accountId, subject: d.subject, text: ctx.text, fromAddress: d.from.address, excludeRef: messageId, maxExamples: 4 });
+      for (const e of aura.examples) {
+        if (e.similarity < MIN_SIMILARITY) continue;
+        const text = adaptReply(e.reply, e.fromName, ctx.fromFirst, proposed);
         const sentences = splitSentences(stripGreetingAndSignoff(text));
         const key = sentences.find((s) => /\b(works?|confirm|agree|yes|sounds good|happy to|will|I'll)\b/i.test(s) && !/^(thanks|thank you)\b/i.test(s)) ?? sentences[0] ?? text;
         const label = key.replace(/[.!?]+$/, '');
         out.push({
-          id: `learned-${pair.replyId}`,
+          id: `learned-${e.ref}`,
           label: label.length > 42 ? label.slice(0, 41).replace(/\s+\S*$/, '') + '…' : label,
           text,
           source: 'learned',
-          similarity: Math.round(similarity * 100) / 100,
-          sourceMessageId: pair.replyId,
+          similarity: Math.round(e.similarity * 100) / 100,
+          ...(e.source === 'sent' ? { sourceMessageId: e.ref } : {}),
         });
         if (out.length >= 2) break;
       }

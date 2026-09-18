@@ -17,12 +17,13 @@ preview, sign out, or restart the app.
 - Reply, reply all, forward (with original attachments), attach files, account signatures, **undo send**
 - Move to folder, labels, report junk / not junk, mark unread
 - Attachment previews: images, PDF, Word/RTF (HTML), text, spreadsheets, or **Open with** another app
-- Search with the server's operators (`from:`, `subject:`, `has:attachment`, `is:unread`, …)
+- Advanced search: scope (all / account / folder), from, has attachment, unread, date range, category, operator hints,
+  result count and timing, cursor pagination; recent searches are kept in memory only
 - Live updates over server-sent events while the app is open
 - Glass design system with the animated colour backdrop; live re-theming from Settings (mode, accent, backdrop, glass,
   density, text size, reduce motion, email body theme)
 - App shell with every area: Mail, Dashboard (weekly overview with charts, heatmap and filters), Ask AI, Contacts,
-  Notifications, Status, Settings (the last four are placeholders until the next update)
+  Notifications, Status, Settings
 - First-run setup of a brand-new server (creates the administrator)
 - Every web setting: profile & password, linked accounts (add wizard with presets and connection tests, edit IMAP/SMTP,
   colour, sync, Sent copies, reorder, remove, folder create/rename/delete), signatures (HTML + live preview), filters
@@ -32,13 +33,52 @@ preview, sign out, or restart the app.
 - Security: no redirects are followed by the API client, the session cookie only goes to the exact server origin,
   email bodies can only load inline attachments with the session, and only http/https/mailto/tel links open
 
+### Phase 2: mail, composer, AI and push
+
+- Mail: category chips, unread-only, long-press multi-select with a bulk bar (read/unread, archive, move, labels,
+  categorize, flag, junk/not junk, trash or delete forever in Trash/Junk), AuraMail drafts in Drafts (autosaved while
+  composing), "Continue editing" for server drafts (`replacesMessageId`), Outbox (retry failed, cancel queued)
+- Thread: AI summary / key points / action items, smart replies that open the composer, calendar event detection
+  (add to Google / Outlook or open the `.ics`), follow-up tags, quoted text collapsed, save attachments to cloud
+- Composer: rich text (sandboxed WebView editor, no network), recipient chips with contact autocomplete, signature
+  picker, encrypt/sign, local and cloud attachments, AI panel (draft, rewrite, writing check), undo send
+- Settings → Filters → Divert log
+
+### Phase 3: Ask AI, Contacts, Notifications, Status
+
+- Ask AI: conversations (history, open, delete), Markdown answers with the source emails as cards that open the
+  thread, account scope, starter questions, "thinking" state
+- Contacts: search, domain and country/TLD facets, favourites, sort; detail with stats, edit name / notes / favourite,
+  delete, add contact, Email (composer) and View emails (search `from:`)
+- Notifications centre: mark read, read all, clear; new mail opens the thread, detected events can be added to a
+  calendar, failed sends link to the Outbox; unread badge in the drawer, live over the server's event stream
+- Status: IMAP / SMTP state, host, latency, last error, IDLE, sync progress, messages stored and folders per account,
+  live updates, Check now, link to the account's settings
+- The composer only autosaves a pre-filled reply / forward / suggested reply to Drafts after you actually edit it
+
+### Push notifications (Firebase Cloud Messaging)
+
+Push needs `app/google-services.json` from the Firebase console (Project settings → Your apps → Android app
+`com.auramail.app`, and `com.auramail.app.debug` for debug builds). Put it in `android/app/` and rebuild — the
+Google Services plugin is only applied when the file exists, so the app builds and runs without it (push settings then
+explain that push isn't available). The server admin uploads the Firebase *service account* JSON in the app under
+Settings → Notifications. The server only sends a data-only ping; the app fetches the notification over its own session.
+
+While the app is running in the background (up to 10 minutes) it also raises alerts from the live connection, without
+Firebase; one notification never shows twice.
+
+**Storage exception:** if you record your own push-alert sound (Settings → Notifications → Record alert sound), that
+recording (≤ 5 s, a few KB) is kept in app-private storage (`files/sounds/`), because Android notification channels can
+only play a sound file. It is shared read-only with the system UI through the app's FileProvider. Reset to the built-in
+chime deletes it. Firebase itself also keeps its installation id / token in app-private storage when configured.
+
 ## Screenshot tests
 
 JVM screenshot tests (Robolectric + Roborazzi, test-only dependencies) render the main screens with fake data in light
 and dark mode:
 
 ```bash
-./gradlew :app:testDebugUnitTest --tests '*Screens*'   # PNGs in app/build/outputs/roborazzi/
+./gradlew :app:testDebugUnitTest --tests '*Screens*' --tests '*Phase*'   # PNGs in app/build/outputs/roborazzi/
 ```
 
 ## Build

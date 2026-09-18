@@ -122,6 +122,11 @@ class Api(context: Context) {
 
     fun clearSession() = setToken(null)
 
+    /** Tests only: pretend to be signed in without a network round-trip. */
+    internal fun setSessionForTest(value: String?) {
+        token = value
+    }
+
     /** Normalises and stores the server address. Returns an error message when invalid. */
     fun setServer(raw: String): String? {
         var s = raw.trim().trimEnd('/')

@@ -6,6 +6,9 @@ import { clearCache } from './cache';
 import { extractCalendarEventImpl, forgetEvents } from './event';
 import { forgetStyle, queueOutgoing } from './style';
 import { forgetUserAttachmentCaches } from '../attachments';
+import { learnFromSent } from './aura/memory';
+import { forgetVectors } from './aura/vectors';
+import type { MessageRow } from '../store';
 
 export { generateDraft } from './draft';
 export { getSuggestions } from './suggestions';
@@ -14,6 +17,8 @@ export { ask, listConversations, getConversation, deleteConversation } from './a
 export { getAIStatus } from './providers';
 export { clearCache } from './cache';
 export { detectEvent } from './event';
+export { addNote, deleteMemory, forgetAura, listLessons, listNotes, auraStats } from './aura/memory';
+export { gemmaStatus } from './providers';
 
 let started = false;
 
@@ -23,11 +28,24 @@ export async function startAI(): Promise<void> {
 
   // Learn from sent mail incrementally
   bus.on('message:stored', ({ userId, messageId, isOutgoing }) => {
-    if (isOutgoing) queueOutgoing(userId, messageId);
+    if (!isOutgoing) return;
+    queueOutgoing(userId, messageId);
+    // AuraAI: an AI draft that was sent becomes a lesson
+    try {
+      const row = db
+        .prepare<[string, string], Pick<MessageRow, 'id' | 'account_id' | 'in_reply_to_hash' | 'meta_enc' | 'body_enc' | 'is_draft'>>(
+          'SELECT id, account_id, in_reply_to_hash, meta_enc, body_enc, is_draft FROM messages WHERE id = ? AND user_id = ?',
+        )
+        .get(messageId, userId);
+      if (row && !row.is_draft) learnFromSent(userId, row);
+    } catch (err) {
+      console.warn('[ai] lesson capture failed:', (err as Error).message);
+    }
   });
 
   bus.on('user:deleted', ({ userId }) => {
     forgetStyle(userId);
+    forgetVectors(userId);
     forgetEvents(userId);
     forgetUserAttachmentCaches(userId);
     db.prepare('DELETE FROM ai_cache WHERE user_id = ?').run(userId);
@@ -42,6 +60,7 @@ export async function startAI(): Promise<void> {
     }
     if (scope === 'mail' || scope === 'everything' || scope === 'ai') {
       forgetStyle(userId);
+      forgetVectors(userId);
       forgetEvents(userId);
       forgetUserAttachmentCaches(userId);
     }

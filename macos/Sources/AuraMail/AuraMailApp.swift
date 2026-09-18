@@ -37,12 +37,44 @@ struct AuraMailApp: App {
             }
         }
 
+        MenuBarExtra(isInserted: Binding(get: { model.keepRunning && model.phase == .signedIn }, set: { _ in })) {
+            MenuBarContent().environment(model)
+        } label: {
+            MenuBarLabel().environment(model)
+        }
+
         Settings {
             SettingsRootView()
                 .environment(model)
                 .auraTheme(model.settings.appearance)
         }
+        .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentMinSize)
+    }
+}
+
+/// Menu bar item shown while AuraMail keeps running in the background.
+struct MenuBarLabel: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
+    var body: some View {
+        let unread = model.folders.filter { $0.specialUse == "inbox" }.reduce(0) { $0 + $1.unreadCount }
+        Image(systemName: unread > 0 ? "envelope.badge.fill" : "envelope")
+            .onAppear { model.openMainWindow = { openWindow(id: "main") } }
+    }
+}
+
+struct MenuBarContent: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
+    var body: some View {
+        let unread = model.folders.filter { $0.specialUse == "inbox" }.reduce(0) { $0 + $1.unreadCount }
+        Text(unread == 0 ? "No unread email" : "\(unread) unread email\(unread == 1 ? "" : "s")")
+        Divider()
+        Button("Open AuraMail") { NSApp.activate(ignoringOtherApps: true); model.showMainWindow() }
+        Button("New Email") { NSApp.activate(ignoringOtherApps: true); model.showMainWindow(); model.area = .mail; model.compose = ComposeDraft() }
+        Divider()
+        Button("Quit AuraMail") { NSApp.terminate(nil) }.keyboardShortcut("q")
     }
 }
 
@@ -53,7 +85,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
     func applicationWillTerminate(_ notification: Notification) { TempFiles.wipe() }
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    /// With “Keep running in background” on, closing the window leaves AuraMail in the menu bar so notifications keep arriving.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        !(UserDefaults.standard.object(forKey: "keepRunning") as? Bool ?? true)
+    }
 }
 
 struct RootView: View {

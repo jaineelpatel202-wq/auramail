@@ -366,6 +366,27 @@ const MIGRATIONS: string[] = [
   -- Device label ("AuraMail for Android", "Chrome on macOS"…) so users can review and revoke their sessions
   ALTER TABLE sessions ADD COLUMN label_enc TEXT;
   `,
+  /* v4 — AuraAI memory (your notes, lessons learned from AI drafts you sent) and EmbeddingGemma vectors */ `
+  CREATE TABLE ai_memory (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,                       -- 'note' | 'lesson' | 'pending' (AI draft awaiting send)
+    account_id TEXT REFERENCES accounts(id) ON DELETE CASCADE, -- NULL = every account
+    data_enc TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX idx_ai_memory_user ON ai_memory(user_id, kind, created_at);
+
+  CREATE TABLE ai_vectors (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    item_key TEXT NOT NULL,                   -- 'pair:<reply message id>' | 'mem:<ai_memory id>'
+    model TEXT NOT NULL,
+    vec_enc TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, item_key)
+  ) WITHOUT ROWID;
+  `,
 ];
 
 export function migrate() {

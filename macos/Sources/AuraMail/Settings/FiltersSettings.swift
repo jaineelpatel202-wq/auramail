@@ -91,11 +91,16 @@ struct FiltersSettings: View {
     @State private var filters: [MailFilter]?
     @State private var loadError: String?
     @State private var editing: FilterSeed?
+    @State private var divertLog: DivertSeed?
+    struct DivertSeed: Identifiable { let id = UUID(); let filter: MailFilter? }
 
     var body: some View {
         SectionPage(section: .filters) {
-            if filters?.isEmpty == false {
-                Button { editing = FilterSeed(filter: nil) } label: { Label("New filter", systemImage: "plus") }.auraButton(.primary)
+            HStack(spacing: 8) {
+                Button { divertLog = DivertSeed(filter: nil) } label: { Label("Divert log", systemImage: "arrowshape.turn.up.right") }.auraButton(.secondary)
+                if filters?.isEmpty == false {
+                    Button { editing = FilterSeed(filter: nil) } label: { Label("New filter", systemImage: "plus") }.auraButton(.primary)
+                }
             }
         } content: {
             Callout(symbol: "bolt.fill", title: "Runs automatically during sync", tone: .accent) {
@@ -116,6 +121,7 @@ struct FiltersSettings: View {
                         ForEach(Array(filters.enumerated()), id: \.element.id) { i, f in
                             FilterRow(filter: f, index: i, count: filters.count,
                                       onEdit: { editing = FilterSeed(filter: f) },
+                                      onDivertLog: { divertLog = DivertSeed(filter: f) },
                                       onMove: { move(f.id, $0) },
                                       onChanged: { await load() })
                         }
@@ -126,6 +132,8 @@ struct FiltersSettings: View {
             }
         }
         .sheet(item: $editing) { seed in FilterBuilder(seed: seed) { await load() } }
+        .sheet(item: $divertLog) { DivertLogSheet(filter: $0.filter) }
+        .debugHook(model) { a in if a == "divert-log" { divertLog = DivertSeed(filter: nil) } else if a == "dismiss" { divertLog = nil } }
         .debugHook(model) { a in if a == "new-filter" { editing = FilterSeed(filter: nil) } else if a == "dismiss" { editing = nil } }
         .task { await load() }
     }
@@ -156,6 +164,7 @@ private struct FilterRow: View {
     let index: Int
     let count: Int
     let onEdit: () -> Void
+    var onDivertLog: () -> Void = {}
     let onMove: (Int) -> Void
     let onChanged: () async -> Void
     @State private var hover = false
@@ -196,6 +205,9 @@ private struct FilterRow: View {
                     IconButton(symbol: "arrow.down", help: "Move down", size: 26) { onMove(1) }.disabled(index == count - 1).opacity(index == count - 1 ? 0.35 : 1)
                     if running { ProgressView().controlSize(.small).frame(width: 26) } else {
                         IconButton(symbol: "play.fill", help: "Run “\(filter.name)” on existing mail", size: 26) { askRun(account) }
+                    }
+                    if filter.actions.contains(where: { $0.type == "forward" }) {
+                        IconButton(symbol: "list.bullet.rectangle", help: "Divert log for \(filter.name)", size: 26, action: onDivertLog)
                     }
                     IconButton(symbol: "pencil", help: "Edit \(filter.name)", size: 26, action: onEdit)
                     IconButton(symbol: "trash", help: "Delete \(filter.name)", size: 26) { askDelete() }

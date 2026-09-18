@@ -30,7 +30,11 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Attachment
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.ImageNotSupported
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MarkEmailUnread
@@ -111,8 +115,8 @@ fun ThreadScreen(vm: MainViewModel, route: Route.Thread) {
     val latest = detail?.messages?.lastOrNull()
     val flagged = detail?.messages?.any { it.flagged } == true
 
-    fun act(action: String, folderId: String? = null, labelId: String? = null) {
-        vm.threadAction(listOf(route.threadId), action, folderId, labelId)
+    fun act(action: String, folderId: String? = null, labelId: String? = null, category: String? = null) {
+        vm.threadAction(listOf(route.threadId), action, folderId, labelId, category = category)
         if (action in setOf("archive", "trash", "delete", "spam", "not_spam", "move", "unread")) vm.back()
         else reload++
     }
@@ -135,7 +139,14 @@ fun ThreadScreen(vm: MainViewModel, route: Route.Thread) {
                         DropdownMenuItem(text = { Text("Mark as unread") }, leadingIcon = { Icon(Icons.Outlined.MarkEmailUnread, null) }, onClick = { menu = false; act("unread") })
                         DropdownMenuItem(text = { Text("Move to…") }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.DriveFileMove, null) }, onClick = { menu = false; picker = "move" })
                         DropdownMenuItem(text = { Text("Labels…") }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Label, null) }, onClick = { menu = false; picker = "label" })
+                        DropdownMenuItem(text = { Text("Set category…") }, leadingIcon = { Icon(Icons.Outlined.Category, null) }, onClick = { menu = false; picker = "category" })
                         val isJunk = vm.folder(latest?.folderId)?.specialUse == "junk"
+                        val inBin = vm.folder(latest?.folderId)?.specialUse in setOf("trash", "junk")
+                        if (inBin) DropdownMenuItem(
+                            text = { Text("Delete forever", color = c.danger) },
+                            leadingIcon = { Icon(Icons.Outlined.DeleteForever, null, tint = c.danger) },
+                            onClick = { menu = false; picker = "delete" },
+                        )
                         DropdownMenuItem(
                             text = { Text(if (isJunk) "Not junk" else "Report junk") },
                             leadingIcon = { Icon(Icons.Outlined.Report, null) },
@@ -165,6 +176,19 @@ fun ThreadScreen(vm: MainViewModel, route: Route.Thread) {
             act("move", folderId = id)
         }
     }
+    if (picker == "category" && d != null) {
+        val current = d.messages.lastOrNull()?.category
+        PickerSheet("Set category", com.auramail.app.ui.dashboard.CATEGORY_LABELS.map { (k, v) -> Triple(k, v.first, k == current) }, onDismiss = { picker = null }) { k ->
+            picker = null
+            act("categorize", category = k)
+        }
+    }
+    if (picker == "delete" && d != null) {
+        com.auramail.app.ui.design.ConfirmDialog(
+            "Delete this conversation forever?", "It’s removed from the mail server too. This can’t be undone.", "Delete forever", danger = true,
+            onDismiss = { picker = null }, onConfirm = { picker = null; act("delete") },
+        )
+    }
     if (picker == "label" && d != null) {
         val applied = d.messages.flatMap { it.labelIds }.toSet()
         PickerSheet(
@@ -183,13 +207,14 @@ fun ThreadScreen(vm: MainViewModel, route: Route.Thread) {
 private fun ReplyBar(vm: MainViewModel, latest: MessageDetail) {
     val primaryAll = vm.settings.sending.defaultReply == "replyAll"
     Row(
-        Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 10.dp).glass(corner = 22.dp, strong = true).padding(8.dp),
+        Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 10.dp).glass(corner = 22.dp, strong = true).padding(6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         AuraButton(
             if (primaryAll) "Reply all" else "Reply",
             { vm.navigate(Route.Compose(replyDraft(vm, latest, if (primaryAll) "replyAll" else "reply"))) },
-            Modifier.weight(1.3f),
+            Modifier.weight(1.15f),
+            small = true,
             icon = if (primaryAll) Icons.AutoMirrored.Outlined.ReplyAll else Icons.AutoMirrored.Outlined.Reply,
         )
         AuraButton(
@@ -197,9 +222,10 @@ private fun ReplyBar(vm: MainViewModel, latest: MessageDetail) {
             { vm.navigate(Route.Compose(replyDraft(vm, latest, if (primaryAll) "reply" else "replyAll"))) },
             Modifier.weight(1f),
             kind = ButtonKind.Secondary,
+            small = true,
             icon = if (primaryAll) Icons.AutoMirrored.Outlined.Reply else Icons.AutoMirrored.Outlined.ReplyAll,
         )
-        AuraButton("Forward", { vm.navigate(Route.Compose(replyDraft(vm, latest, "forward"))) }, Modifier.weight(1f), kind = ButtonKind.Secondary, icon = Icons.AutoMirrored.Outlined.Forward)
+        AuraButton("Forward", { vm.navigate(Route.Compose(replyDraft(vm, latest, "forward"))) }, Modifier.weight(1.15f), kind = ButtonKind.Secondary, icon = Icons.AutoMirrored.Outlined.Forward, small = true)
     }
 }
 
@@ -220,6 +246,16 @@ private fun ThreadBody(vm: MainViewModel, d: ThreadDetail) {
                 labelIds.mapNotNull { vm.label(it) }.forEach { LabelChip(it.name, it.color) }
             }
             Spacer(Modifier.height(10.dp))
+        }
+        // AI assist + calendar suggestion for the newest email someone else sent (web: ThreadView).
+        val latestIncoming = d.messages.lastOrNull { !it.isOutgoing && !it.isDraft }
+        if (latestIncoming != null) {
+            AiAssistCard(vm, latestIncoming, d.threadId, d.messages.size)
+            Spacer(Modifier.height(10.dp))
+            if (vm.settings.notifications.calendarSuggestions && !latestIncoming.isSpam) {
+                EventSuggestionCard(vm, latestIncoming)
+                Spacer(Modifier.height(10.dp))
+            }
         }
         d.messages.forEachIndexed { i, m ->
             val isLast = i == d.messages.lastIndex
@@ -288,7 +324,19 @@ private fun MessageCard(vm: MainViewModel, m: MessageDetail, open: Boolean, togg
                 )
             }
         }
-        val (html, hasRemote) = remember(m.id, m.html, m.text) { prepareBody(vm.api, m) }
+        val (fullHtml, hasRemote) = remember(m.id, m.html, m.text) { prepareBody(vm.api, m) }
+        val (mainHtml, quoted) = remember(fullHtml) { splitQuoted(fullHtml) }
+        var showQuoted by remember(m.id) { mutableStateOf(false) }
+        val html = if (quoted != null && !showQuoted) mainHtml else fullHtml
+        if (m.isFollowUp && vm.settings.reading.showFollowUpTags || m.isDraft) {
+            Row(Modifier.padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (m.isFollowUp && vm.settings.reading.showFollowUpTags) LabelChip("Follow-up", "violet")
+                if (m.isDraft) {
+                    LabelChip("Draft", "amber")
+                    AuraButton("Continue editing", { vm.navigate(Route.Compose(continueDraft(m))) }, kind = ButtonKind.Ghost, icon = Icons.Outlined.Edit, small = true)
+                }
+            }
+        }
         if (hasRemote && !allowRemote) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).clip(RoundedCornerShape(12.dp))
@@ -309,6 +357,9 @@ private fun MessageCard(vm: MainViewModel, m: MessageDetail, open: Boolean, togg
             modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 8.dp).clip(RoundedCornerShape(14.dp)),
             dark = adaptiveDark,
         )
+        if (quoted != null) {
+            AuraButton(if (showQuoted) "Hide quoted text" else "Show quoted text", { showQuoted = !showQuoted }, Modifier.padding(start = 8.dp), kind = ButtonKind.Ghost, icon = Icons.Outlined.MoreHoriz, small = true)
+        }
         val files = m.attachments.filter { !it.inline || it.contentId.isNullOrBlank() || !(m.html ?: "").contains(it.contentId.trim('<', '>'), true) }
         if (files.isNotEmpty()) {
             Row(
@@ -379,6 +430,19 @@ fun PickerSheet(title: String, options: List<Triple<String, String, Boolean>>, e
 }
 
 /* ───────────── Reply / forward drafts ───────────── */
+
+/** "Continue editing" a draft stored on the mail server: sending it removes the old draft (replacesMessageId). */
+fun continueDraft(m: MessageDetail): ComposeDraft = ComposeDraft(
+    mode = "new",
+    accountId = m.accountId,
+    to = m.to, cc = m.cc, bcc = m.bcc,
+    subject = m.subject,
+    rawHtml = m.html ?: m.text?.let { "<p>${escapeHtml(it).replace("\n", "<br>")}</p>" } ?: "",
+    replacesMessageId = m.id,
+    forwardFrom = m.id,
+    // Keep the draft's files: real attachments plus inline images its body still references.
+    forwardAttachments = m.attachments.filter { !it.inline || (it.contentId != null && (m.html ?: "").contains(it.contentId.trim('<', '>'))) },
+)
 
 fun quoteHeader(m: MessageDetail) = "On ${longDate(m.date)}, ${escapeHtml(m.from.full)} wrote:"
 

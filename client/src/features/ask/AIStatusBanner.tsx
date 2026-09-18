@@ -11,7 +11,9 @@ export function AIStatusBanner({ status }: { status: AIStatus | undefined }) {
   const [dismissedLocal, setDismissedLocal] = useLocalStorage('am-ask-local-banner-dismissed', false);
   if (!status) return null;
 
-  const unavailable = !status.available && status.provider !== 'local';
+  // Gemma selected but not usable yet (not downloaded, not enough memory…): the server falls back to the built-in engine
+  const gemmaNotReady = status.provider === 'gemma' && status.model === 'auramail-local';
+  const unavailable = (!status.available && status.provider !== 'local') || gemmaNotReady;
   const local = status.provider === 'local';
   const show = unavailable || (local && !dismissedLocal);
 
@@ -29,8 +31,8 @@ export function AIStatusBanner({ status }: { status: AIStatus | undefined }) {
             <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-warning/30 bg-warning/10 px-4 py-3" role="status">
               <TriangleAlert className="size-5 shrink-0 text-warning" />
               <p className="min-w-0 flex-1 text-[0.8125rem] leading-snug text-fg">
-                <span className="font-semibold">{status.provider === 'ollama' ? 'Ollama isn’t reachable' : 'Your local AI endpoint isn’t reachable'}</span>
-                <span className="text-fg-2"> — answers use the built-in private AI until it’s back.{status.note ? ` ${status.note}` : ''}</span>
+                <span className="font-semibold">{gemmaNotReady ? 'Gemma isn’t ready' : status.provider === 'ollama' ? 'Ollama isn’t reachable' : 'Your local AI endpoint isn’t reachable'}</span>
+                <span className="text-fg-2"> — answers use the built-in private AI until it’s {gemmaNotReady ? 'ready' : 'back'}.{status.note ? ` ${status.note}` : ''}</span>
               </p>
               <Button size="sm" variant="secondary" onClick={() => openSettings('ai')}>
                 AI settings
@@ -44,12 +46,14 @@ export function AIStatusBanner({ status }: { status: AIStatus | undefined }) {
               <p className="min-w-0 flex-1 text-[0.8125rem] leading-snug text-fg">
                 <span className="font-semibold">Using built-in private AI.</span>{' '}
                 <span className="text-fg-2">
-                  {status.ollamaDetected ? 'Ollama is running on this machine — switch to it in Settings → AI for richer answers.' : 'Connect Ollama in Settings → AI for richer answers. Nothing ever leaves your server.'}
+                  {status.ollamaDetected
+                    ? 'Ollama is running on this machine — switch to it in Settings → AI for richer answers.'
+                    : 'Turn on Gemma in Settings → AI for richer answers. It runs inside AuraMail — nothing ever leaves your server.'}
                 </span>
               </p>
               <div className="flex items-center gap-1">
                 <Button size="sm" variant="secondary" icon={<Cpu className="size-3.5" />} onClick={() => openSettings('ai')}>
-                  {status.ollamaDetected ? 'Use Ollama' : 'Connect Ollama'}
+                  {status.ollamaDetected ? 'Use Ollama' : 'Set up Gemma'}
                 </Button>
                 <button type="button" onClick={() => setDismissedLocal(true)} aria-label="Dismiss" className="flex size-8 items-center justify-center rounded-lg text-fg-2 hover:bg-fill-hover hover:text-fg">
                   <X className="size-4" />

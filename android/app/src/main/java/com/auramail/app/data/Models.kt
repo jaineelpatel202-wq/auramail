@@ -61,6 +61,7 @@ data class FavoriteItem(
     val mailbox: String? = null,
     val folderId: String? = null,
     val labelId: String? = null,
+    val category: String? = null,
 ) {
     val key: String get() = when (kind) {
         "mailbox" -> "m:$mailbox"
@@ -101,6 +102,8 @@ data class NotificationPrefs(
 @Serializable
 data class AiPrefs(
     val provider: String = "local",
+    /** Private Gemma model inside the server (provider "gemma"): "gemma3-1b" | "gemma4-e2b" */
+    val gemmaModel: String = "gemma3-1b",
     val ollamaUrl: String = "http://127.0.0.1:11434",
     val ollamaModel: String = "llama3.2:3b",
     val compatibleUrl: String = "http://127.0.0.1:1234/v1",
@@ -112,6 +115,12 @@ data class AiPrefs(
     val writingAssist: Boolean = true,
     val cacheResponses: Boolean = true,
     val includeAttachments: Boolean = true,
+    /** Match past emails by meaning with EmbeddingGemma */
+    val semanticMemory: Boolean = true,
+    /** AuraAI: bring notes and sender knowledge into every AI feature */
+    val auraMemory: Boolean = true,
+    /** AuraAI: learn from AI drafts you actually send */
+    val auraLessons: Boolean = true,
 )
 
 @Serializable
@@ -240,6 +249,9 @@ data class MessageDetail(
     val flagged: Boolean = false,
     val isDraft: Boolean = false,
     val isOutgoing: Boolean = false,
+    val isFollowUp: Boolean = false,
+    val isSpam: Boolean = false,
+    val category: String = "primary",
     val hasAttachments: Boolean = false,
     val attachments: List<AttachmentMeta> = emptyList(),
     val labelIds: List<String> = emptyList(),
@@ -271,7 +283,7 @@ data class ThreadDetail(val threadId: String, val subject: String = "", val mess
 data class Page<T>(val items: List<T> = emptyList(), val nextCursor: String? = null, val total: Int? = null)
 
 @Serializable
-data class SearchResponse(val items: List<MessageSummary> = emptyList(), val total: Int = 0, val nextCursor: String? = null)
+data class SearchResponse(val items: List<MessageSummary> = emptyList(), val total: Int = 0, val nextCursor: String? = null, val tookMs: Double = 0.0)
 
 @Serializable
 data class ActionRequest(
@@ -280,6 +292,7 @@ data class ActionRequest(
     val threadIds: List<String>? = null,
     val folderId: String? = null,
     val labelId: String? = null,
+    val category: String? = null,
 )
 
 @Serializable
@@ -305,6 +318,12 @@ data class SendRequest(
     val mode: String = "new",
     val relatedMessageId: String? = null,
     val attachments: List<AttachmentRef> = emptyList(),
+    val encrypt: Boolean? = null,
+    val sign: Boolean? = null,
+    /** AuraMail-side draft this send supersedes (deleted by the server once sent). */
+    val draftId: String? = null,
+    /** Mail-server draft superseded by this send ("Continue editing"); removed from Drafts after sending. */
+    val replacesMessageId: String? = null,
 )
 
 @Serializable
@@ -359,6 +378,12 @@ data class RealtimeEvent(
     val messages: List<NewMailPreview> = emptyList(),
     val settings: UserSettings? = null,
     val notification: JsonObject? = null,
+    /** status:updated */
+    val status: AccountStatus? = null,
+    /** sync:progress */
+    val done: Int? = null,
+    val total: Int? = null,
+    val folder: String? = null,
 )
 
 @Serializable

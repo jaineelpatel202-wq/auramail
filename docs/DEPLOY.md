@@ -8,7 +8,7 @@ Hostinger runs Node.js apps **on demand**: after a while with no visitors the pr
 
 - Mail syncs while the app is running. When you open it after a quiet spell it starts up and catches up. That first load takes a few seconds.
 - **No background sync or Web Push while it's asleep**, so you won't get notifications with the tab closed.
-- Ollama (local LLM) isn't available. The built-in AI engine works.
+- Ollama isn't available, but **Gemma runs inside AuraMail** (see *Private AI on Hostinger* below). The built-in AI engine always works.
 
 If you need always-on sync and push notifications, use a VPS instead. The earlier VPS setup is in git history (commit `dfc8042`).
 
@@ -64,6 +64,27 @@ From now on every push to `main` redeploys automatically. **Redeploy** in hPanel
 | Encrypted database and attachments | `~/auramail-data` (outside the deploy folder, so it survives redeploys) |
 
 `server/start.mjs` picks these defaults. Set `AURAMAIL_DATA_DIR` to override the data location.
+
+## Private AI on Hostinger (Gemma + AuraAI)
+
+AuraMail can run Google's open **Gemma** model inside the app itself — no API key, no Google account, and no mail or
+prompts ever leave the server.
+
+1. Deploy as usual. The build installs two optional packages, `node-llama-cpp` (Gemma) and `@huggingface/transformers`
+   (EmbeddingGemma). They ship prebuilt Linux binaries, so nothing is compiled. On Linux x64 npm also pulls the unused
+   CUDA/Vulkan variants of `node-llama-cpp` (~650 MB of disk); they are never loaded.
+2. Sign in as admin → **Settings → Private AI → Gemma — private, on this server** → **Download** *Gemma 3 1B* (769 MB)
+   and *EmbeddingGemma 300M* (208 MB). Progress shows in the page; files land in `~/auramail-data/models` and survive redeploys.
+3. Pick the Gemma engine. Each user can also turn AuraAI's memory, lessons and meaning-based matching on or off.
+
+What to expect on **Cloud Startup (~3 GB RAM)**: Gemma 3 1B + EmbeddingGemma need ~1.7 GB while loaded, so they fit next
+to the mail server. The first AI request after the app wakes up takes longer (about 5–15 s, depending on the CPU) while the model loads;
+after that drafts take a few seconds. Gemma 4 E2B needs more memory than this plan has and is disabled automatically.
+If the host kills the model process for memory, AuraMail keeps running, answers with the built-in engine, and retries
+later (after two crashes in 10 minutes it pauses Gemma for 30 minutes).
+
+A 1B model is much smaller than cloud Gemini: its drafts are useful starting points, not finished emails — check facts
+before sending. AuraAI's lessons (the edited drafts you send) are what make it sound like you over time.
 
 ## Troubleshooting
 

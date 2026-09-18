@@ -9,6 +9,11 @@ import type { AIProvider, GenerateOptions } from './types';
 import { chooseModel, createOllamaProvider, probeOllama } from './ollama';
 import { createCompatibleProvider, probeCompatible } from './openaiCompatible';
 import { localProvider } from './local';
+import { createGemmaProvider, gemmaUnavailableReason, runtimeInstalled } from './gemma';
+import { allDownloads, CHAT_MODELS, EMBED_MODEL, fitsMachine, isInstalled, MODELS, totalMemoryMB } from '../runtime/models';
+import { runtimeStatus } from '../runtime/host';
+import { auraStats } from '../aura/memory';
+import type { GemmaStatus } from '@shared/types';
 
 export type { AIProvider, GenerateOptions } from './types';
 
@@ -21,11 +26,16 @@ export interface ResolvedProvider {
   note?: string;
 }
 
-const NAMES = { ollama: 'Ollama', openai_compatible: 'the local OpenAI-compatible endpoint', local: 'local' } as const;
+const NAMES = { gemma: 'Gemma', ollama: 'Ollama', openai_compatible: 'the local OpenAI-compatible endpoint', local: 'local' } as const;
 
 export async function resolveProvider(userId: string): Promise<ResolvedProvider> {
   const ai = getSettings(userId).ai;
   if (ai.provider === 'local') return { provider: localProvider, isLLM: false, label: 'local' };
+  if (ai.provider === 'gemma') {
+    const why = gemmaUnavailableReason(ai.gemmaModel);
+    if (!why) return { provider: createGemmaProvider(ai.gemmaModel), isLLM: true, label: `gemma:${ai.gemmaModel}` };
+    return { provider: localProvider, isLLM: false, label: 'local (Gemma unavailable)', note: `Gemma isn't ready — ${why}. Used the built-in engine.` };
+  }
   const llm = ai.provider === 'ollama' ? createOllamaProvider(ai.ollamaUrl, ai.ollamaModel) : createCompatibleProvider(ai.compatibleUrl, ai.compatibleModel, ai.compatibleApiKey);
   let ok = false;
   try {
@@ -70,6 +80,9 @@ export async function getAIStatus(userId: string): Promise<AIStatus> {
         ? `Model "${ai.ollamaModel}" is not pulled — run: ollama pull ${ai.ollamaModel}`
         : `Ollama has no models — run: ollama pull ${ai.ollamaModel || 'llama3.2:3b'}`;
     } else if (!ollama.reachable && ollama.error) note = `${note ?? ''} (${ollama.error})`.trim();
+  } else if (ai.provider === 'gemma') {
+    models = CHAT_MODELS.filter(isInstalled);
+    note = resolved.note ?? `Private Gemma running inside this server — nothing leaves it.`;
   } else if (ai.provider === 'openai_compatible') {
     const p = await probeCompatible(ai.compatibleUrl, ai.compatibleApiKey);
     models = p.models;
@@ -88,5 +101,34 @@ export async function getAIStatus(userId: string): Promise<AIStatus> {
     models,
     cacheEntries: cacheCount(userId),
     note,
+    gemma: gemmaStatus(),
+    aura: auraStats(userId),
+  };
+}
+
+export function gemmaStatus(): GemmaStatus {
+  const rt = runtimeStatus();
+  const downloads = new Map(allDownloads().map((d) => [d.model, d]));
+  return {
+    runtimeInstalled: { chat: runtimeInstalled('node-llama-cpp'), embed: runtimeInstalled('@huggingface/transformers') },
+    models: [...CHAT_MODELS, EMBED_MODEL].map((id) => {
+      const spec = MODELS[id];
+      const d = downloads.get(id);
+      return {
+        id,
+        label: spec.label,
+        kind: spec.kind,
+        sizeMB: Math.round(spec.files.reduce((n, f) => n + f.size, 0) / 1_048_576),
+        ramMB: spec.ramMB,
+        installed: isInstalled(id),
+        fits: fitsMachine(id),
+        ...(d ? { download: { state: d.state, received: d.received, total: d.total, ...(d.error ? { error: d.error } : {}) } } : {}),
+      };
+    }),
+    running: rt.running,
+    loaded: rt.loaded,
+    totalMemoryMB: totalMemoryMB(),
+    ...(rt.lastError ? { lastError: rt.lastError } : {}),
+    cooldownMinutes: rt.cooldownMinutes,
   };
 }

@@ -11,7 +11,14 @@ export const useFilters = () => useQuery({ queryKey: qk.filters, queryFn: () => 
 export const useUsers = (enabled: boolean) => useQuery({ queryKey: qk.users, queryFn: () => get<User[]>('/users'), enabled });
 export const usePgpKeys = () => useQuery({ queryKey: qk.pgpKeys, queryFn: () => get<PgpKey[]>('/security/keys') });
 export const useIntegrations = () => useQuery({ queryKey: qk.integrations, queryFn: () => get<IntegrationsState>('/integrations') });
-export const useAIStatus = () => useQuery({ queryKey: qk.aiStatus, queryFn: () => get<AIStatus>('/ai/status'), staleTime: 15_000 });
+export const useAIStatus = () =>
+  useQuery({
+    queryKey: qk.aiStatus,
+    queryFn: () => get<AIStatus>('/ai/status'),
+    staleTime: 15_000,
+    // Follow model downloads while they run
+    refetchInterval: (q) => (q.state.data?.gemma?.models.some((m) => m.download?.state === 'downloading' || m.download?.state === 'verifying') ? 1500 : false),
+  });
 
 /** Tracks the effective dark mode by watching <html class="dark">. */
 export function useIsDark() {

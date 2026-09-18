@@ -43,6 +43,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   },
   ai: {
     provider: 'local',
+    gemmaModel: 'gemma3-1b',
     ollamaUrl: 'http://127.0.0.1:11434',
     ollamaModel: 'llama3.2:3b',
     compatibleUrl: 'http://127.0.0.1:1234/v1',
@@ -50,6 +51,9 @@ export const DEFAULT_SETTINGS: UserSettings = {
     compatibleApiKey: '',
     tone: 'professional',
     learnFromSent: true,
+    semanticMemory: true,
+    auraMemory: true,
+    auraLessons: true,
     smartSuggestions: true,
     writingAssist: true,
     cacheResponses: true,
@@ -142,6 +146,8 @@ export function updateSettings(userId: string, patch: DeepPartial<UserSettings>)
   next.sidebar.favorites = sanitizeFavorites(next.sidebar.favorites);
   next.sync.initialDays = Math.max(1, Math.min(3650, Math.round(next.sync.initialDays)));
   next.sync.pollMinutes = Math.max(1, Math.min(120, Math.round(next.sync.pollMinutes)));
+  if (!(['local', 'gemma', 'ollama', 'openai_compatible'] as string[]).includes(next.ai.provider)) next.ai.provider = 'local';
+  if (!(['gemma3-1b', 'gemma4-e2b'] as string[]).includes(next.ai.gemmaModel)) next.ai.gemmaModel = 'gemma3-1b';
   db.prepare(
     `INSERT INTO user_settings (user_id, data_enc, updated_at) VALUES (?, ?, ?)
      ON CONFLICT(user_id) DO UPDATE SET data_enc = excluded.data_enc, updated_at = excluded.updated_at`,

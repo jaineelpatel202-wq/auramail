@@ -1,11 +1,13 @@
 package com.auramail.app.ui.compose
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,7 +17,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -28,12 +29,25 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.FormatBold
+import androidx.compose.material.icons.outlined.FormatClear
+import androidx.compose.material.icons.outlined.FormatItalic
+import androidx.compose.material.icons.outlined.FormatListNumbered
 import androidx.compose.material.icons.outlined.FormatQuote
+import androidx.compose.material.icons.outlined.FormatUnderlined
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -41,31 +55,36 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.auramail.app.data.AttachmentMeta
 import com.auramail.app.data.AttachmentRef
+import com.auramail.app.data.DraftRequest
 import com.auramail.app.data.ForwardRef
 import com.auramail.app.data.SendRequest
 import com.auramail.app.data.UploadRef
+import com.auramail.app.data.createDraft
+import com.auramail.app.data.deleteDraft
+import com.auramail.app.data.updateDraft
 import com.auramail.app.ui.ComposeDraft
 import com.auramail.app.ui.MainViewModel
-import com.auramail.app.ui.common.escapeHtml
 import com.auramail.app.ui.common.fileSize
-import com.auramail.app.ui.common.parseAddresses
 import com.auramail.app.ui.design.AuraButton
 import com.auramail.app.ui.design.AuraChip
 import com.auramail.app.ui.design.ButtonKind
@@ -76,46 +95,73 @@ import com.auramail.app.ui.design.GlassTopBar
 import com.auramail.app.ui.design.Hairline
 import com.auramail.app.ui.design.NavIcon
 import com.auramail.app.ui.design.PlainIconButton
+import com.auramail.app.ui.design.TextPromptDialog
 import com.auramail.app.ui.mail.EmailWebView
 import com.auramail.app.ui.theme.Aura
 import com.auramail.app.ui.theme.parseHex
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 private data class PendingFile(val key: String, val name: String, val size: Long, val ref: AttachmentRef?, val error: String? = null)
 
+/** Signature choice: follow the default, a specific signature, or none. */
+private const val SIG_NONE = "none"
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ComposeScreen(vm: MainViewModel, draft: ComposeDraft) {
+    val c = Aura.colors
     val scope = rememberCoroutineScope()
-    val fmt: (List<com.auramail.app.data.Address>) -> String = { list -> list.joinToString(", ") { it.full } }
     var accountId by remember { mutableStateOf(draft.accountId ?: vm.settings.sending.defaultAccountId?.takeIf { vm.account(it) != null } ?: vm.accounts.firstOrNull()?.id) }
-    var to by remember { mutableStateOf(fmt(draft.to)) }
-    var cc by remember { mutableStateOf(fmt(draft.cc)) }
-    var bcc by remember { mutableStateOf(fmt(draft.bcc)) }
+    val to = remember { RecipientState(draft.to) }
+    val cc = remember { RecipientState(draft.cc) }
+    val bcc = remember { RecipientState(draft.bcc) }
     var showCc by remember { mutableStateOf(draft.cc.isNotEmpty() || draft.bcc.isNotEmpty()) }
     var subject by remember { mutableStateOf(draft.subject) }
-    var body by remember { mutableStateOf(draft.body) }
+    val editor = remember { EditorController(draft.rawHtml ?: if (draft.body.isNotBlank()) textToParagraphs(draft.body) else "") }
     var includeQuote by remember { mutableStateOf(true) }
     var sending by remember { mutableStateOf(false) }
     var accountMenu by remember { mutableStateOf(false) }
+    var overflow by remember { mutableStateOf(false) }
     var confirmDiscard by remember { mutableStateOf(false) }
+    var aiOpen by remember { mutableStateOf(draft.openAi) }
+    var cloudOpen by remember { mutableStateOf(false) }
+    var linkPrompt by remember { mutableStateOf(false) }
+    var encrypt by remember { mutableStateOf(draft.encrypt ?: vm.settings.sending.encryptByDefault) }
+    var sign by remember { mutableStateOf(draft.sign ?: false) }
+    var draftId by remember { mutableStateOf(draft.draftId) }
+    var saveStatus by remember { mutableStateOf<String?>(null) }
+    /** True once the user changed anything. A pre-filled composer (reply, forward, suggested reply) isn't saved until then. */
+    var edited by remember { mutableStateOf(false) }
     val files = remember {
         mutableStateListOf<PendingFile>().apply {
             draft.forwardFrom?.let { mid ->
                 draft.forwardAttachments.forEach { add(PendingFile("f-${it.id}", it.filename, it.size, ForwardRef(mid, it.id))) }
             }
+            draft.carried.forEachIndexed { i, ref -> add(PendingFile("c-$i", "Attached file ${i + 1}", -1, ref)) }
         }
     }
     val isReply = draft.mode == "reply" || draft.mode == "replyAll"
-    val signature = remember(accountId, vm.signatures) {
-        vm.signatures.filter { it.accountId == null || it.accountId == accountId }
-            .firstOrNull { if (isReply) it.isDefaultReply else it.isDefaultNew }
+    // Continued drafts and cancelled sends already contain their signature and quote.
+    val continuing = draft.rawHtml != null
+    val available = vm.signatures.filter { it.accountId == null || it.accountId == accountId }
+    val defaultSig = available.firstOrNull { if (isReply) it.isDefaultReply else it.isDefaultNew }
+    var sigChoice by remember { mutableStateOf<String?>(null) } // null = follow the default for this account
+    val signature = if (continuing) null else when (sigChoice) {
+        SIG_NONE -> null
+        null -> defaultSig
+        else -> available.firstOrNull { it.id == sigChoice }
     }
-    var useSignature by remember { mutableStateOf(draft.rawHtml == null) }
+    var sigMenu by remember { mutableStateOf(false) }
+    var relatedAttachments by remember { mutableStateOf<List<AttachmentMeta>>(emptyList()) }
+    LaunchedEffect(draft.relatedMessageId) {
+        draft.relatedMessageId?.let { id -> runCatching { vm.api.message(id) }.onSuccess { m -> relatedAttachments = m.attachments.filter { !it.inline } } }
+    }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
         uris.forEach { uri ->
-            val key = "u-${uri}-${System.nanoTime()}"
+            val key = "u-$uri-${System.nanoTime()}"
             files.add(PendingFile(key, uri.lastPathSegment?.substringAfterLast('/') ?: "file", -1, null))
             scope.launch {
                 val i = { files.indexOfFirst { it.key == key } }
@@ -129,58 +175,106 @@ fun ComposeScreen(vm: MainViewModel, draft: ComposeDraft) {
         }
     }
 
-    val dirty = to.isNotBlank() && draft.to.isEmpty() || body.isNotBlank() || subject != draft.subject || files.any { it.ref is UploadRef }
+    fun bodyHtml(): String = buildString {
+        append(editor.html)
+        if (signature != null) append("<br><div class=\"am-signature\">${signature.html}</div>")
+        if (!continuing && includeQuote && draft.quotedHtml != null) append("<br>").append(draft.quotedHtml)
+    }
+
+    fun hasContent() = editor.text.isNotBlank() || files.any { it.ref is UploadRef } ||
+        (draft.mode == "new" && (to.list.isNotEmpty() || cc.list.isNotEmpty() || bcc.list.isNotEmpty() || subject.isNotBlank()))
+
+    /* ───── Autosave to AuraMail drafts (POST/PUT /drafts), a couple of seconds after the last change ───── */
+    suspend fun saveDraft(): Boolean {
+        if (!edited || !hasContent() || sending) return true
+        saveStatus = "Saving…"
+        val req = DraftRequest(
+            accountId = accountId, to = to.list.toList(), cc = cc.list.toList(), bcc = bcc.list.toList(), subject = subject,
+            html = bodyHtml(), text = editor.text, mode = draft.mode, relatedMessageId = draft.relatedMessageId,
+            attachments = files.mapNotNull { it.ref }, encrypt = encrypt, sign = sign,
+        )
+        return try {
+            val id = draftId
+            val saved = if (id != null) runCatching { vm.api.updateDraft(id, accountId, req) }.getOrElse { e ->
+                if (e is com.auramail.app.data.ApiException && e.status == 404) vm.api.createDraft(accountId, req) else throw e
+            } else vm.api.createDraft(accountId, req)
+            draftId = saved.id
+            saveStatus = "Draft saved"
+            true
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            saveStatus = "Couldn’t save draft"
+            false
+        }
+    }
+    LaunchedEffect(Unit) {
+        var first = true
+        snapshotFlow { listOf(editor.version, subject, to.list.size, cc.list.size, bcc.list.size, files.size, accountId, encrypt, sign, sigChoice) }
+            .collectLatest {
+                if (first) { first = false; return@collectLatest }
+                edited = true
+                delay(2_500)
+                saveDraft()
+            }
+    }
+
     fun close() {
-        if (dirty && !sending) confirmDiscard = true else vm.back()
+        if (sending) return
+        if (!edited || !hasContent()) { vm.back(); return }
+        // Keep what you wrote: save to Drafts and close (Discard is in the ⋯ menu).
+        scope.launch {
+            if (saveDraft()) { vm.toast("Saved to Drafts"); vm.back() } else confirmDiscard = true
+        }
     }
 
     fun send() {
         val acct = accountId ?: return vm.toast("Link a mail account first (Settings → Linked accounts)")
-        val (toList, badTo) = parseAddresses(to)
-        val (ccList, badCc) = parseAddresses(cc)
-        val (bccList, badBcc) = parseAddresses(bcc)
-        val bad = badTo + badCc + badBcc
-        if (bad.isNotEmpty()) return vm.toast("Check this address: ${bad.first()}")
-        if (toList.isEmpty() && ccList.isEmpty() && bccList.isEmpty()) return vm.toast("Add at least one recipient")
+        if (!to.commit() || !cc.commit() || !bcc.commit()) return vm.toast("Check the highlighted address")
+        if (to.list.isEmpty() && cc.list.isEmpty() && bcc.list.isEmpty()) return vm.toast("Add at least one recipient")
         if (files.any { it.ref == null && it.error == null }) return vm.toast("Wait for attachments to finish uploading")
-        val bodyHtml = draft.rawHtml?.let { if (body.isBlank()) it else "${textToHtml(body)}$it" } ?: buildString {
-            append(textToHtml(body))
-            if (useSignature && signature != null) append("<br><div class=\"am-signature\">${signature.html}</div>")
-            if (includeQuote && draft.quotedHtml != null) append("<br>").append(draft.quotedHtml)
-        }
         sending = true
         vm.send(
             SendRequest(
-                accountId = acct, to = toList, cc = ccList, bcc = bccList, subject = subject,
-                html = bodyHtml, text = body, mode = draft.mode, relatedMessageId = draft.relatedMessageId,
+                accountId = acct, to = to.list.toList(), cc = cc.list.toList(), bcc = bcc.list.toList(), subject = subject,
+                html = bodyHtml(), text = editor.text, mode = draft.mode, relatedMessageId = draft.relatedMessageId,
                 attachments = files.mapNotNull { it.ref },
+                encrypt = if (encrypt) true else null, sign = if (sign) true else null,
+                draftId = draftId, replacesMessageId = draft.replacesMessageId,
             ),
             onFailed = { sending = false; vm.toast(it) },
             onQueued = { vm.back() },
         )
     }
 
-    androidx.activity.compose.BackHandler { close() }
-    val c = Aura.colors
+    BackHandler { close() }
 
     Column(Modifier.fillMaxSize().imePadding()) {
         GlassTopBar(
-            when (draft.mode) { "reply" -> "Reply"; "replyAll" -> "Reply all"; "forward" -> "Forward"; else -> "New email" },
+            when (draft.mode) { "reply" -> "Reply"; "replyAll" -> "Reply all"; "forward" -> "Forward"; else -> if (draftId != null || draft.replacesMessageId != null) "Draft" else "New email" },
+            subtitle = saveStatus,
             nav = NavIcon.Close,
             onNav = ::close,
         ) {
-            GlassIconButton(Icons.Outlined.AttachFile, "Attach files", { picker.launch(arrayOf("*/*")) })
+            GlassIconButton(Icons.Outlined.AutoAwesome, "AI assistant", { aiOpen = true }, active = aiOpen)
+            Box {
+                GlassIconButton(Icons.Outlined.MoreVert, "More", { overflow = true })
+                DropdownMenu(overflow, { overflow = false }, shape = RoundedCornerShape(16.dp), containerColor = if (c.dark) Color(0xFF22252E) else Color.White) {
+                    DropdownMenuItem(text = { Text("Attach files") }, leadingIcon = { Icon(Icons.Outlined.AttachFile, null) }, onClick = { overflow = false; picker.launch(arrayOf("*/*")) })
+                    DropdownMenuItem(text = { Text("Attach from cloud") }, leadingIcon = { Icon(Icons.Outlined.Cloud, null) }, onClick = { overflow = false; cloudOpen = true })
+                    DropdownMenuItem(text = { Text("Discard draft", color = c.danger) }, leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = c.danger) }, onClick = { overflow = false; confirmDiscard = true })
+                }
+            }
             AuraButton("Send", ::send, loading = sending, icon = Icons.AutoMirrored.Outlined.Send, small = true)
         }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             GlassCard {
-                // From
                 Box {
                     Row(
                         Modifier.fillMaxWidth().clickable(enabled = vm.accounts.size > 1) { accountMenu = true }.padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("From", Modifier.width(56.dp), color = c.text2, style = MaterialTheme.typography.bodyMedium)
+                        Text("From", Modifier.width(48.dp), color = c.text2, style = MaterialTheme.typography.bodyMedium)
                         val a = vm.account(accountId)
                         if (a != null) Box(Modifier.size(9.dp).clip(CircleShape).background(parseHex(a.color)))
                         Text(
@@ -196,14 +290,14 @@ fun ComposeScreen(vm: MainViewModel, draft: ComposeDraft) {
                     }
                 }
                 Hairline()
-                AddressField("To", to, { to = it }, trailing = {
-                    if (!showCc) AuraButton("Cc/Bcc", { showCc = true }, kind = ButtonKind.Ghost, small = true)
-                })
+                RecipientField(vm, "To", to) {
+                    if (!showCc) AuraButton("Cc/Bcc", { showCc = true }, Modifier.padding(top = 6.dp), kind = ButtonKind.Ghost, small = true)
+                }
                 if (showCc) {
                     Hairline()
-                    AddressField("Cc", cc, { cc = it })
+                    RecipientField(vm, "Cc", cc)
                     Hairline()
-                    AddressField("Bcc", bcc, { bcc = it })
+                    RecipientField(vm, "Bcc", bcc)
                 }
                 Hairline()
                 BareField(subject, { subject = it }, "Subject", Modifier.padding(horizontal = 16.dp, vertical = 14.dp), MaterialTheme.typography.titleMedium, KeyboardOptions(capitalization = KeyboardCapitalization.Sentences))
@@ -232,48 +326,99 @@ fun ComposeScreen(vm: MainViewModel, draft: ComposeDraft) {
                             )
                             PlainIconButton(Icons.Outlined.Close, "Remove", {
                                 files.removeAll { it.key == f.key }
-                                (f.ref as? UploadRef)?.let { ref -> scope.launch { runCatching { vm.api.execute(okhttp3.Request.Builder().url(vm.api.url("/uploads/${ref.uploadId}")).delete().build()) } } }
+                                (f.ref as? UploadRef)?.takeIf { f.key.startsWith("u-") }?.let { ref -> scope.launch { runCatching { vm.api.execute(okhttp3.Request.Builder().url(vm.api.url("/uploads/${ref.uploadId}")).delete().build()) } } }
                             }, size = 30.dp, iconSize = 16.dp)
                         }
                     }
                 }
             }
             GlassCard {
-                BareField(
-                    body, { body = it }, "Write your email",
-                    Modifier.fillMaxWidth().heightIn(min = 240.dp).padding(16.dp),
-                    MaterialTheme.typography.bodyLarge,
-                    KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                    singleLine = false,
-                )
+                FormatToolbar(editor) { linkPrompt = true }
+                Hairline(start = 0.dp)
+                RichEditor(editor, if (isReply) "Write your reply" else "Write your email", Modifier.fillMaxWidth())
             }
-            if ((signature != null && draft.rawHtml == null) || (draft.quotedHtml != null && draft.rawHtml == null)) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (signature != null && draft.rawHtml == null) {
-                        AuraChip("Signature: ${signature.name}", useSignature, { useSignature = !useSignature }, icon = Icons.Outlined.Draw)
-                    }
-                    if (draft.quotedHtml != null && draft.rawHtml == null) {
-                        AuraChip(if (draft.mode == "forward") "Include forwarded message" else "Include original message", includeQuote, { includeQuote = !includeQuote }, icon = Icons.Outlined.FormatQuote)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!continuing && available.isNotEmpty()) Box {
+                    AuraChip(signature?.let { "Signature: ${it.name}" } ?: "No signature", signature != null, { sigMenu = true }, icon = Icons.Outlined.Draw)
+                    DropdownMenu(sigMenu, { sigMenu = false }, shape = RoundedCornerShape(16.dp), containerColor = if (c.dark) Color(0xFF22252E) else Color.White) {
+                        DropdownMenuItem(text = { Text("No signature") }, onClick = { sigChoice = SIG_NONE; sigMenu = false })
+                        available.forEach { s -> DropdownMenuItem(text = { Text(s.name + if (s.id == defaultSig?.id) " (default)" else "") }, onClick = { sigChoice = s.id; sigMenu = false }) }
                     }
                 }
+                AuraChip("Encrypt", encrypt, { encrypt = !encrypt }, icon = Icons.Outlined.Lock)
+                AuraChip("Sign", sign, { sign = !sign }, icon = Icons.Outlined.Verified)
+                if (draft.quotedHtml != null && !continuing) {
+                    AuraChip(if (draft.mode == "forward") "Forwarded message" else "Original message", includeQuote, { includeQuote = !includeQuote }, icon = Icons.Outlined.FormatQuote)
+                }
             }
-            val preview = draft.rawHtml ?: draft.quotedHtml?.takeIf { includeQuote }
+            if (encrypt) Text("Encrypted with OpenPGP when every recipient has a public key (Settings → Encryption).", style = MaterialTheme.typography.bodySmall, color = c.text2)
+            signature?.let {
+                EmailWebView(vm.api, "<div style=\"color:#4b5160\">${it.html}</div>", allowRemote = true, onMailto = {}, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)))
+            }
+            val preview = draft.quotedHtml?.takeIf { includeQuote && !continuing }
             if (preview != null) {
                 EmailWebView(vm.api, preview, allowRemote = false, onMailto = {}, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)))
             }
         }
     }
 
+    if (aiOpen) {
+        AiPanelSheet(
+            vm, editor, draft.mode, draft.relatedMessageId, accountId, relatedAttachments,
+            uploadIds = files.mapNotNull { (it.ref as? UploadRef)?.uploadId },
+            subjectEmpty = subject.isBlank(),
+            onSubject = { subject = it },
+            onClose = { aiOpen = false },
+        )
+    }
+    if (cloudOpen) {
+        CloudPickerSheet(vm, onPicked = { up -> files.add(PendingFile("cloud-${up.id}", up.filename, up.size, UploadRef(up.id))) }, onClose = { cloudOpen = false })
+    }
+    if (linkPrompt) {
+        TextPromptDialog("Insert link", "Address", "", "Link", placeholder = "https://example.com or name@example.com",
+            validate = { if (it.isBlank()) "Enter an address" else null },
+            onDismiss = { linkPrompt = false },
+            onConfirm = { v ->
+                val href = if (Regex("^(https?:|mailto:|tel:)", RegexOption.IGNORE_CASE).containsMatchIn(v)) v else if (v.contains('@')) "mailto:$v" else "https://$v"
+                editor.link(href, editor.selection.ifBlank { v })
+                linkPrompt = false
+            })
+    }
     if (confirmDiscard) {
         ConfirmDialog(
             title = "Discard this email?",
-            message = "Drafts aren't saved on this phone.",
+            message = if (draftId != null) "The saved draft is deleted too." else "What you wrote will be lost.",
             confirmLabel = "Discard",
             danger = true,
             dismissLabel = "Keep editing",
-            onConfirm = { confirmDiscard = false; vm.back() },
+            onConfirm = {
+                confirmDiscard = false
+                draftId?.let { id -> vm.launch { vm.api.deleteDraft(id) } }
+                vm.back()
+            },
             onDismiss = { confirmDiscard = false },
         )
+    }
+}
+
+@Composable
+private fun FormatToolbar(editor: EditorController, onLink: () -> Unit) {
+    val c = Aura.colors
+    @Composable
+    fun tool(icon: ImageVector, label: String, active: Boolean = false, onClick: () -> Unit) {
+        Box(Modifier.padding(2.dp).clip(RoundedCornerShape(10.dp)).background(if (active) c.accentSoft else Color.Transparent)) {
+            PlainIconButton(icon, label, onClick, size = 38.dp, iconSize = 20.dp, tint = if (active) c.accentText else c.text2)
+        }
+    }
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        tool(Icons.Outlined.FormatBold, "Bold", editor.bold) { editor.command("bold") }
+        tool(Icons.Outlined.FormatItalic, "Italic", editor.italic) { editor.command("italic") }
+        tool(Icons.Outlined.FormatUnderlined, "Underline", editor.underline) { editor.command("underline") }
+        tool(Icons.AutoMirrored.Outlined.FormatListBulleted, "Bulleted list", editor.bulleted) { editor.command("insertUnorderedList") }
+        tool(Icons.Outlined.FormatListNumbered, "Numbered list", editor.numbered) { editor.command("insertOrderedList") }
+        tool(Icons.Outlined.Link, "Insert link", onClick = onLink)
+        tool(Icons.Outlined.FormatQuote, "Quote") { editor.quote() }
+        tool(Icons.Outlined.FormatClear, "Clear formatting") { editor.clearFormatting() }
     }
 }
 
@@ -285,13 +430,12 @@ private fun BareField(
     modifier: Modifier,
     style: TextStyle,
     options: KeyboardOptions = KeyboardOptions.Default,
-    singleLine: Boolean = true,
 ) {
     val c = Aura.colors
     BasicTextField(
-        value, onChange, modifier,
+        value, onChange, modifier.fillMaxWidth(),
         textStyle = style.copy(color = c.text),
-        singleLine = singleLine,
+        singleLine = true,
         cursorBrush = SolidColor(c.accent),
         keyboardOptions = options,
         decorationBox = { inner ->
@@ -303,15 +447,3 @@ private fun BareField(
     )
 }
 
-@Composable
-private fun AddressField(label: String, value: String, onChange: (String) -> Unit, trailing: @Composable (() -> Unit)? = null) {
-    val c = Aura.colors
-    Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.padding(start = 16.dp).width(56.dp), color = c.text2, style = MaterialTheme.typography.bodyMedium)
-        BareField(value, onChange, "", Modifier.weight(1f).padding(vertical = 14.dp), MaterialTheme.typography.bodyLarge, KeyboardOptions(keyboardType = KeyboardType.Email))
-        trailing?.invoke()
-    }
-}
-
-private fun textToHtml(text: String): String =
-    if (text.isBlank()) "" else text.split("\n").joinToString("<br>") { escapeHtml(it) }.let { "<div>$it</div>" }

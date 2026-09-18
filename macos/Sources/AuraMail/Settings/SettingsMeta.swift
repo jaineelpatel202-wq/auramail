@@ -125,7 +125,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .profile: return "name email password change role login security account me sign out"
         case .accounts: return "imap smtp gmail outlook yahoo icloud add account mailbox folders sync server host port password app password test connection"
         case .signatures: return "signature html sign off footer default reply"
-        case .filters: return "rules filter move folder sender automatic sort label category"
+        case .filters: return "rules filter move folder sender automatic sort label category forward divert"
         case .labels: return "labels tags favourites favorites sidebar pinned colour color"
         case .reading: return "mark as read open unread conversation thread remote images privacy follow-up body paper"
         case .sending: return "undo send delay reply all default account from encrypt compose"

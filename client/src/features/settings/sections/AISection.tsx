@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { BookOpenText, Cpu, DatabaseZap, Lightbulb, Paperclip, PenLine, RefreshCw, Server, ShieldCheck, Sparkles, Trash2 } from 'lucide-react';
+import { BookOpenText, Cpu, DatabaseZap, Gem, Lightbulb, Paperclip, PenLine, RefreshCw, Server, ShieldCheck, Sparkles, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { UserSettings } from '@shared/types';
 import { Badge, Button, Field, IconButton, Select, Spinner } from '@/components/ui';
@@ -12,10 +12,11 @@ import type { SectionProps } from '../SettingsWindow';
 import { useAIStatus } from '../data';
 import { AutosaveInput, Callout, CopyField, LoadError, OptionCard, PasswordInput, RowsSkeleton, SectionPage, SettingRow, SettingsCard, SettingsGroup, ToggleRow } from '../components/kit';
 import { useSettingsPatch } from '../components/saveStatus';
+import { AuraSection, GemmaPanel } from './AuraAI';
 
 type Provider = UserSettings['ai']['provider'];
 
-const PROVIDER_LABEL: Record<Provider, string> = { local: 'Built-in', ollama: 'Ollama', openai_compatible: 'Local OpenAI-compatible server' };
+const PROVIDER_LABEL: Record<Provider, string> = { local: 'Built-in', gemma: 'Gemma (on this server)', ollama: 'Ollama', openai_compatible: 'Local OpenAI-compatible server' };
 
 export function AISection(_: SectionProps) {
   const { settings, save, error, refetch } = useSettingsPatch();
@@ -55,7 +56,7 @@ export function AISection(_: SectionProps) {
   return (
     <SectionPage id="ai">
       <Callout tone="success" title="Private by design">
-        AuraMail never sends your email to a cloud AI. Everything runs on this server — with the built-in engine, or a model you host yourself with Ollama or LM Studio.
+        AuraMail never sends your email to a cloud AI. Everything runs on this server — with the built-in engine, Google’s open Gemma model running right here, or a model you host yourself with Ollama or LM Studio.
       </Callout>
 
       <SettingsCard>
@@ -113,6 +114,19 @@ export function AISection(_: SectionProps) {
             badge={<Badge tone="success">Always available</Badge>}
             description="Fast, lightweight on-server engine for suggestions, summaries and writing checks. No setup needed."
           />
+
+          <OptionCard
+            selected={ai.provider === 'gemma'}
+            onSelect={() => saveAI({ provider: 'gemma' })}
+            icon={<ProviderIcon icon={Gem} />}
+            title="Gemma — private, on this server"
+            badge={
+              st?.gemma.models.find((m) => m.id === ai.gemmaModel)?.installed ? <Badge tone="success">Downloaded</Badge> : <Badge tone="neutral">Needs download</Badge>
+            }
+            description="Google’s open Gemma model runs inside AuraMail itself — no API, no account, nothing sent to Google. Best for drafts in your voice."
+          >
+            {ai.provider === 'gemma' && <GemmaPanel ai={ai} status={st} isAdmin={isAdmin} saveAI={saveAI} />}
+          </OptionCard>
 
           <OptionCard
             selected={ai.provider === 'ollama'}
@@ -209,6 +223,8 @@ export function AISection(_: SectionProps) {
           <ToggleRow icon={<Paperclip className="size-[18px] text-fg-2" />} label="Read attachments for context" description="Let drafts and summaries use the text of PDFs, documents and spreadsheets." checked={ai.includeAttachments} onChange={(v) => save({ ai: { includeAttachments: v } })} />
         </SettingsCard>
       </SettingsGroup>
+
+      <AuraSection ai={ai} status={st} save={save} />
 
       <SettingsGroup title="Performance">
         <SettingsCard>

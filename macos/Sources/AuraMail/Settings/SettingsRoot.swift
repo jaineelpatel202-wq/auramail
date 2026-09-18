@@ -161,14 +161,14 @@ struct SettingsContent: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 0) {
-                    Color.clear.frame(height: 0).id("top")
+                    Color.clear.frame(height: 1).id("top")
                     page(section)
                         .id(section)
                         .transition(t.reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 10)))
+                        .frame(maxWidth: 780)
+                        .padding(.horizontal, 36).padding(.top, 36).padding(.bottom, 48)
+                        .frame(maxWidth: .infinity)
                 }
-                .frame(maxWidth: 780)
-                .padding(.horizontal, 36).padding(.top, 34).padding(.bottom, 48)
-                .frame(maxWidth: .infinity)
             }
             .scrollIndicators(.automatic)
             .onChange(of: model.settingsSection) { proxy.scrollTo("top", anchor: .top) }
@@ -258,6 +258,7 @@ struct SearchField: View {
     @Binding var text: String
     var prompt = "Search"
     var onSubmit: () -> Void = {}
+    var focusToken = 0
     @FocusState private var focused: Bool
     @Environment(\.aura) private var t
 
@@ -274,5 +275,6 @@ struct SearchField: View {
         .padding(.horizontal, 9).frame(height: 30)
         .background(Color.inputFill, in: shape)
         .overlay(shape.strokeBorder(focused ? t.accent : Color.inputBorder, lineWidth: focused ? 1.5 : 1))
+        .onChange(of: focusToken) { focused = true }
     }
 }

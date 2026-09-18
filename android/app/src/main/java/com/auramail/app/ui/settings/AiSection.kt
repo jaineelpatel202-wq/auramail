@@ -12,6 +12,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Diamond
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Lightbulb
@@ -24,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,7 +59,7 @@ import com.auramail.app.ui.theme.Aura
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.put
 
-private val PROVIDER_LABEL = mapOf("local" to "Built-in", "ollama" to "Ollama", "openai_compatible" to "Local OpenAI-compatible server")
+private val PROVIDER_LABEL = mapOf("local" to "Built-in", "gemma" to "Gemma (on this server)", "ollama" to "Ollama", "openai_compatible" to "Local OpenAI-compatible server")
 
 @Composable
 fun AiSection(vm: MainViewModel) {
@@ -72,8 +74,17 @@ fun AiSection(vm: MainViewModel) {
         vm.launch { delay(700); status.reload() }
     }
 
+    // While a Gemma model is downloading, keep the progress fresh.
+    val downloading = status.data?.gemma?.models?.any { it.isDownloading() } == true
+    LaunchedEffect(downloading) {
+        while (downloading) {
+            delay(1_500)
+            status.reload()
+        }
+    }
+
     SettingsPage(vm, SettingsId.Ai) {
-        Callout("Private by design", "AuraMail never sends your email to a cloud AI. Everything runs on this server — with the built-in engine, or a model you host yourself with Ollama or LM Studio.", icon = Icons.Outlined.VerifiedUser, tone = Tone.Success)
+        Callout("Private by design", "AuraMail never sends your email to a cloud AI. Everything runs on this server — with the built-in engine, Google’s open Gemma model running right here, or a model you host yourself with Ollama or LM Studio.", icon = Icons.Outlined.VerifiedUser, tone = Tone.Success)
 
         GlassGroup {
             val st = status.data
@@ -106,18 +117,30 @@ fun AiSection(vm: MainViewModel) {
             badge = { AuraBadge("Always available", Tone.Success) },
         )
         OptionCard(
+            "Gemma — private, on this server", ai.provider == "gemma", { saveAi("provider", "gemma") },
+            description = "Google’s open Gemma model runs inside AuraMail itself — no API, no account, nothing sent to Google. Best for drafts in your voice.",
+            leading = { ProviderIcon(Icons.Outlined.Diamond) },
+            badge = {
+                if (status.data?.gemma?.models?.firstOrNull { it.id == ai.gemmaModel }?.installed == true) AuraBadge("Downloaded", Tone.Success)
+                else AuraBadge("Needs download")
+            },
+            extra = if (ai.provider != "gemma" || status.data?.gemma == null) null else ({
+                GemmaPanel(vm, ai, status.data, onChanged = { status.reload() }, saveModel = { saveAi("gemmaModel", it) })
+            }),
+        )
+        OptionCard(
             "Ollama", ai.provider == "ollama", { saveAi("provider", "ollama") },
             description = "Run open models like Llama on this machine for higher-quality drafts.",
             leading = { ProviderIcon(Icons.Outlined.Dns) },
             badge = { if (status.data?.ollamaDetected == true) AuraBadge("Detected", Tone.Success) else AuraBadge("Not detected") },
             extra = if (ai.provider != "ollama") null else ({
                 val models = status.data?.takeIf { it.provider != "openai_compatible" }?.models.orEmpty()
-                AutosaveField("Server URL", ai.ollamaUrl, "http://127.0.0.1:11434", urlHint, enabled = vm.isAdmin) { saveAi("ollamaUrl", it) }
+                AutosaveField("Server URL", ai.ollamaUrl, "http://127.0.0.1:11434", mono = true, hint = urlHint, enabled = vm.isAdmin) { saveAi("ollamaUrl", it) }
                 if (models.isNotEmpty()) {
                     val opts = (if (ai.ollamaModel.isNotBlank() && ai.ollamaModel !in models) listOf(ai.ollamaModel to "${ai.ollamaModel} (not installed)") else emptyList()) + models.map { it to it }
                     SelectField(opts, ai.ollamaModel, { saveAi("ollamaModel", it) }, label = "Model", hint = "${models.size} model${if (models.size == 1) "" else "s"} installed")
                 } else {
-                    AutosaveField("Model", ai.ollamaModel, "llama3.2:3b", "Type a model name, or pull one first") { saveAi("ollamaModel", it) }
+                    AutosaveField("Model", ai.ollamaModel, "llama3.2:3b", mono = true, hint = "Type a model name, or pull one first") { saveAi("ollamaModel", it) }
                 }
                 if (status.data?.ollamaDetected != true) {
                     Text("Install Ollama from ollama.com, then download a small, capable model:", style = MaterialTheme.typography.bodySmall, color = c.text2)
@@ -131,11 +154,11 @@ fun AiSection(vm: MainViewModel) {
             leading = { ProviderIcon(Icons.Outlined.Storage) },
             extra = if (ai.provider != "openai_compatible") null else ({
                 val models = status.data?.takeIf { it.provider == "openai_compatible" }?.models.orEmpty()
-                AutosaveField("Base URL", ai.compatibleUrl, "http://127.0.0.1:1234/v1", urlHint ?: "Must point to a server you control.", enabled = vm.isAdmin) { saveAi("compatibleUrl", it) }
+                AutosaveField("Base URL", ai.compatibleUrl, "http://127.0.0.1:1234/v1", mono = true, hint = urlHint ?: "Must point to a server you control.", enabled = vm.isAdmin) { saveAi("compatibleUrl", it) }
                 if (models.isNotEmpty()) {
                     SelectField(listOf("" to "Choose a model…") + models.map { it to it }, ai.compatibleModel, { saveAi("compatibleModel", it) }, label = "Model")
                 } else {
-                    AutosaveField("Model", ai.compatibleModel, "e.g. qwen2.5-7b-instruct", null) { saveAi("compatibleModel", it) }
+                    AutosaveField("Model", ai.compatibleModel, "e.g. qwen2.5-7b-instruct", mono = true, hint = null) { saveAi("compatibleModel", it) }
                 }
                 AutosaveField("API key", ai.compatibleApiKey, "sk-local-…", "Optional — only if your server requires one.", password = true) { saveAi("compatibleApiKey", it) }
             }),
@@ -154,6 +177,8 @@ fun AiSection(vm: MainViewModel) {
             Hairline()
             ToggleRow("Read attachments for context", ai.includeAttachments, { v -> vm.patch("ai") { put("includeAttachments", v) } }, subtitle = "Let drafts and summaries use the text of PDFs, documents and spreadsheets.", icon = Icons.Outlined.AttachFile)
         }
+
+        AuraGroup(vm, ai, status.data, onChanged = { status.reload() })
 
         GlassGroup("Performance") {
             ToggleRow("Cache AI responses", ai.cacheResponses, { v -> vm.patch("ai") { put("cacheResponses", v) } }, subtitle = "Reuse answers for identical requests — faster, and saves work on local models. Stored encrypted.", icon = Icons.Outlined.VerifiedUser)
@@ -187,10 +212,10 @@ private fun ProviderIcon(icon: ImageVector) {
 
 /** Text field that saves when you tap Save (shown once the value changes). */
 @Composable
-fun AutosaveField(label: String, value: String, placeholder: String?, hint: String?, enabled: Boolean = true, password: Boolean = false, onSave: (String) -> Unit) {
+fun AutosaveField(label: String, value: String, placeholder: String?, hint: String?, enabled: Boolean = true, password: Boolean = false, mono: Boolean = false, onSave: (String) -> Unit) {
     var draft by remember(value) { mutableStateOf(value) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        AuraTextField(draft, { draft = it }, label = label, placeholder = placeholder, hint = hint, enabled = enabled, password = password, mono = !password)
+        AuraTextField(draft, { draft = it }, label = label, placeholder = placeholder, hint = hint, enabled = enabled, password = password, mono = mono)
         if (draft.trim() != value && enabled) AuraButton("Save", { onSave(draft.trim()) }, small = true)
     }
 }

@@ -81,6 +81,26 @@ object FakeServer {
         MailFilter("r3", "Has attachment", null, false, 2, "all", listOf(FilterCondition("has_attachment", "is_true", "")), listOf(FilterAction("flag")), false, 0, null),
     )
 
+    val gemma = com.auramail.app.data.GemmaStatus(
+        com.auramail.app.data.GemmaRuntime(true, true),
+        listOf(
+            com.auramail.app.data.GemmaModelInfo("gemma3-1b", "Gemma 3 1B", "chat", 806, 1400, true, true),
+            com.auramail.app.data.GemmaModelInfo("gemma4-e2b", "Gemma 4 E2B", "chat", 3100, 5200, false, false),
+            com.auramail.app.data.GemmaModelInfo("embeddinggemma-300m", "EmbeddingGemma 300M", "embed", 330, 600, false, true, com.auramail.app.data.GemmaDownload("downloading", 139_000_000, 330_000_000)),
+        ),
+        running = true, loaded = listOf("gemma3-1b"), totalMemoryMB = 4096,
+    )
+    val auraMemory = com.auramail.app.data.AuraMemory(
+        listOf(
+            com.auramail.app.data.AuraNote("n1", "My office is at 12 Rosa-Luxemburg-Str., Berlin", null, now - 3 * 24 * H),
+            com.auramail.app.data.AuraNote("n2", "Sign work mail as “Jaineel — Studio”", "a2", now - 24 * H),
+        ),
+        listOf(
+            com.auramail.app.data.AuraLesson("l1", "a1", "Q3 roadmap review", "Maya Chen", "Thanks, Maya — looks great. I’ll send notes on the launch window by Friday.", "gemma:gemma3-1b", now - 5 * H),
+        ),
+        com.auramail.app.data.AuraStats(2, 1, 412, 980),
+    )
+
     val routes: Map<String, () -> String> = mapOf(
         "/api/auth/state" to { AppJson.encodeToString(com.auramail.app.data.AuthState(false, me)) },
         "/api/accounts" to { AppJson.encodeToString(accounts) },
@@ -91,8 +111,8 @@ object FakeServer {
         "/api/filters" to { AppJson.encodeToString(filters) },
         "/api/status" to {
             AppJson.encodeToString(listOf(
-                AccountStatus("a1", "jaineel@gmail.com", ImapStatus("idle", "imap.gmail.com", idleSupported = true), SmtpStatus("ok"), SyncStatus(lastSyncAt = now - 300_000, messagesStored = 1331, folderCount = 6)),
-                AccountStatus("a2", "jaineel@studio.dev", ImapStatus("syncing", "imap.fastmail.com"), SmtpStatus("ok"), SyncStatus(inProgress = true, progress = com.auramail.app.data.SyncProgress(640, 1000, "Archive"))),
+                AccountStatus("a1", "jaineel@gmail.com", "Personal", "#0a84ff", ImapStatus("idle", "imap.gmail.com", now - 3 * H, null, 84, true, now - 4 * 60_000), SmtpStatus("ok", "smtp.gmail.com", now - H, null, 212), SyncStatus(lastSyncAt = now - 300_000, nextSyncAt = now + 10 * 60_000, messagesStored = 1331, folderCount = 6)),
+                AccountStatus("a2", "jaineel@studio.dev", "Work", "#bf5af2", ImapStatus("syncing", "imap.fastmail.com", now - 60_000, null, 131, true), SmtpStatus("error", "smtp.fastmail.com", now - 2 * H, "535 Authentication failed: app password revoked", 390), SyncStatus(lastSyncAt = now - 26 * H, inProgress = true, progress = com.auramail.app.data.SyncProgress(640, 1000, "Archive"), messagesStored = 2104, folderCount = 3)),
             ))
         },
         "/api/accounts/presets" to {
@@ -119,15 +139,101 @@ object FakeServer {
         "/api/users" to {
             AppJson.encodeToString(listOf(me, User("u2", "Sam Rivera", "sam@studio.dev", "user", false, now - 50 * 24 * H, now - 30 * H), User("u3", "Guest Tester", "guest@studio.dev", "user", true, now - 10 * 24 * H, null)))
         },
-        "/api/ai/status" to { AppJson.encodeToString(AIStatus("local", true, "aura-local-1", false, emptyList(), 128, null)) },
+        "/api/ai/status" to { AppJson.encodeToString(AIStatus("local", true, "aura-local-1", false, emptyList(), 128, null, gemma, com.auramail.app.data.AuraStats(2, 3, 412, 980))) },
+        "/api/ai/aura" to { AppJson.encodeToString(auraMemory) },
         "/api/dashboard/overview" to { DashboardFixture.json(now) },
+        "/api/notifications" to {
+            AppJson.encodeToString(listOf(
+                com.auramail.app.data.AppNotification("n1", "new_mail", "Maya Chen", "Q3 roadmap review — notes and next steps\nThanks everyone for joining.", "1", "t1", "a1", createdAt = now - 60_000),
+                com.auramail.app.data.AppNotification("n3", "calendar", "Event found: Q3 launch review", "From “Q3 roadmap review” — Maya Chen", "1", "t1", "a1", com.auramail.app.data.CalendarEventDraft("Q3 launch review", "2026-09-24T15:00:00+02:00", "2026-09-24T16:00:00+02:00", false, "Room 4B · Berlin office"), createdAt = now - 20 * 60_000),
+                com.auramail.app.data.AppNotification("n2", "send_failed", "Couldn’t send “Invoice #42”", "SMTP said: mailbox unavailable", null, null, "a2", createdAt = now - 3 * H),
+                com.auramail.app.data.AppNotification("n4", "system", "Sync finished for jaineel@studio.dev", "2,104 messages in 3 folders.", isRead = true, createdAt = now - 26 * H),
+            ))
+        },
+        "/api/contacts" to {
+            val c = { id: String, email: String, name: String, sent: Int, recv: Int, first: Long, last: Long, fav: Boolean, accts: List<String>, notes: String, src: String ->
+                com.auramail.app.data.Contact(id, email, name, email.substringAfter('@'), email.substringAfterLast('.'), sent, recv, now - first, now - last, fav, accts, notes, src)
+            }
+            AppJson.encodeToString(com.auramail.app.data.ContactsResponse(
+                listOf(
+                    c("c1", "maya@acme.co", "Maya Chen", 12, 40, 300 * 24 * H, 20 * 60_000, true, listOf("a1"), "Product lead at Acme. Prefers calls on Tuesdays.", "auto"),
+                    c("c2", "sam@studio.dev", "Sam Rivera", 31, 28, 120 * 24 * H, 26 * H, true, listOf("a2"), "", "auto"),
+                    c("c3", "priya@gmail.com", "Priya Nair", 6, 9, 90 * 24 * H, 80 * H, false, listOf("a1"), "", "auto"),
+                    c("c4", "leo@acme.co", "Leo Park", 3, 11, 60 * 24 * H, 3 * H, false, listOf("a1"), "", "auto"),
+                    c("c5", "books@accountant.example", "Hartmann Accounting", 14, 2, 400 * 24 * H, 2 * H, false, listOf("a1", "a2"), "Send receipts monthly.", "manual"),
+                    c("c6", "receipts@stripe.com", "Stripe", 0, 22, 500 * 24 * H, 2 * H, false, listOf("a2"), "", "auto"),
+                ),
+                listOf(com.auramail.app.data.Facet(domain = "acme.co", count = 2), com.auramail.app.data.Facet(domain = "studio.dev", count = 1), com.auramail.app.data.Facet(domain = "gmail.com", count = 1)),
+                listOf(com.auramail.app.data.Facet(tld = "co", count = 2), com.auramail.app.data.Facet(tld = "dev", count = 1), com.auramail.app.data.Facet(tld = "com", count = 2), com.auramail.app.data.Facet(tld = "example", count = 1)),
+                6,
+            ))
+        },
+        "/api/search" to {
+            AppJson.encodeToString(com.auramail.app.data.SearchResponse(threads.map { it.latest }.take(4), 37, "cursor-2", 18.4))
+        },
+        "/api/ai/conversations" to {
+            AppJson.encodeToString(listOf(
+                com.auramail.app.data.AskConversation("c1", "When is the Lisbon flight?", listOf(com.auramail.app.data.AskMessage("user", "When is the Lisbon flight?", createdAt = now - H)), now - H),
+                com.auramail.app.data.AskConversation("c2", "Invoices from Stripe this month", emptyList(), now - 30 * H),
+            ))
+        },
+        "/api/ai/conversations/c1" to {
+            val ref = com.auramail.app.data.AskReference("3", "t3", "a1", "Your flight to Lisbon is confirmed", Address("Lufthansa", "online@booking.lufthansa.com"), now - 5 * H, "Booking reference K7Q2MX · Frankfurt → Lisbon · Thu 25 Sep, 09:40")
+            AppJson.encodeToString(com.auramail.app.data.AskConversation("c1", "When is the Lisbon flight?", listOf(
+                com.auramail.app.data.AskMessage("user", "When is the Lisbon flight?", createdAt = now - H),
+                com.auramail.app.data.AskMessage(
+                    "assistant",
+                    "### Your Lisbon flight\n\nYour flight is on **Thursday 25 September** at **09:40** from Frankfurt.\n\n- Booking reference: `K7Q2MX`\n- Route: Frankfurt → Lisbon\n- Airline: Lufthansa\n\nManage it at https://www.lufthansa.com.",
+                    listOf(ref), now - H + 4_000,
+                ),
+            ), now - H))
+        },
+        "/api/ai/suggestions" to {
+            AppJson.encodeToString(com.auramail.app.data.AISuggestionsResponse(listOf(
+                com.auramail.app.data.ReplySuggestion("s1", "Thanks, looks great!", "Thanks, Maya — looks great. See you Thursday.", "learned"),
+                com.auramail.app.data.ReplySuggestion("s2", "I’ll review the slides", "Thanks! I’ll review the slides and send notes by Friday.", "ai"),
+                com.auramail.app.data.ReplySuggestion("s3", "Can we move it?", "Could we move the review to next week?", "quick"),
+            )))
+        },
+        "/api/ai/summarize" to {
+            AppJson.encodeToString(com.auramail.app.data.AISummary("Maya shared the Q3 roadmap slides and a summary of the launch window agreed in the review.", listOf("Launch moves to Oct 14", "Leo owns the migration plan"), listOf("Review the slides", "Send feedback by Friday")))
+        },
+        "/api/ai/extract-event" to {
+            AppJson.encodeToString(com.auramail.app.data.ExtractEventResponse(com.auramail.app.data.CalendarEventDraft("Q3 launch review", "2026-09-24T15:00:00+02:00", "2026-09-24T16:00:00+02:00", false, "Room 4B · Berlin office")))
+        },
+        "/api/drafts" to {
+            AppJson.encodeToString(listOf(com.auramail.app.data.Draft("d1", "a1", com.auramail.app.data.DraftRequest("a1", listOf(com.auramail.app.data.Address("Priya Nair", "priya@gmail.com")), subject = "Re: Dinner on Saturday?", html = "<p>Saturday works! How about 7?</p>"), now - 20 * 60_000)))
+        },
+        "/api/send/outbox" to {
+            AppJson.encodeToString(listOf(
+                com.auramail.app.data.OutboxItem("o1", "a1", "queued", now + 8_000, "Re: Q3 roadmap review", listOf(com.auramail.app.data.Address("Maya Chen", "maya@acme.co")), createdAt = now - 2_000),
+                com.auramail.app.data.OutboxItem("o2", "a2", "failed", now - 3 * H, "Invoice #42", listOf(com.auramail.app.data.Address("", "billing@example.com")), "550 5.1.1 Mailbox unavailable", now - 3 * H),
+                com.auramail.app.data.OutboxItem("o3", "a1", "sent", now - 5 * H, "Dinner on Saturday?", listOf(com.auramail.app.data.Address("Priya Nair", "priya@gmail.com")), createdAt = now - 5 * H),
+            ))
+        },
+        "/api/filters/diverts" to {
+            AppJson.encodeToString(listOf(
+                com.auramail.app.data.DivertLogEntry("v1", "r4", "Forward invoices to accountant", "m9", "t2", "a2", com.auramail.app.data.Address("Stripe", "receipts@stripe.com"), "Your receipt from Linear #2291-4410", "books@accountant.example", "sent", null, now - 2 * H, now - 2 * H + 4_000),
+                com.auramail.app.data.DivertLogEntry("v2", "r4", "Forward invoices to accountant", null, null, "a2", com.auramail.app.data.Address("AWS", "billing@aws.example"), "Invoice for August", "books@accountant.example", "failed", "SMTP: 421 Try again later", now - 26 * H, null),
+                com.auramail.app.data.DivertLogEntry("v3", "r4", "Forward invoices to accountant", "m7", "t7", "a2", com.auramail.app.data.Address("Figma", "billing@figma.com"), "Receipt #88120", "books@accountant.example", "skipped", "Loop protection: the message came from a forwarding address", now - 50 * H, null),
+            ))
+        },
+        "/api/push/fcm/status" to { AppJson.encodeToString(com.auramail.app.data.FcmStatus(true, 2, "auramail-demo", "settings")) },
+        "/api/contacts/autocomplete" to { AppJson.encodeToString(listOf(com.auramail.app.data.Contact("c1", "maya@acme.co", "Maya Chen", sentCount = 12, receivedCount = 40))) },
+        "/api/auth/sessions" to {
+            AppJson.encodeToString(listOf(
+                com.auramail.app.data.DeviceSession("a1b2c3d4e5f6a1b2c3d4e5f6", "AuraMail for Android", now - 20 * 24 * H, now - 60_000, true),
+                com.auramail.app.data.DeviceSession("b1b2c3d4e5f6a1b2c3d4e5f6", "Safari on macOS", now - 40 * 24 * H, now - 3 * H, false),
+                com.auramail.app.data.DeviceSession("c1b2c3d4e5f6a1b2c3d4e5f6", "Chrome on Windows", now - 90 * 24 * H, now - 12 * 24 * H, false),
+            ))
+        },
     )
 
     fun thread(id: String): String = AppJson.encodeToString(
         ThreadDetail(id, "Q3 roadmap review — notes and next steps", listOf(
             MessageDetail("m1", "a1", "f1", id, "Q3 roadmap review", Address("Maya Chen", "maya@acme.co"), listOf(Address("Jaineel", "jaineel@gmail.com")), date = now - 26 * H, snippet = "Kicking off the review…", html = "<p>Kicking off the review.</p>"),
             MessageDetail("m2", "a1", "f1", id, "Q3 roadmap review", Address("Leo Park", "leo@acme.co"), listOf(Address("Jaineel", "jaineel@gmail.com")), date = now - 3 * H, snippet = "Looks good to me.", html = "<p>Looks good to me.</p>"),
-            MessageDetail("m3", "a1", "f1", id, "Q3 roadmap review", Address("Maya Chen", "maya@acme.co"), listOf(Address("Jaineel", "jaineel@gmail.com")), date = now - 20 * 60_000, seen = false, snippet = "Thanks everyone…", html = "<p>Thanks everyone for joining.</p>", attachments = listOf(AttachmentMeta("att1", "Q3-roadmap.pdf", "application/pdf", 482_000))),
+            MessageDetail("m3", "a1", "f1", id, "Q3 roadmap review", Address("Maya Chen", "maya@acme.co"), listOf(Address("Jaineel", "jaineel@gmail.com")), date = now - 20 * 60_000, seen = false, snippet = "Thanks everyone…", isFollowUp = true, html = "<p>Thanks everyone for joining.</p><div class=\"gmail_quote\">On Tue, Leo wrote:<blockquote>Looks good to me.</blockquote></div>", attachments = listOf(AttachmentMeta("att1", "Q3-roadmap.pdf", "application/pdf", 482_000))),
         )),
     )
 

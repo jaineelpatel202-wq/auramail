@@ -1,4 +1,4 @@
-export type ProviderId = 'local' | 'ollama' | 'openai_compatible';
+export type ProviderId = 'local' | 'gemma' | 'ollama' | 'openai_compatible';
 
 export interface ChatTurn {
   role: 'user' | 'assistant';

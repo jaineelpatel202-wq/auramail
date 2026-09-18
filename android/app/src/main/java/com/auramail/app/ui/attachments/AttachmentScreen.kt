@@ -21,6 +21,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CloudUpload
+import com.auramail.app.data.integrations
+import com.auramail.app.data.saveToCloud
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -120,8 +123,11 @@ fun AttachmentScreen(vm: MainViewModel, route: Route.Attachment) {
 
     val c = Aura.colors
     val p = preview
+    var cloudSheet by remember { mutableStateOf(false) }
+    if (cloudSheet) SaveToCloudSheet(vm, route) { cloudSheet = false }
     Column(Modifier.fillMaxSize()) {
         GlassTopBar(route.meta.filename, subtitle = fileSize(route.meta.size), onNav = { vm.back() }) {
+            GlassIconButton(Icons.Outlined.CloudUpload, "Save to cloud", { cloudSheet = true })
             GlassIconButton(Icons.AutoMirrored.Outlined.OpenInNew, "Open with another app", { openWith() })
         }
         Box(Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 12.dp).navigationBarsPadding().glass(corner = 22.dp)) {
@@ -150,6 +156,44 @@ fun AttachmentScreen(vm: MainViewModel, route: Route.Attachment) {
                     actionLabel = "Open with another app", onAction = { openWith() },
                 )
             }
+        }
+    }
+}
+
+/** POST /cloud/save-attachment to one of the connected providers (the file goes server → cloud, not via the phone). */
+@Composable
+private fun SaveToCloudSheet(vm: MainViewModel, route: Route.Attachment, onClose: () -> Unit) {
+    val state = com.auramail.app.ui.design.rememberLoaded { vm.api.integrations() }
+    var busy by remember { mutableStateOf<String?>(null) }
+    val ctx = LocalContext.current
+    com.auramail.app.ui.design.GlassSheet(onClose, "Save to cloud") {
+        val s = state.data
+        if (s == null) {
+            com.auramail.app.ui.design.LoadingState()
+            return@GlassSheet
+        }
+        val providers = listOfNotNull(
+            if (s.google.connected) "google_drive" to "Google Drive" else null,
+            if (s.microsoft.connected) "onedrive" to "OneDrive" else null,
+            if (s.dropbox.connected) "dropbox" to "Dropbox" else null,
+        )
+        if (providers.isEmpty()) Text("Connect Google, Microsoft or Dropbox in Settings → Calendar & cloud to save attachments there.", style = MaterialTheme.typography.bodyMedium, color = Aura.colors.text2)
+        providers.forEach { (id, label) ->
+            com.auramail.app.ui.design.AuraButton("Save “${route.meta.filename}” to $label", {
+                busy = id
+                vm.launch("Couldn’t save to $label") {
+                    try {
+                        val r = vm.api.saveToCloud(id, route.messageId, route.meta.id)
+                        val url = r.url
+                        if (url != null) vm.toastAction("Saved to $label", "Open") {
+                            runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                        } else vm.toast("Saved to $label")
+                        onClose()
+                    } finally {
+                        busy = null
+                    }
+                }
+            }, Modifier.fillMaxWidth(), kind = com.auramail.app.ui.design.ButtonKind.Secondary, loading = busy == id)
         }
     }
 }

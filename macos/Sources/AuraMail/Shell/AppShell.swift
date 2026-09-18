@@ -17,7 +17,10 @@ struct MainView: View {
                     switch model.area {
                     case .mail: MailArea()
                     case .dashboard: DashboardView()
-                    default: AreaPlaceholder(area: model.area).glass(20)
+                    case .ask: AskView()
+                    case .contacts: ContactsView()
+                    case .notifications: NotificationsView()
+                    case .status: StatusView()
                     }
                 }
                 .transition(.opacity)
@@ -82,7 +85,10 @@ struct AppSidebar: View {
                 Text(a.title).auraFont(13.5, on ? .semibold : .medium).foregroundStyle(.ink)
                 Spacer(minLength: 4)
                 if a == .mail, inboxUnread > 0 { CountBadge(count: inboxUnread, strong: true) }
-                if a != .mail && a != .dashboard { Text("Soon").auraFont(10.5, .semibold).foregroundStyle(.ink3) }
+                if a == .notifications, model.unreadNotifications > 0 { CountBadge(count: model.unreadNotifications, strong: true) }
+                if a == .status, model.statuses.contains(where: { $0.imap.state == "error" || $0.smtp.state == "error" }) {
+                    Circle().fill(Color.danger).frame(width: 8, height: 8).help("An account needs attention")
+                }
             }
             .padding(.horizontal, 6).frame(height: 34)
             .background(on ? Color.washActive : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -102,6 +108,10 @@ struct AppSidebar: View {
         if favs.isEmpty {
             Text("Pin folders and labels here from their right-click menu.").auraFont(12).foregroundStyle(.ink3).padding(.horizontal, 8).padding(.vertical, 4)
         }
+        let pendingOut = model.outboxItems.filter { $0.status == "queued" || $0.status == "sending" || $0.status == "failed" }
+        NavRow(title: "Outbox", symbol: "tray.and.arrow.up", count: pendingOut.count, strong: pendingOut.contains { $0.status == "failed" },
+               selected: model.mailbox == .outbox) { open(.outbox) }
+            .help("Mail waiting to send, sending, or failed")
 
         SidebarHeader(title: "Labels") {
             Button { labelEditor = .init(label: nil) } label: { Image(systemName: "plus").auraFont(11.5, .bold).foregroundStyle(.ink2) }
@@ -317,30 +327,5 @@ struct NavRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(HoverRowStyle(selected: selected))
-    }
-}
-
-/* ───────── Placeholder areas ───────── */
-
-struct AreaPlaceholder: View {
-    let area: AppArea
-    @Environment(\.aura) private var t
-
-    var body: some View {
-        VStack(spacing: 18) {
-            ZStack {
-                Circle().fill(t.accentSoft).frame(width: 108, height: 108)
-                Circle().fill(t.accentSoft).frame(width: 78, height: 78)
-                Image(systemName: area.symbol).font(.system(size: 34, weight: .semibold)).foregroundStyle(t.accentText)
-            }
-            VStack(spacing: 8) {
-                Text(area.title).auraFont(26, .bold).foregroundStyle(.ink)
-                Text(area.blurb).auraFont(14).foregroundStyle(.ink2).multilineTextAlignment(.center).frame(maxWidth: 440)
-            }
-            Pill(text: "Coming in the next update", tone: .accent, symbol: "sparkles")
-                .scaleEffect(1.1)
-        }
-        .padding(40)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

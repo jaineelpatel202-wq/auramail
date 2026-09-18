@@ -6,12 +6,15 @@ enum Mailbox: Hashable {
     case unified(String)
     case folder(String)
     case label(String)
+    /// Outgoing mail waiting, sending or failed (GET /send/outbox) — not a server mailbox.
+    case outbox
 
     var query: [String: String?] {
         switch self {
         case .unified(let box): return ["view": "unified", "mailbox": box]
         case .folder(let id): return ["view": "folder", "folderId": id]
         case .label(let id): return ["view": "label", "labelId": id]
+        case .outbox: return [:]
         }
     }
 }
@@ -24,12 +27,55 @@ struct ComposeDraft: Identifiable, Hashable {
     var cc: [Address] = []
     var bcc: [Address] = []
     var subject = ""
+    /// Plain-text starting body (mailto:)
     var body = ""
+    /// Quoted original for replies / forwards (goes below the signature)
     var quotedHtml: String?
     var relatedMessageId: String?
     var forwardFrom: String?
     var forwardAttachments: [AttachmentMeta] = []
+    /// A complete body to restore as-is (cancelled send, saved or IMAP draft) — no signature or quote is added.
     var rawHtml: String?
+    /// Body to start with above the signature (e.g. a smart-reply suggestion)
+    var initialHtml: String?
+    /// Attachments restored from a draft / cancelled send
+    var restoredAttachments: [AttachmentRef] = []
+    var draftId: String?
+    var replacesMessageId: String?
+    var encrypt: Bool?
+    var sign: Bool?
+    /// Opens the AI panel (and generates right away when non-empty)
+    var aiInstruction: String?
+
+    init(mode: String = "new", accountId: String? = nil, to: [Address] = [], cc: [Address] = [], bcc: [Address] = [], subject: String = "", body: String = "",
+         quotedHtml: String? = nil, relatedMessageId: String? = nil, forwardFrom: String? = nil, forwardAttachments: [AttachmentMeta] = [], rawHtml: String? = nil) {
+        self.mode = mode; self.accountId = accountId; self.to = to; self.cc = cc; self.bcc = bcc; self.subject = subject; self.body = body
+        self.quotedHtml = quotedHtml; self.relatedMessageId = relatedMessageId; self.forwardFrom = forwardFrom; self.forwardAttachments = forwardAttachments; self.rawHtml = rawHtml
+    }
+
+    /// Reopen a send that was cancelled during its undo window.
+    init(sendRequest r: SendRequest) {
+        self.init(mode: r.mode, accountId: r.accountId, to: r.to, cc: r.cc, bcc: r.bcc, subject: r.subject, relatedMessageId: r.relatedMessageId, rawHtml: r.html)
+        restoredAttachments = r.attachments; encrypt = r.encrypt; sign = r.sign; draftId = r.draftId; replacesMessageId = r.replacesMessageId
+    }
+
+    /// Continue a draft saved in AuraMail.
+    init(serverDraft d: ServerDraft) {
+        let r = d.request
+        self.init(mode: r.mode ?? "new", accountId: r.accountId ?? d.accountId, to: r.to ?? [], cc: r.cc ?? [], bcc: r.bcc ?? [], subject: r.subject ?? "",
+                  relatedMessageId: r.relatedMessageId, rawHtml: r.html ?? "")
+        restoredAttachments = r.attachments ?? []; encrypt = r.encrypt; sign = r.sign; draftId = d.id
+    }
+
+    /// Continue an IMAP draft from the Drafts folder: sending replaces it.
+    init(imapDraft m: MessageDetail) {
+        let html = m.html ?? (m.text.map { "<p>" + EmailHTML.escape($0).replacingOccurrences(of: "\n", with: "<br>") + "</p>" } ?? "")
+        self.init(mode: "new", accountId: m.accountId, to: m.to, cc: m.cc, bcc: m.bcc, subject: m.subject, rawHtml: html)
+        replacesMessageId = m.id
+        restoredAttachments = m.attachments
+            .filter { !$0.inline || ($0.contentId.map { html.contains($0.trimmingCharacters(in: CharacterSet(charactersIn: "<>"))) } ?? false) }
+            .map { .forward(messageId: m.id, attachmentId: $0.id) }
+    }
 }
 
 struct Toast: Identifiable, Equatable {
@@ -66,16 +112,6 @@ enum AppArea: String, CaseIterable, Identifiable {
         case .status: return "waveform.path.ecg"
         }
     }
-    var blurb: String {
-        switch self {
-        case .mail: return ""
-        case .ask: return "Ask questions about your mail in plain language and get answers with links to the emails they came from."
-        case .dashboard: return "Weekly totals, busiest senders, a sender-by-day heatmap and breakdowns by account, category and domain."
-        case .contacts: return "Everyone you email, with domain filters, favourites, notes and quick compose."
-        case .notifications: return "Your notification history, calendar suggestions and alerts in one place."
-        case .status: return "Live IMAP and SMTP health, latency and sync progress for every linked account."
-        }
-    }
 }
 
 enum SaveState: Equatable { case idle, saving, saved, failed }
@@ -107,6 +143,32 @@ final class AppModel {
 
     var searchText = ""
     var searchResults: [MessageSummary]?
+    /// Advanced search (scope, from, attachments, unread, dates, category) — applied with the search text.
+    var searchFilters = SearchFilters()
+    var showAdvancedSearch = false
+    var searchTotal: Int?
+    var searchTookMs: Double?
+    var searchCursor: String?
+    var searching = false
+    /// Recent searches for this session only (never written to disk).
+    var recentSearches: [String] = []
+
+    /// Notifications centre (GET /notifications), kept live from SSE `notification:new`.
+    var notificationItems: [AppNotification] = []
+    var unreadNotifications: Int { notificationItems.filter { !$0.isRead }.count }
+
+    /// Category filter for the list (primary, work, …); nil = all.
+    var category: String?
+    /// Multi-selection (⌘/⇧-click); empty = none. The open conversation is `selectedThread`.
+    var checked = Set<String>()
+    @ObservationIgnored var checkAnchor: String?
+    var outboxItems: [OutboxItem] = []
+    /// Drafts saved in AuraMail (autosaved while composing); shown at the top of Drafts.
+    var serverDrafts: [ServerDraft] = []
+    var integrations: IntegrationsState?
+    /// Bumped by the “/” shortcut to focus the list's search field; set by “l” to open the label picker.
+    var searchFocusToken = 0
+    var labelPickerOpen = false
 
     var compose: ComposeDraft?
     var toast: Toast?
@@ -126,6 +188,17 @@ final class AppModel {
     var lockMinutes = UserDefaults.standard.object(forKey: "appLockMinutes") as? Int ?? 5 {
         didSet { UserDefaults.standard.set(lockMinutes, forKey: "appLockMinutes") }
     }
+    /// Keep AuraMail running (menu bar + notifications) after its last window closes. Per-Mac, default on.
+    var keepRunning = UserDefaults.standard.object(forKey: "keepRunning") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(keepRunning, forKey: "keepRunning") }
+    }
+    /// Opens (or brings back) the main window; set by a view that has the openWindow action.
+    @ObservationIgnored var openMainWindow: (() -> Void)?
+    func showMainWindow() {
+        if let w = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("main") == true && $0.isVisible }) { w.makeKeyAndOrderFront(nil) }
+        else { openMainWindow?() }
+    }
+
     @ObservationIgnored private var lastActivity = Date()
     @ObservationIgnored private var activityMonitor: Any?
     var statuses: [AccountStatus] = []
@@ -157,8 +230,10 @@ final class AppModel {
         }
         boot()
         startLockWatch()
+        SystemNotifications.shared.configure(self)
         #if DEBUG
         DebugSnapshots.start(self)
+        DebugSelfTest.start(self)
         #endif
     }
 
@@ -226,6 +301,9 @@ final class AppModel {
         reloadLabels()
         reloadSignatures()
         reloadStatuses()
+        loadIntegrations()
+        loadOutbox()
+        loadNotifications()
     }
 
     func reloadAccounts() { Task { if let a = try? await api.accounts() { setAccounts(a) } } }
@@ -253,9 +331,60 @@ final class AppModel {
         guard box != mailbox || threads.isEmpty else { return }
         mailbox = box
         threads = []
+        checked = []
         selectedThread = nil
         reloadList()
     }
+
+    func setCategory(_ c: String?) {
+        guard c != category else { return }
+        category = c
+        threads = []
+        checked = []
+        reloadList()
+    }
+
+    /// Trash and Junk offer "Delete forever" instead of "Move to Trash".
+    var inTrashOrJunk: Bool {
+        switch mailbox {
+        case .unified(let b): return b == "trash" || b == "junk"
+        case .folder(let id): return ["trash", "junk"].contains(folder(id)?.specialUse ?? "")
+        default: return false
+        }
+    }
+
+    var inDrafts: Bool {
+        switch mailbox {
+        case .unified(let b): return b == "drafts"
+        case .folder(let id): return folder(id)?.specialUse == "drafts"
+        default: return false
+        }
+    }
+
+    /* Selection */
+
+    func click(_ id: String, command: Bool, shift: Bool) {
+        if shift, let anchor = checkAnchor ?? selectedThread, let a = threads.firstIndex(where: { $0.threadId == anchor }), let b = threads.firstIndex(where: { $0.threadId == id }) {
+            let range = threads[min(a, b)...max(a, b)].map(\.threadId)
+            checked.formUnion(range)
+            if let s = selectedThread { checked.insert(s) }
+        } else if command {
+            if checked.isEmpty, let s = selectedThread, s != id { checked.insert(s) }
+            if checked.contains(id) { checked.remove(id) } else { checked.insert(id) }
+            checkAnchor = id
+        } else {
+            checked = []
+            checkAnchor = id
+            selectedThread = id
+        }
+    }
+
+    /// Targets for an action: the multi-selection, else the open conversation.
+    var targets: [String] { checked.isEmpty ? (selectedThread.map { [$0] } ?? []) : threads.map(\.threadId).filter { checked.contains($0) } }
+
+    func loadOutbox() { Task { if let o = try? await api.outbox() { outboxItems = o.sorted { $0.createdAt > $1.createdAt } } } }
+    func loadServerDrafts() { Task { if let d = try? await api.drafts() { serverDrafts = d.sorted { $0.updatedAt > $1.updatedAt } } } }
+    func loadIntegrations() { Task { integrations = try? await api.integrations() } }
 
     func toggleUnreadOnly() {
         unreadOnly.toggle()
@@ -264,10 +393,12 @@ final class AppModel {
     }
 
     private func query(_ cursor: String?) -> [String: String?] {
-        mailbox.query.merging(["threaded": "true", "limit": "50", "cursor": cursor, "unreadOnly": unreadOnly ? "true" : nil]) { $1 }
+        mailbox.query.merging(["threaded": "true", "limit": "50", "cursor": cursor, "unreadOnly": unreadOnly ? "true" : nil, "category": category]) { $1 }
     }
 
     func reloadList() {
+        if mailbox == .outbox { loadOutbox(); return }
+        if inDrafts { loadServerDrafts() }
         listTask?.cancel()
         listLoading = true
         listError = nil
@@ -286,6 +417,8 @@ final class AppModel {
     }
 
     func refresh() {
+        if mailbox == .outbox { loadOutbox(); return }
+        if inDrafts { loadServerDrafts() }
         Task {
             if let page = try? await api.threads(query(nil)) {
                 threads = page.items
@@ -316,11 +449,14 @@ final class AppModel {
 
     /* ───────────── Actions ───────────── */
 
-    func act(_ ids: [String], _ action: String, folderId: String? = nil, labelId: String? = nil) {
+    func act(_ ids: [String], _ action: String, folderId: String? = nil, labelId: String? = nil, category: String? = nil) {
+        guard !ids.isEmpty else { return }
         let before = threads
         let removes: Set = ["archive", "trash", "delete", "spam", "not_spam", "move"]
-        if removes.contains(action) {
+        let categoryChangeHides = action == "categorize" && self.category != nil && category != self.category
+        if removes.contains(action) || categoryChangeHides {
             threads.removeAll { ids.contains($0.threadId) }
+            checked.subtract(ids)
             if let s = selectedThread, ids.contains(s) { selectedThread = nil }
         } else {
             threads = threads.map { t in
@@ -338,10 +474,12 @@ final class AppModel {
         }
         Task {
             do {
-                try await api.act(ActionRequest(action: action, threadIds: ids, folderId: folderId, labelId: labelId))
-                let msg = ["archive": "Archived", "trash": "Moved to Trash", "delete": "Deleted permanently", "spam": "Marked as junk",
-                           "not_spam": "Moved to Inbox", "move": "Moved", "label": "Label added", "unlabel": "Label removed"][action]
-                if let msg { show(msg) }
+                try await api.act(ActionRequest(action: action, threadIds: ids, folderId: folderId, labelId: labelId, category: category))
+                let n = ids.count > 1 ? "\(ids.count) conversations " : ""
+                let msg = ["archive": "archived", "trash": "moved to Trash", "delete": "deleted permanently", "spam": "marked as junk",
+                           "not_spam": "moved to Inbox", "move": "moved", "label": "labelled", "unlabel": "label removed",
+                           "categorize": "recategorized"][action]
+                if let msg { show(n.isEmpty ? msg.prefix(1).uppercased() + msg.dropFirst() : n + msg) }
                 if !removes.contains(action) { threadReload += 1 }
                 refresh()
             } catch {
@@ -404,18 +542,44 @@ final class AppModel {
     func runSearch() {
         searchTask?.cancel()
         let q = searchText.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { searchResults = nil; return }
+        guard !q.isEmpty || searchFilters.isActive else { searchResults = nil; searchTotal = nil; return }
+        searching = true
         searchTask = Task {
             try? await Task.sleep(for: .milliseconds(300))
             if Task.isCancelled { return }
+            defer { if !Task.isCancelled { searching = false } }
             do {
-                let r = try await api.search(["q": q, "scope": "all", "limit": "80"])
-                if !Task.isCancelled { searchResults = r.items }
+                let r = try await api.search(searchFilters.query(q, cursor: nil))
+                if Task.isCancelled { return }
+                searchResults = r.items
+                searchTotal = r.total
+                searchTookMs = r.tookMs
+                searchCursor = r.nextCursor
+                if !q.isEmpty { recentSearches = ([q] + recentSearches.filter { $0 != q }).prefix(6).map { $0 } }
             } catch {
                 if !Task.isCancelled { show(error.localizedDescription) }
             }
         }
     }
+
+    func loadMoreSearch() {
+        guard let cursor = searchCursor, !searching else { return }
+        searching = true
+        let q = searchText.trimmingCharacters(in: .whitespaces)
+        Task {
+            defer { searching = false }
+            if let r = try? await api.search(searchFilters.query(q, cursor: cursor)) {
+                let seen = Set((searchResults ?? []).map(\.id))
+                searchResults = (searchResults ?? []) + r.items.filter { !seen.contains($0.id) }
+                searchCursor = r.nextCursor
+            }
+        }
+    }
+
+    /// Whether search results should replace the list.
+    var searchActive: Bool { searchResults != nil && (!searchText.trimmingCharacters(in: .whitespaces).isEmpty || searchFilters.isActive) }
+
+    func loadNotifications() { Task { if let n = try? await api.notifications() { notificationItems = n } } }
 
     /* ───────────── Sending ───────────── */
 
@@ -438,8 +602,7 @@ final class AppModel {
             do {
                 let r = try await api.cancelSend(id)
                 if r.ok, let req = r.request {
-                    compose = ComposeDraft(mode: req.mode, accountId: req.accountId, to: req.to, cc: req.cc, bcc: req.bcc,
-                                           subject: req.subject, relatedMessageId: req.relatedMessageId, rawHtml: req.html)
+                    compose = ComposeDraft(sendRequest: req)
                     show("Sending cancelled")
                 } else {
                     show(r.reason ?? "Too late — the email was already sent")
@@ -511,6 +674,7 @@ final class AppModel {
 
     var mailboxTitle: String {
         switch mailbox {
+        case .outbox: return "Outbox"
         case .unified(let b): return Self.unified.first { $0.0 == b }?.1 ?? b
         case .folder(let id): return folder(id)?.name ?? "Folder"
         case .label(let id): return label(id)?.name ?? "Label"
@@ -552,6 +716,17 @@ final class AppModel {
         case "folders:updated": reloadFolders()
         case "accounts:updated": reloadAccounts(); reloadStatuses()
         case "labels:updated": reloadLabels()
+        case "outbox:updated":
+            if let item = e.item {
+                if let i = outboxItems.firstIndex(where: { $0.id == item.id }) { outboxItems[i] = item } else { outboxItems.insert(item, at: 0) }
+                if item.status == "failed" { show("Couldn’t send “\(item.subject)”", action: "Outbox") { [weak self] in self?.area = .mail; self?.open(.outbox) } }
+            }
+        case "notification:new":
+            if let n = e.notification {
+                notificationItems.removeAll { $0.id == n.id }
+                notificationItems.insert(n, at: 0)
+                SystemNotifications.shared.post(n, model: self)
+            }
         case "settings:updated": if let s = e.settings, saveState != .saving { settings = s }
         case "status:updated":
             if let st = e.status {

@@ -282,6 +282,7 @@ fun FilterEditorScreen(vm: MainViewModel, existing: MailFilter?, seedAccountId: 
                                 AuraTextField(a.to.orEmpty(), { v -> set(d.copy(actions = d.actions.mapIndexed { j, x -> if (j == i) x.copy(to = v) else x })) },
                                     label = "Forward to", placeholder = "someone@example.com", keyboardType = androidx.compose.ui.text.input.KeyboardType.Email)
                                 Text("Every matching new inbox arrival is forwarded immediately from the account it arrived in — there’s no undo. Run on existing mail never forwards.", style = MaterialTheme.typography.bodySmall, color = c.text2)
+                                if (existing != null) AuraButton("View divert log", { vm.navigate(com.auramail.app.ui.Route.DivertLog(existing.id, existing.name)) }, kind = ButtonKind.Ghost, small = true)
                             }
                             "categorize" -> SelectField(MAIL_CATEGORIES, a.category ?: "work", { cat -> set(d.copy(actions = d.actions.mapIndexed { j, x -> if (j == i) x.copy(category = cat) else x })) }, label = "Category")
                             "mark_spam" -> Text("Moves to Junk and trains the spam classifier", style = MaterialTheme.typography.bodyMedium, color = c.text2)

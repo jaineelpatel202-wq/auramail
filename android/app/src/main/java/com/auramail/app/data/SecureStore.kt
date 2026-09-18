@@ -93,6 +93,10 @@ class DevicePrefs(context: Context) {
         get() = prefs.getBoolean("appLock", false)
         set(v) = prefs.edit().putBoolean("appLock", v).apply()
 
+    var askedNotifications: Boolean
+        get() = prefs.getBoolean("askedNotifications", false)
+        set(v) = prefs.edit().putBoolean("askedNotifications", v).apply()
+
     /** Re-lock after the app has been in the background this long (0 = immediately). */
     var lockAfterMinutes: Int
         get() = prefs.getInt("lockAfterMinutes", 5)

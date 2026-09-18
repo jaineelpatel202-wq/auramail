@@ -27,6 +27,7 @@ import kotlinx.coroutines.launch
 import com.auramail.app.data.AppJson
 import com.auramail.app.data.FavoriteItem
 import com.auramail.app.data.setup
+import com.auramail.app.data.notifications
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -73,8 +74,18 @@ data class ComposeDraft(
     val relatedMessageId: String? = null,
     val forwardFrom: String? = null,
     val forwardAttachments: List<AttachmentMeta> = emptyList(),
-    /** Set when the draft is the exact HTML of a cancelled send (undo). */
+    /** Set when the draft is the exact HTML of a cancelled send (undo) or a draft being continued. */
     val rawHtml: String? = null,
+    /** AuraMail draft being continued (autosave updates it; sending deletes it). */
+    val draftId: String? = null,
+    /** Mail-server draft being continued ("Continue editing"); removed from Drafts after sending. */
+    val replacesMessageId: String? = null,
+    /** Attachments carried over from a cancelled send or a saved draft (shown as "Attached file"). */
+    val carried: List<com.auramail.app.data.AttachmentRef> = emptyList(),
+    val encrypt: Boolean? = null,
+    val sign: Boolean? = null,
+    /** Open the AI panel straight away ("Draft reply with AI"). */
+    val openAi: Boolean = false,
 )
 
 /** Top-level areas of the app (drawer destinations). Mail, Dashboard and Settings are built; the rest arrive in a later update. */
@@ -98,6 +109,9 @@ sealed interface Route {
     data class Search(val query: String = "") : Route
     data class Attachment(val messageId: String, val meta: AttachmentMeta) : Route
     data object Dashboard : Route
+    data object Outbox : Route
+    /** Divert (auto-forward) log; optionally focused on one filter. */
+    data class DivertLog(val filterId: String? = null, val filterName: String? = null) : Route
     /** Placeholder for areas that are not built yet (Ask AI, Contacts, Notifications, Status). */
     data class Area(val area: AppArea) : Route
     data object Settings : Route
@@ -148,6 +162,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         lockAfterMinutes = minutes
     }
 
+    /** Whether we already asked for the notification permission (asked once, then only from Settings). */
+    var askedNotificationPermission: Boolean
+        get() = device.askedNotifications
+        set(v) { device.askedNotifications = v }
+
     fun unlock() {
         locked = false
     }
@@ -185,6 +204,72 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var unreadOnly by mutableStateOf(false)
         private set
+
+    /** Category filter for the list (primary, work, …); null = all. */
+    var category by mutableStateOf<String?>(null)
+        private set
+
+    /** Multi-select (long-press): selected thread ids. Empty = not selecting. */
+    val selected = androidx.compose.runtime.mutableStateListOf<String>()
+    val selecting: Boolean get() = selected.isNotEmpty()
+
+    fun toggleSelect(threadId: String) {
+        if (threadId in selected) selected.remove(threadId) else selected.add(threadId)
+    }
+
+    fun selectAll() {
+        selected.clear()
+        selected.addAll(threads.map { it.threadId })
+    }
+
+    fun clearSelection() = selected.clear()
+
+    fun setCategoryFilter(value: String?) {
+        if (category == value) return
+        category = value
+        threads = emptyList()
+        selected.clear()
+        reloadList()
+    }
+
+    /** Applies an action to every selected conversation, then leaves selection mode. */
+    fun bulk(action: String, folderId: String? = null, labelId: String? = null, category: String? = null) {
+        val ids = selected.toList()
+        if (ids.isEmpty()) return
+        selected.clear()
+        threadAction(ids, action, folderId, labelId, category = category)
+    }
+
+    /** Unread notifications (drawer badge); kept current by SSE `notification:new`. */
+    var unreadNotifications by mutableStateOf(0)
+        private set
+    /** Bumped on every `notification:new` so an open Notifications screen refreshes. */
+    var notificationEvents by mutableStateOf(0)
+        private set
+    /** Live account status from SSE `status:updated` / `sync:progress` (merged over the last GET /status). */
+    val liveStatus = androidx.compose.runtime.mutableStateMapOf<String, com.auramail.app.data.AccountStatus>()
+    /** Open Ask AI conversation (survives opening a referenced email and coming back). */
+    var askConversationId by mutableStateOf<String?>(null)
+    var askAccountId by mutableStateOf<String?>(null)
+
+    /** Recent searches — memory only, gone when the app closes. */
+    val recentSearches = mutableStateListOf<String>()
+
+    fun rememberSearch(q: String) {
+        val t = q.trim()
+        if (t.length < 2) return
+        recentSearches.remove(t)
+        recentSearches.add(0, t)
+        while (recentSearches.size > 8) recentSearches.removeAt(recentSearches.lastIndex)
+    }
+
+    fun reloadNotificationCount() = viewModelScope.launch {
+        runCatching { api.notifications() }.onSuccess { list -> unreadNotifications = list.count { !it.isRead } }
+    }
+
+    fun updateUnreadNotifications(n: Int) {
+        unreadNotifications = n
+    }
 
     /** Dashboard filters survive leaving the screen (e.g. opening a sender's emails and coming back). */
     var dashboardFilters by mutableStateOf<com.auramail.app.data.DashboardFilters?>(null)
@@ -254,10 +339,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         realtime.start(viewModelScope)
         loadChrome()
         reloadList()
+        pendingThread?.let { navigate(Route.Thread(it, "")); pendingThread = null }
+        // Register this phone for push (no-op without a Firebase config in the build).
+        viewModelScope.launch { com.auramail.app.push.PushRegistration.register(getApplication(), api) }
     }
 
     fun logout() {
         viewModelScope.launch {
+            // Stop push to this phone first (needs the session).
+            com.auramail.app.push.PushRegistration.unregister(getApplication(), api)
+            com.auramail.app.push.Notifier.cancelAll(getApplication())
             api.logout()
             signedOut(null)
         }
@@ -285,10 +376,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { runCatching { api.folders() }.onSuccess { folders = it } }
         viewModelScope.launch { runCatching { api.labels() }.onSuccess { labels = it } }
         viewModelScope.launch { runCatching { api.signatures() }.onSuccess { signatures = it } }
+        reloadNotificationCount()
     }
 
     /** Called when the app returns to the foreground: nothing is kept, so re-ask the server. */
     fun onForeground() {
+        inForeground = true
+        stopRealtimeJob?.cancel()
         if (phase != Phase.SignedIn) return
         if (appLock && backgroundedAt > 0 && System.currentTimeMillis() - backgroundedAt >= lockAfterMinutes * 60_000L) locked = true
         realtime.start(viewModelScope)
@@ -296,15 +390,34 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         refresh(silent = true)
     }
 
+    /** Opens a conversation from a tapped notification (after sign-in completes if needed). */
+    var pendingThread: String? = null
+        private set
+
+    fun openFromNotification(threadId: String) {
+        if (phase == Phase.SignedIn) navigate(Route.Thread(threadId, "")) else pendingThread = threadId
+    }
+
+    var inForeground = true
+        private set
+    private var stopRealtimeJob: Job? = null
+
+    /** The live connection stays up for a while in the background so new-mail alerts keep coming (no FCM needed). */
     fun onBackground() {
         backgroundedAt = System.currentTimeMillis()
-        realtime.stop()
+        inForeground = false
+        stopRealtimeJob?.cancel()
+        stopRealtimeJob = viewModelScope.launch {
+            delay(BACKGROUND_LIVE_MS)
+            realtime.stop()
+        }
     }
 
     /* ───────────── Message list ───────────── */
 
     fun open(box: Mailbox) {
         mailbox = box
+        selected.clear()
         threads = emptyList()
         total = null
         backStack.clear()
@@ -323,6 +436,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         "limit" to 40,
         "cursor" to cursor,
         "unreadOnly" to if (unreadOnly) true else null,
+        "category" to category,
     )
 
     private fun reloadList() {
@@ -385,10 +499,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val removesFromList = setOf("archive", "trash", "delete", "spam", "not_spam", "move")
 
-    fun threadAction(threadIds: List<String>, action: String, folderId: String? = null, labelId: String? = null, undoable: Boolean = true) {
+    fun threadAction(threadIds: List<String>, action: String, folderId: String? = null, labelId: String? = null, undoable: Boolean = true, category: String? = null) {
         val before = threads
         threads = when {
             action in removesFromList -> threads.filterNot { it.threadId in threadIds }
+            action == "categorize" && this.category != null && category != this.category -> threads.filterNot { it.threadId in threadIds }
             action == "read" -> threads.map { if (it.threadId in threadIds) it.copy(unreadCount = 0) else it }
             action == "unread" -> threads.map { if (it.threadId in threadIds) it.copy(unreadCount = maxOf(1, it.unreadCount)) else it }
             action == "flag" -> threads.map { if (it.threadId in threadIds) it.copy(flagged = true) else it }
@@ -397,7 +512,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             try {
-                api.act(ActionRequest(action = action, threadIds = threadIds, folderId = folderId, labelId = labelId))
+                api.act(ActionRequest(action = action, threadIds = threadIds, folderId = folderId, labelId = labelId, category = category))
                 val label = when (action) {
                     "archive" -> "Archived"
                     "trash" -> "Moved to Trash"
@@ -407,6 +522,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     "move" -> "Moved"
                     "label" -> "Label added"
                     "unlabel" -> "Label removed"
+                    "categorize" -> "Category changed"
+                    "read" -> if (threadIds.size > 1) "Marked as read" else null
+                    "unread" -> if (threadIds.size > 1) "Marked as unread" else null
                     else -> null
                 }
                 if (label != null) toast(label)
@@ -520,6 +638,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             ComposeDraft(
                                 mode = r.mode, accountId = r.accountId, to = r.to, cc = r.cc, bcc = r.bcc,
                                 subject = r.subject, relatedMessageId = r.relatedMessageId, rawHtml = r.html,
+                                draftId = r.draftId, replacesMessageId = r.replacesMessageId,
+                                carried = r.attachments,
+                                encrypt = r.encrypt, sign = r.sign,
                             ),
                         ),
                     )
@@ -595,6 +716,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             "accounts:updated" -> viewModelScope.launch { runCatching { api.accounts() }.onSuccess { accounts = it.sortedBy { a -> a.sortOrder } } }
             "labels:updated" -> viewModelScope.launch { runCatching { api.labels() }.onSuccess { labels = it } }
             "settings:updated" -> e.settings?.let { settings = it }
+            "status:updated" -> e.status?.let { liveStatus[it.accountId] = it }
+            "sync:progress" -> e.accountId?.let { id ->
+                liveStatus[id]?.let { st ->
+                    liveStatus[id] = st.copy(sync = st.sync.copy(inProgress = (e.done ?: 0) < (e.total ?: 0), progress = com.auramail.app.data.SyncProgress(e.done ?: 0, e.total ?: 0, e.folder ?: "")))
+                }
+            }
+            "notification:new" -> e.notification?.let { raw ->
+                notificationEvents++
+                reloadNotificationCount()
+                val n = runCatching { AppJson.decodeFromJsonElement(com.auramail.app.data.AppNotification.serializer(), raw) }.getOrNull() ?: return@let
+                // System alert while the app runs in the background (or when the user wants alerts even while open).
+                val wanted = settings.notifications.enabled && (!inForeground || settings.notifications.showWhileOpen && n.type == "send_failed")
+                if (wanted) com.auramail.app.push.Notifier.show(getApplication(), n, viaPush = false)
+            }
         }
     }
 
@@ -641,6 +776,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         /** Tests turn this off so constructing the ViewModel never touches the network. */
         @Volatile
         var autoBoot = true
+
+        const val BACKGROUND_LIVE_MS = 10 * 60_000L
 
         val UNIFIED = listOf(
             "inbox" to "Inbox",

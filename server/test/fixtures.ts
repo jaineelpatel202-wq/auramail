@@ -35,7 +35,7 @@ const addr = (address: string): Address => ({ name: '', address });
 
 export function addMail(
   ctx: { userId: string; accountId: string; folderId: string },
-  opts: { subject: string; from: string; to?: string[]; date: number; messageId?: string; inReplyTo?: string; outgoing?: boolean },
+  opts: { subject: string; from: string; to?: string[]; date: number; messageId?: string; inReplyTo?: string; outgoing?: boolean; text?: string },
 ) {
   const meta: StoredMeta = {
     subject: opts.subject,
@@ -67,6 +67,6 @@ export function addMail(
     category: 'primary',
     isEncrypted: false,
     meta,
-    body: { html: null, text: 'hi' },
+    body: { html: null, text: opts.text ?? 'hi' },
   });
 }

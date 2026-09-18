@@ -71,6 +71,8 @@ export function flushUserData(userId: string, scope: FlushScope) {
         run('DELETE FROM ai_cache WHERE user_id = ?', userId);
         run('DELETE FROM ai_profiles WHERE user_id = ?', userId);
         run('DELETE FROM ai_conversations WHERE user_id = ?', userId);
+        run('DELETE FROM ai_memory WHERE user_id = ?', userId);
+        run('DELETE FROM ai_vectors WHERE user_id = ?', userId);
         run('DELETE FROM spam_models WHERE user_id = ?', userId);
         run('DELETE FROM attachment_cache WHERE user_id = ?', userId);
         run('DELETE FROM uploads WHERE user_id = ?', userId);
@@ -92,6 +94,9 @@ export function flushUserData(userId: string, scope: FlushScope) {
         run('DELETE FROM attachment_cache WHERE user_id = ?', userId);
         run('UPDATE accounts SET last_sync_at = NULL WHERE user_id = ?', userId);
         run('DELETE FROM diverts WHERE user_id = ?', userId);
+        // Lessons, pending AI drafts and reply vectors quote mail; your own AuraAI notes are kept
+        run("DELETE FROM ai_memory WHERE user_id = ? AND kind != 'note'", userId);
+        run('DELETE FROM ai_vectors WHERE user_id = ?', userId);
       });
       deleteMailBlobs(userId);
       break;
@@ -101,6 +106,8 @@ export function flushUserData(userId: string, scope: FlushScope) {
         run('DELETE FROM ai_cache WHERE user_id = ?', userId);
         run('DELETE FROM ai_profiles WHERE user_id = ?', userId);
         run('DELETE FROM ai_conversations WHERE user_id = ?', userId);
+        run('DELETE FROM ai_memory WHERE user_id = ?', userId);
+        run('DELETE FROM ai_vectors WHERE user_id = ?', userId);
       });
       break;
     case 'contacts':

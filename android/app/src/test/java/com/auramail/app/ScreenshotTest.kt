@@ -68,25 +68,30 @@ abstract class ScreenshotBase {
         stack.forEach { vm.navigate(it) }
     }
 
-    /** Renders [content] in both themes; [tall] extends the viewport to capture long pages. */
+    /** Light by default; the *Dark subclasses flip this so every screen is captured in both themes. */
+    protected open val darkMode: Boolean = false
+
+    /** Renders [content]; [tall] extends the viewport to capture long pages. [dark] limits a shot to one theme. */
     protected fun shot(name: String, appearance: Appearance = Appearance(), tall: Int? = null, dark: Boolean? = null, content: @Composable () -> Unit) {
+        if (dark != null && dark != darkMode) return
         if (tall != null) RuntimeEnvironment.setQualifiers("w400dp-h${tall}dp-xhdpi")
-        val modes = if (dark == null) listOf(false, true) else listOf(dark)
-        var mode by androidx.compose.runtime.mutableStateOf(modes.first())
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            AuraTheme(appearance.copy(mode = if (mode) "dark" else "light", reduceMotion = true)) {
-                Box(Modifier.fillMaxSize()) {
-                    AuraBackdrop()
-                    content()
+            AuraTheme(appearance.copy(mode = if (darkMode) "dark" else "light", reduceMotion = true)) {
+                androidx.compose.runtime.CompositionLocalProvider(com.auramail.app.ui.design.LocalInlineSheets provides true) {
+                    Box(Modifier.fillMaxSize()) {
+                        AuraBackdrop()
+                        content()
+                    }
                 }
             }
         }
-        for (m in modes) {
-            mode = m
-            compose.mainClock.advanceTimeBy(2_000)
-            compose.waitForIdle()
-            compose.onRoot().captureRoboImage("build/outputs/roborazzi/$name-${if (m) "dark" else "light"}.png")
-        }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.waitForIdle()
+        capture(name)
+    }
+
+    protected fun capture(name: String) {
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/$name-${if (darkMode) "dark" else "light"}.png")
     }
 }

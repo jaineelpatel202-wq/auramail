@@ -1,6 +1,28 @@
 package com.auramail.app.ui.mail
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
+import androidx.compose.material.icons.automirrored.outlined.Label
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.Drafts
+import androidx.compose.material.icons.outlined.MarkEmailRead
+import androidx.compose.material.icons.outlined.MarkEmailUnread
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.SelectAll
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.auramail.app.data.deleteDraft
+import com.auramail.app.data.drafts
+import com.auramail.app.ui.dashboard.CATEGORY_LABELS
+import com.auramail.app.ui.design.AuraChip
+import com.auramail.app.ui.design.ConfirmDialog
+import com.auramail.app.ui.design.SectionHeader
+import com.auramail.app.ui.design.rememberLoaded
+import com.auramail.app.ui.theme.accent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -84,17 +106,31 @@ fun MailboxScreen(vm: MainViewModel) {
         else -> null
     }
     val unread = vm.threads.count { it.unreadCount > 0 }
+    val box = (vm.mailbox as? Mailbox.Unified)?.box ?: (vm.mailbox as? Mailbox.AccountBox)?.box ?: vm.folder((vm.mailbox as? Mailbox.FolderBox)?.folderId)?.specialUse
+    val showCategories = box == null || box == "inbox" || box == "unread" || box == "all" || box == "archive" || box == "flagged"
+    val isDrafts = box == "drafts"
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            GlassTopBar(
-                title = vm.mailboxTitle(),
-                subtitle = listOfNotNull(sub, if (unread > 0) "$unread unread" else null).joinToString(" · "),
-                nav = NavIcon.Menu,
-                onNav = LocalOpenDrawer.current,
-            ) {
-                GlassIconButton(Icons.Outlined.FilterList, if (vm.unreadOnly) "Show all" else "Show unread only", vm::toggleUnreadOnly, active = vm.unreadOnly)
-                GlassIconButton(Icons.Outlined.Search, "Search", { vm.navigate(Route.Search()) })
+            if (vm.selecting) {
+                GlassTopBar(
+                    title = "${vm.selected.size} selected",
+                    nav = NavIcon.Close,
+                    onNav = { vm.clearSelection() },
+                ) {
+                    GlassIconButton(Icons.Outlined.SelectAll, "Select all", { vm.selectAll() })
+                }
+            } else {
+                GlassTopBar(
+                    title = vm.mailboxTitle(),
+                    subtitle = listOfNotNull(sub, if (unread > 0) "$unread unread" else null).joinToString(" · "),
+                    nav = NavIcon.Menu,
+                    onNav = LocalOpenDrawer.current,
+                ) {
+                    GlassIconButton(Icons.Outlined.FilterList, if (vm.unreadOnly) "Show all" else "Show unread only", vm::toggleUnreadOnly, active = vm.unreadOnly)
+                    GlassIconButton(Icons.Outlined.Search, "Search", { vm.navigate(Route.Search()) })
+                }
             }
+            if (showCategories && !vm.selecting) CategoryChips(vm)
             PullToRefreshBox(
                 isRefreshing = vm.refreshing,
                 onRefresh = { vm.refresh() },
@@ -104,13 +140,98 @@ fun MailboxScreen(vm: MainViewModel) {
                     when {
                         vm.threads.isEmpty() && vm.listLoading -> LoadingState()
                         vm.threads.isEmpty() && vm.listError != null -> ErrorState(vm.listError!!) { vm.refresh() }
-                        vm.threads.isEmpty() -> EmptyList(vm)
-                        else -> ThreadList(vm)
+                        vm.threads.isEmpty() && !isDrafts -> EmptyList(vm)
+                        else -> ThreadList(vm, isDrafts)
                     }
                 }
             }
         }
-        ComposeFab(Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(20.dp)) { vm.navigate(Route.Compose(ComposeDraft())) }
+        if (vm.selecting) {
+            BulkBar(vm, box, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp))
+        } else {
+            ComposeFab(Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(20.dp)) { vm.navigate(Route.Compose(ComposeDraft())) }
+        }
+    }
+}
+
+/** All / Primary / Work / … (GET /messages?category=). */
+@Composable
+private fun CategoryChips(vm: MainViewModel) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        AuraChip("All", vm.category == null, { vm.setCategoryFilter(null) })
+        CATEGORY_LABELS.forEach { (key, meta) ->
+            AuraChip(meta.first, vm.category == key, { vm.setCategoryFilter(if (vm.category == key) null else key) }, dot = accent(meta.second))
+        }
+    }
+}
+
+/** Actions for the selected conversations. */
+@Composable
+private fun BulkBar(vm: MainViewModel, box: String?, modifier: Modifier) {
+    val c = Aura.colors
+    var sheet by remember { mutableStateOf<String?>(null) }
+    val inTrashOrJunk = box == "trash" || box == "junk"
+    val chosen = vm.threads.filter { it.threadId in vm.selected }
+    val anyUnread = chosen.any { it.unreadCount > 0 }
+    Row(
+        modifier.fillMaxWidth().glass(corner = 22.dp, strong = true).padding(horizontal = 6.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PlainIconButton(if (anyUnread) Icons.Outlined.MarkEmailRead else Icons.Outlined.MarkEmailUnread, if (anyUnread) "Mark as read" else "Mark as unread", { vm.bulk(if (anyUnread) "read" else "unread") }, tint = c.text)
+        PlainIconButton(Icons.Outlined.Archive, "Archive", { vm.bulk("archive") }, tint = c.text)
+        PlainIconButton(Icons.AutoMirrored.Outlined.DriveFileMove, "Move to…", { sheet = "move" }, tint = c.text)
+        PlainIconButton(Icons.AutoMirrored.Outlined.Label, "Labels…", { sheet = "label" }, tint = c.text)
+        if (inTrashOrJunk) PlainIconButton(Icons.Outlined.DeleteForever, "Delete forever", { sheet = "delete" }, tint = c.danger)
+        else PlainIconButton(Icons.Outlined.Delete, "Move to Trash", { vm.bulk("trash") }, tint = c.danger)
+        PlainIconButton(Icons.Outlined.MoreVert, "More actions", { sheet = "more" }, tint = c.text)
+    }
+    when (sheet) {
+        "move" -> PickerSheet("Move ${vm.selected.size} to", folderOptions(vm, chosen.flatMap { it.accountIds.ifEmpty { listOf(it.latest.accountId) } }.toSet()), onDismiss = { sheet = null }) { id ->
+            sheet = null; vm.bulk("move", folderId = id)
+        }
+        "label" -> PickerSheet("Add label", vm.labels.map { Triple(it.id, it.name, false) }, empty = "No labels yet — create them in Settings → Labels.", onDismiss = { sheet = null }) { id ->
+            sheet = null; vm.bulk("label", labelId = id)
+        }
+        "category" -> PickerSheet("Set category", CATEGORY_LABELS.map { (k, v) -> Triple(k, v.first, false) }, onDismiss = { sheet = null }) { k ->
+            sheet = null; vm.bulk("categorize", category = k)
+        }
+        "more" -> PickerSheet("More actions", listOfNotNull(
+            Triple("flag", "Flag", false),
+            Triple("unflag", "Remove flag", false),
+            Triple("category", "Set category…", false),
+            Triple("unlabel", "Remove a label…", false),
+            if (box == "junk") Triple("not_spam", "Not junk", false) else Triple("spam", "Report junk", false),
+        ), onDismiss = { sheet = null }) { k ->
+            sheet = when (k) {
+                "category" -> "category"
+                "unlabel" -> "unlabel"
+                else -> { vm.bulk(k); null }
+            }
+        }
+        "unlabel" -> PickerSheet("Remove label", vm.labels.map { Triple(it.id, it.name, false) }, onDismiss = { sheet = null }) { id ->
+            sheet = null; vm.bulk("unlabel", labelId = id)
+        }
+        "delete" -> ConfirmDialog(
+            "Delete ${vm.selected.size} conversation${if (vm.selected.size == 1) "" else "s"} forever?",
+            "They’re removed from the mail server too. This can’t be undone.",
+            "Delete forever", danger = true,
+            onDismiss = { sheet = null },
+            onConfirm = { sheet = null; vm.bulk("delete") },
+        )
+    }
+}
+
+/** Selectable folders of the given accounts (all accounts when empty), grouped by account. */
+fun folderOptions(vm: MainViewModel, accountIds: Set<String>): List<Triple<String, String, Boolean>> {
+    val accounts = vm.accounts.filter { accountIds.isEmpty() || it.id in accountIds }
+    return accounts.flatMap { a ->
+        vm.folders.filter { it.accountId == a.id && it.selectable }.map { f ->
+            Triple(f.id, "  ".repeat(f.depth) + f.name + if (accounts.size > 1) " · ${a.email}" else "", false)
+        }
     }
 }
 
@@ -149,14 +270,25 @@ private fun EmptyList(vm: MainViewModel) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ThreadList(vm: MainViewModel) {
+private fun ThreadList(vm: MainViewModel, isDrafts: Boolean) {
     val c = Aura.colors
     val state = rememberLazyListState()
     val nearEnd by remember { derivedStateOf { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index?.let { it >= state.layoutInfo.totalItemsCount - 6 } ?: false } }
     LaunchedEffect(nearEnd, vm.threads.size) { if (nearEnd && vm.hasMore) vm.loadMore() }
     val inTrash = (vm.mailbox as? Mailbox.Unified)?.box == "trash" || vm.folder((vm.mailbox as? Mailbox.FolderBox)?.folderId)?.specialUse == "trash"
 
+    // Drafts saved in AuraMail (autosaved while composing) sit above the mail-server Drafts folder.
+    val saved = if (isDrafts) rememberLoaded(vm.threads.size) { vm.api.drafts() } else null
     LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = 110.dp)) {
+        val local = saved?.data.orEmpty()
+        if (local.isNotEmpty()) {
+            item(key = "saved-header") { SectionHeader("Saved in AuraMail", Modifier.padding(horizontal = 10.dp)) }
+            items(local, key = { "d-${it.id}" }) { d -> SavedDraftRow(vm, d) { saved?.reload() } }
+            if (vm.threads.isNotEmpty()) item(key = "server-header") { SectionHeader("On your mail server", Modifier.padding(horizontal = 10.dp)) }
+        }
+        if (isDrafts && vm.threads.isEmpty() && local.isEmpty() && saved?.loading == false) {
+            item { EmptyState(Icons.Outlined.Drafts, "No drafts", Modifier.padding(top = 60.dp), message = "Emails you start and don’t send are saved here automatically.") }
+        }
         items(vm.threads, key = { it.threadId }) { t ->
             val swipe = rememberSwipeToDismissBoxState(
                 confirmValueChange = { value ->
@@ -198,6 +330,7 @@ private fun ThreadList(vm: MainViewModel) {
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun ThreadRow(vm: MainViewModel, t: ThreadSummary) {
     val c = Aura.colors
@@ -215,13 +348,20 @@ private fun ThreadRow(vm: MainViewModel, t: ThreadSummary) {
         }
     }
     val accountColor = if (vm.accounts.size > 1) vm.account(m.accountId)?.color else null
+    val isSelected = t.threadId in vm.selected
     val pad = if (Aura.compact) 9.dp else 13.dp
     Column {
         Row(
             Modifier
                 .fillMaxWidth()
                 .background(if (unread) c.accent.copy(alpha = if (c.dark) 0.07f else 0.04f) else Color.Transparent)
-                .pressable(label = m.subject, scaleDown = false) { vm.navigate(Route.Thread(t.threadId, m.subject)) }
+                .combinedClickable(
+                    onClickLabel = m.subject,
+                    onLongClickLabel = "Select",
+                    onLongClick = { vm.toggleSelect(t.threadId) },
+                    onClick = { if (vm.selecting) vm.toggleSelect(t.threadId) else vm.navigate(Route.Thread(t.threadId, m.subject)) },
+                )
+                .background(if (isSelected) c.accentSoft else Color.Transparent)
                 .padding(start = 12.dp, end = 8.dp, top = pad, bottom = pad),
             verticalAlignment = Alignment.Top,
         ) {
@@ -230,7 +370,11 @@ private fun ThreadRow(vm: MainViewModel, t: ThreadSummary) {
             }
             Spacer(Modifier.width(4.dp))
             Box {
-                Avatar(if (m.isOutgoing) (m.to.firstOrNull() ?: m.from) else m.from, if (Aura.compact) 38.dp else 42.dp)
+                if (isSelected) {
+                    Box(Modifier.size(if (Aura.compact) 38.dp else 42.dp).clip(CircleShape).background(c.accent), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.Check, "Selected", Modifier.size(22.dp), tint = c.onAccent)
+                    }
+                } else Avatar(if (m.isOutgoing) (m.to.firstOrNull() ?: m.from) else m.from, if (Aura.compact) 38.dp else 42.dp)
                 if (accountColor != null) {
                     Box(Modifier.align(Alignment.BottomEnd).size(14.dp).clip(CircleShape).background(if (c.dark) Color(0xFF1A1C24) else Color.White).padding(2.5.dp)) {
                         Box(Modifier.fillMaxSize().clip(CircleShape).background(parseHex(accountColor)))
@@ -297,3 +441,49 @@ private fun ThreadRow(vm: MainViewModel, t: ThreadSummary) {
         Hairline(start = 70.dp)
     }
 }
+
+@Composable
+private fun SavedDraftRow(vm: MainViewModel, d: com.auramail.app.data.Draft, reload: () -> Unit) {
+    val c = Aura.colors
+    val r = d.request
+    var confirm by remember { mutableStateOf(false) }
+    Column {
+        Row(
+            Modifier.fillMaxWidth().pressable(label = r.subject, scaleDown = false) {
+                vm.navigate(Route.Compose(ComposeDraft(
+                    mode = r.mode, accountId = r.accountId ?: d.accountId, to = r.to, cc = r.cc, bcc = r.bcc, subject = r.subject,
+                    relatedMessageId = r.relatedMessageId, rawHtml = r.html, draftId = d.id, carried = r.attachments,
+                    encrypt = r.encrypt, sign = r.sign,
+                )))
+            }.padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(38.dp).clip(CircleShape).background(c.accentSoft), contentAlignment = Alignment.Center) {
+                Icon(Icons.Outlined.Edit, null, Modifier.size(19.dp), tint = c.accentText)
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (r.to.isNotEmpty()) "To: " + r.to.joinToString { it.display } else "No recipients yet",
+                        Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(shortDate(d.updatedAt), style = MaterialTheme.typography.labelMedium, color = c.text2)
+                }
+                Text(r.subject.ifBlank { "(no subject)" }, style = MaterialTheme.typography.bodyMedium, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(htmlSnippet(r.html).ifBlank { "Empty draft" }, style = MaterialTheme.typography.bodySmall, color = c.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            PlainIconButton(Icons.Outlined.Delete, "Delete draft", { confirm = true }, tint = c.danger)
+        }
+        Hairline(start = 66.dp)
+    }
+    if (confirm) {
+        ConfirmDialog("Delete this draft?", "It’s removed from AuraMail. This can’t be undone.", "Delete", danger = true, onDismiss = { confirm = false }, onConfirm = {
+            confirm = false
+            vm.launch("Couldn’t delete the draft") { vm.api.deleteDraft(d.id); reload() }
+        })
+    }
+}
+
+fun htmlSnippet(html: String): String = html.replace(Regex("(?is)<(style|script)[^>]*>.*?</\\1>"), " ").replace(Regex("<[^>]+>"), " ")
+    .replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace(Regex("\\s+"), " ").trim()

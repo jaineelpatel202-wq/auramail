@@ -18,6 +18,8 @@ import { attachmentFacts, topSentences } from './engine/analyze';
 import { getAttachmentTextSafe } from '../attachments';
 import { detectKind } from '../attachments/extract';
 import { SYSTEM_BASE } from './prompts';
+import { getSettings } from '../settings';
+import { notesFor } from './aura/memory';
 import { bodyText, capText, contentTokens, fold, formatDateTime, formatDay, splitSentences, stripQuotedAndSignature } from './text';
 
 /* ───────────── Types ───────────── */
@@ -543,8 +545,11 @@ export async function ask(userId: string, req: AskRequest): Promise<AskResponse>
   const previous = conv?.state;
   const { state, intent, followUp } = parseQuestion(userId, question, previous);
   const resolved = await resolveProvider(userId);
+  // AuraAI notes: facts the user told AuraAI (only the ones for this account, or for every account)
+  const notes = getSettings(userId).ai.auraMemory ? notesFor(userId, accountId).map((n) => n.text) : [];
+  const relevantNotes = rankNotesForQuestion(question, notes);
 
-  const inputs = { q: question.toLowerCase().replace(/[?!.]+$/, ''), state: { ...state, lastRefIds: undefined }, followUp, prev: followUp ? previous?.lastRefIds : undefined, accountId, mail: mailVersion(userId, accountId), day: new Date().toDateString() };
+  const inputs = { q: question.toLowerCase().replace(/[?!.]+$/, ''), state: { ...state, lastRefIds: undefined }, followUp, prev: followUp ? previous?.lastRefIds : undefined, accountId, mail: mailVersion(userId, accountId), day: new Date().toDateString(), notes: relevantNotes };
   const { value, cached: hit } = await cached<{ answer: string; references: AskReference[]; provider: string }>(userId, 'ask', resolved.isLLM ? resolved.provider.id : 'local', resolved.provider.model, inputs, async () => {
     const retrieved = retrieve(userId, state, accountId, followUp ? (previous?.lastRefIds ?? []) : []);
     const load = summaryLoader(userId);
@@ -564,6 +569,9 @@ export async function ask(userId: string, req: AskRequest): Promise<AskResponse>
     }
     const refs = load(refHits.map((h) => h.id));
 
+    if (refs.length === 0 && relevantNotes.length && !state.people.length) {
+      return { value: { answer: `From what you asked AuraAI to remember: ${relevantNotes[0]}`, references: [], provider: `${resolved.label} · AuraAI memory` }, cacheable: false };
+    }
     if (refs.length === 0) {
       // nothing to ground an LLM answer on — the extractive wording is precise here
       return { value: { answer: await localAnswer(userId, question, intent, state, retrieved, refs, load), references: [], provider: resolved.label }, cacheable: false };
@@ -579,7 +587,7 @@ export async function ask(userId: string, req: AskRequest): Promise<AskResponse>
         const stats = `Matching emails in total: ${retrieved.all.length}${sorted.length ? ` (first ${formatDateTime(sorted[0].date)}, latest ${formatDateTime(sorted[sorted.length - 1].date)})` : ''}.`;
         const history = (conv?.messages ?? []).slice(-4).map((m) => ({ role: m.role, content: capText(m.content, 600) }));
         return p.generate({
-          system: `${SYSTEM_BASE} Answer questions about the user's mailbox using ONLY the numbered emails below. Cite sources with [n] markers. Use exact dates. If the answer isn't in the emails, say so. Today is ${formatDay(Date.now())}.`,
+          system: `${SYSTEM_BASE} Answer questions about the user's mailbox using ONLY the numbered emails below${relevantNotes.length ? ' and the facts the user asked you to remember' : ''}. Cite sources with [n] markers. Use exact dates. If the answer isn't in the emails, say so. Today is ${formatDay(Date.now())}.${relevantNotes.length ? `\nFacts the user asked you to remember:\n${relevantNotes.map((n) => `- ${capText(n, 200)}`).join('\n')}` : ''}`,
           prompt: `${stats}\n\n${blocks.join('\n\n')}\n\nQuestion: ${question}`,
           history,
           maxTokens: 450,
@@ -605,4 +613,21 @@ export async function ask(userId: string, req: AskRequest): Promise<AskResponse>
   saveConversation(userId, conversationId!, conv, isNew);
 
   return { answer: value.answer, references: value.references, conversationId: conversationId!, cached: hit, provider: value.provider };
+}
+
+/** Notes that share meaningful words with the question, best first (at most 3). */
+function rankNotesForQuestion(question: string, notes: string[]): string[] {
+  const q = new Set(contentTokens(question).filter((t) => !QUESTION_WORDS.has(t)));
+  if (!q.size) return [];
+  return notes
+    .map((n) => {
+      const toks = new Set(contentTokens(n));
+      let hit = 0;
+      for (const t of q) if (toks.has(t)) hit++;
+      return { n, score: hit / q.size };
+    })
+    .filter((x) => x.score >= 0.5)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3)
+    .map((x) => x.n);
 }

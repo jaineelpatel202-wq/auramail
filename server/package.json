@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch --clear-screen=false src/index.ts",
-    "build": "esbuild src/index.ts --bundle --platform=node --format=esm --target=node22 --packages=external --sourcemap --outfile=dist/index.mjs",
+    "build": "esbuild src/index.ts src/services/ai/runtime/modelWorker.ts --bundle --platform=node --format=esm --target=node22 --packages=external --sourcemap --outdir=dist --entry-names=[name] --out-extension:.js=.mjs",
     "start": "NODE_ENV=production tsx src/index.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --import ./test/env.mjs --test \"test/**/*.test.ts\"",
@@ -46,5 +46,9 @@
     "smtp-server": "^3.19.13",
     "tsx": "^4.23.13",
     "typescript": "^7.0.2"
+  },
+  "optionalDependencies": {
+    "@huggingface/transformers": "4.3.0",
+    "node-llama-cpp": "3.21.1"
   }
 }
