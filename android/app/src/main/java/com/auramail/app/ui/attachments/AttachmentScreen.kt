@@ -9,6 +9,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,17 +21,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
-import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -54,8 +48,16 @@ import androidx.core.content.FileProvider
 import com.auramail.app.data.AttachmentPreview
 import com.auramail.app.ui.MainViewModel
 import com.auramail.app.ui.Route
-import com.auramail.app.ui.common.CenteredLoading
-import com.auramail.app.ui.common.ErrorState
+import com.auramail.app.ui.design.CenteredLoading
+import com.auramail.app.ui.design.EmptyState
+import com.auramail.app.ui.design.ErrorState
+import com.auramail.app.ui.design.GlassIconButton
+import com.auramail.app.ui.design.GlassTopBar
+import com.auramail.app.ui.design.Hairline
+import com.auramail.app.ui.design.glass
+import com.auramail.app.ui.theme.Aura
+import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
+import androidx.compose.foundation.layout.navigationBarsPadding
 import com.auramail.app.ui.common.fileSize
 import com.auramail.app.ui.mail.EmailWebView
 import kotlinx.coroutines.Dispatchers
@@ -64,7 +66,6 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /** Attachment preview, rendered from the server each time. PDFs/"Open with" use a temp file that is wiped on exit. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AttachmentScreen(vm: MainViewModel, route: Route.Attachment) {
     val ctx = LocalContext.current
@@ -117,22 +118,13 @@ fun AttachmentScreen(vm: MainViewModel, route: Route.Attachment) {
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                navigationIcon = { IconButton(onClick = { vm.back() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") } },
-                title = {
-                    Column {
-                        Text(route.meta.filename, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(fileSize(route.meta.size), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                },
-                actions = { IconButton(onClick = { openWith() }) { Icon(Icons.AutoMirrored.Outlined.OpenInNew, "Open with another app") } },
-            )
-        },
-    ) { padding ->
-        val p = preview
-        Column(Modifier.fillMaxSize().padding(padding)) {
+    val c = Aura.colors
+    val p = preview
+    Column(Modifier.fillMaxSize()) {
+        GlassTopBar(route.meta.filename, subtitle = fileSize(route.meta.size), onNav = { vm.back() }) {
+            GlassIconButton(Icons.AutoMirrored.Outlined.OpenInNew, "Open with another app", { openWith() })
+        }
+        Box(Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 12.dp).navigationBarsPadding().glass(corner = 22.dp)) {
             when {
                 error != null -> ErrorState(error!!) { reload++ }
                 p == null -> CenteredLoading()
@@ -140,7 +132,7 @@ fun AttachmentScreen(vm: MainViewModel, route: Route.Attachment) {
                     Image(it.asImageBitmap(), route.meta.filename, Modifier.fillMaxSize().background(Color.Black), contentScale = ContentScale.Fit)
                 } ?: CenteredLoading()
                 p.kind == "pdf" -> if (pages.isEmpty()) CenteredLoading() else LazyColumn(
-                    Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                    Modifier.fillMaxSize().background(c.fill),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(pages) { Image(it.asImageBitmap(), null, Modifier.fillMaxWidth(), contentScale = ContentScale.FillWidth) }
@@ -149,17 +141,14 @@ fun AttachmentScreen(vm: MainViewModel, route: Route.Attachment) {
                 p.kind == "text" -> Text(
                     p.text ?: "",
                     Modifier.fillMaxSize().verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState()).padding(16.dp),
-                    fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium,
+                    fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium, color = c.text,
                 )
                 p.kind == "table" -> SheetView(p)
-                else -> Column(
-                    Modifier.fillMaxSize().padding(32.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text("No preview for this file type.", style = MaterialTheme.typography.bodyLarge)
-                    Button(onClick = { openWith() }) { Text("Open with another app") }
-                }
+                else -> EmptyState(
+                    Icons.AutoMirrored.Outlined.InsertDriveFile, "No preview for this file type",
+                    message = "Open it with another app on this phone.",
+                    actionLabel = "Open with another app", onAction = { openWith() },
+                )
             }
         }
     }
@@ -167,6 +156,7 @@ fun AttachmentScreen(vm: MainViewModel, route: Route.Attachment) {
 
 @Composable
 private fun SheetView(p: AttachmentPreview) {
+    val c = Aura.colors
     val sheet = p.sheets?.firstOrNull() ?: return
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState()).padding(8.dp)) {
         sheet.rows.forEachIndexed { i, row ->
@@ -174,13 +164,13 @@ private fun SheetView(p: AttachmentPreview) {
                 row.forEach { cell ->
                     Text(
                         cell, Modifier.width(140.dp).padding(6.dp), maxLines = 3, overflow = TextOverflow.Ellipsis,
-                        fontWeight = if (i == 0) FontWeight.SemiBold else FontWeight.Normal, style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (i == 0) FontWeight.SemiBold else FontWeight.Normal, style = MaterialTheme.typography.bodyMedium, color = c.text,
                     )
                 }
             }
-            HorizontalDivider()
+            Hairline(start = 0.dp)
         }
-        if (p.truncated) Text("Preview truncated", Modifier.padding(8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (p.truncated) Text("Preview truncated", Modifier.padding(8.dp), color = c.text2)
     }
 }
 

@@ -4,67 +4,85 @@ import QuickLook
 struct ThreadView: View {
     @Environment(AppModel.self) private var model
     let threadId: String
+    var fullscreen = false
+    @Environment(\.aura) private var theme
     @State private var detail: ThreadDetail?
     @State private var error: String?
     @State private var expanded: [String: Bool] = [:]
     @State private var movePicker = false
 
     var body: some View {
-        Group {
-            if let d = detail {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text(d.subject.isEmpty ? "(no subject)" : d.subject)
-                            .font(.system(size: 22, weight: .semibold)).textSelection(.enabled)
-                        let labels = Array(Set(d.messages.flatMap { $0.labelIds ?? [] })).compactMap { model.label($0) }
-                        if !labels.isEmpty { HStack { ForEach(labels) { LabelChip(name: $0.name, color: $0.color) } } }
-                        ForEach(Array(d.messages.enumerated()), id: \.element.id) { i, m in
-                            let open = expanded[m.id] ?? (i == d.messages.count - 1 || (!m.seen && i >= d.messages.count - 3))
-                            MessageCard(m: m, open: open) { expanded[m.id] = !open }
-                        }
-                        HStack {
+        VStack(spacing: 0) {
+            actionBar
+            Rectangle().fill(Color.hairline).frame(height: 1)
+            Group {
+                if let d = detail {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text(d.subject.isEmpty ? "(no subject)" : d.subject)
+                                .auraFont(22, .bold).foregroundStyle(.ink).textSelection(.enabled)
+                            let labels = Array(Set(d.messages.flatMap { $0.labelIds ?? [] })).compactMap { model.label($0) }
+                            if !labels.isEmpty { HStack { ForEach(labels) { LabelChip(name: $0.name, color: $0.color) } } }
+                            ForEach(Array(d.messages.enumerated()), id: \.element.id) { i, m in
+                                let open = expanded[m.id] ?? (i == d.messages.count - 1 || (!m.seen && i >= d.messages.count - 3))
+                                MessageCard(m: m, open: open) { expanded[m.id] = !open }
+                            }
                             if let last = d.messages.last {
-                                Button { model.compose = replyDraft(model, last, "reply") } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
-                                Button { model.compose = replyDraft(model, last, "replyAll") } label: { Label("Reply all", systemImage: "arrowshape.turn.up.left.2") }
-                                Button { model.compose = replyDraft(model, last, "forward") } label: { Label("Forward", systemImage: "arrowshape.turn.up.right") }
+                                HStack(spacing: 8) {
+                                    Button { model.compose = replyDraft(model, last, "reply") } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
+                                        .auraButton(model.settings.sending.defaultReply == "reply" ? .primary : .secondary)
+                                    Button { model.compose = replyDraft(model, last, "replyAll") } label: { Label("Reply all", systemImage: "arrowshape.turn.up.left.2") }
+                                        .auraButton(model.settings.sending.defaultReply == "replyAll" ? .primary : .secondary)
+                                    Button { model.compose = replyDraft(model, last, "forward") } label: { Label("Forward", systemImage: "arrowshape.turn.up.right") }
+                                        .auraButton(.secondary)
+                                }
+                                .padding(.top, 4)
                             }
                         }
-                        .controlSize(.large).padding(.top, 4)
+                        .padding(24)
+                        .frame(maxWidth: 900, alignment: .leading)
+                        .frame(maxWidth: .infinity)
                     }
-                    .padding(24)
-                    .frame(maxWidth: 900, alignment: .leading)
-                    .frame(maxWidth: .infinity)
+                } else if let error {
+                    ErrorState(title: "Couldn’t open this conversation", message: error) { Task { await load() } }
+                        .frame(maxHeight: .infinity)
+                } else {
+                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-            } else if let error {
-                ContentUnavailableView { Label("Couldn't open this conversation", systemImage: "exclamationmark.triangle") } description: { Text(error) } actions: {
-                    Button("Try again") { Task { await load() } }
-                }
-            } else {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .background(Color(nsColor: .windowBackgroundColor))
         .task(id: model.threadReload) { await load() }
-        .toolbar { toolbar }
+        .onExitCommand { if fullscreen { model.selectedThread = nil } }
         .sheet(isPresented: $movePicker) { MovePicker(accountId: detail?.messages.last?.accountId) { id in model.act([threadId], "move", folderId: id) } }
     }
 
-    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+    private var actionBar: some View {
         let flagged = detail?.messages.contains { $0.flagged } == true
-        ToolbarItemGroup {
-            if let last = detail?.messages.last {
-                Button { model.compose = replyDraft(model, last, "reply") } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
-                    .keyboardShortcut("r", modifiers: [.command, .shift]).help("Reply")
+        let isJunk = model.folder(detail?.messages.last?.folderId)?.specialUse == "junk"
+        let applied = Set(detail?.messages.flatMap { $0.labelIds ?? [] } ?? [])
+        return HStack(spacing: 2) {
+            if fullscreen {
+                Button { model.selectedThread = nil } label: { Label("Back", systemImage: "chevron.left") }.auraButton(.ghost, .small)
+                    .keyboardShortcut("[", modifiers: .command)
+                Rectangle().fill(Color.hairline).frame(width: 1, height: 18).padding(.horizontal, 6)
             }
-            Button { model.act([threadId], "archive") } label: { Label("Archive", systemImage: "archivebox") }.help("Archive")
-            Button { model.act([threadId], "trash") } label: { Label("Trash", systemImage: "trash") }.help("Move to Trash")
-            Button { model.act([threadId], flagged ? "unflag" : "flag") } label: { Label("Flag", systemImage: flagged ? "star.fill" : "star") }.help(flagged ? "Unflag" : "Flag")
+            if let last = detail?.messages.last {
+                let mode = model.settings.sending.defaultReply
+                IconButton(symbol: mode == "replyAll" ? "arrowshape.turn.up.left.2" : "arrowshape.turn.up.left", help: mode == "replyAll" ? "Reply all" : "Reply") {
+                    model.compose = replyDraft(model, last, mode)
+                }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                IconButton(symbol: "arrowshape.turn.up.right", help: "Forward") { model.compose = replyDraft(model, last, "forward") }
+            }
+            Spacer()
+            IconButton(symbol: "archivebox", help: "Archive") { model.act([threadId], "archive") }
+            IconButton(symbol: "trash", help: "Move to Trash") { model.act([threadId], "trash") }
+            IconButton(symbol: flagged ? "star.fill" : "star", help: flagged ? "Unflag" : "Flag", tint: flagged ? .orange : nil) { model.act([threadId], flagged ? "unflag" : "flag") }
             Menu {
-                Button("Mark as unread") { model.act([threadId], "unread"); model.selectedThread = nil }
+                Button("Mark as Unread") { model.act([threadId], "unread"); model.selectedThread = nil }
                 Button("Move to…") { movePicker = true }
                 if !model.labels.isEmpty {
                     Menu("Labels") {
-                        let applied = Set(detail?.messages.flatMap { $0.labelIds ?? [] } ?? [])
                         ForEach(model.labels) { l in
                             Button { model.act([threadId], applied.contains(l.id) ? "unlabel" : "label", labelId: l.id) } label: {
                                 if applied.contains(l.id) { Label(l.name, systemImage: "checkmark") } else { Text(l.name) }
@@ -72,10 +90,11 @@ struct ThreadView: View {
                         }
                     }
                 }
-                let isJunk = model.folder(detail?.messages.last?.folderId)?.specialUse == "junk"
-                Button(isJunk ? "Not junk" : "Report junk") { model.act([threadId], isJunk ? "not_spam" : "spam") }
-            } label: { Label("More", systemImage: "ellipsis.circle") }
+                Button(isJunk ? "Not Junk" : "Report Junk") { model.act([threadId], isJunk ? "not_spam" : "spam") }
+            } label: { Image(systemName: "ellipsis.circle").auraFont(14).foregroundStyle(.ink2) }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().padding(.horizontal, 6)
         }
+        .padding(.horizontal, 12).frame(height: 48)
     }
 
     private func load() async {
@@ -84,7 +103,7 @@ struct ThreadView: View {
             let d = try await model.api.thread(threadId)
             detail = d
             if model.settings.reading.markAsReadOnOpen, d.messages.contains(where: { !$0.seen }) {
-                try? await Task.sleep(for: .seconds(model.settings.reading.markAsReadDelaySeconds ?? 0))
+                try? await Task.sleep(for: .seconds(model.settings.reading.markAsReadDelaySeconds))
                 if !Task.isCancelled { model.act([threadId], "read") }
             }
         } catch is CancellationError {
@@ -96,6 +115,7 @@ struct ThreadView: View {
 
 struct MessageCard: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.aura) private var theme
     let m: MessageDetail
     let open: Bool
     let toggle: () -> Void
@@ -110,19 +130,19 @@ struct MessageCard: View {
                 Avatar(address: m.from, size: 36)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
-                        Text(m.from.display + (m.isOutgoing ? " (you)" : "")).font(.body.weight(m.seen ? .semibold : .bold))
+                        Text(m.from.display + (m.isOutgoing ? " (you)" : "")).auraFont(14, m.seen ? .semibold : .bold).foregroundStyle(.ink)
                             .lineLimit(1).layoutPriority(1)
-                        if open { Text("<\(m.from.address)>").font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
+                        if open { Text("<\(m.from.address)>").auraFont(12.5).foregroundStyle(.ink2).lineLimit(1).truncationMode(.middle) }
                         Spacer(minLength: 8)
-                        Text(shortDate(m.date)).font(.callout).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+                        Text(shortDate(m.date)).auraFont(12.5).foregroundStyle(.ink2).lineLimit(1).fixedSize()
                             .help(longDate(m.date))
                     }
                     if open {
                         Text("to " + (m.to + m.cc).map { model.ownAddresses.contains($0.address.lowercased()) ? "me" : $0.display }.joined(separator: ", "))
-                            .font(.callout).foregroundStyle(.secondary).lineLimit(showDetails ? nil : 1)
+                            .auraFont(12.5).foregroundStyle(.ink2).lineLimit(showDetails ? nil : 1)
                             .onTapGesture { showDetails.toggle() }
                     } else {
-                        Text(m.snippet).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                        Text(m.snippet).auraFont(12.5).foregroundStyle(.ink2).lineLimit(1)
                     }
                 }
             }
@@ -134,7 +154,7 @@ struct MessageCard: View {
                 if showDetails { details.padding(.horizontal, 14).padding(.bottom, 8) }
                 if let pgp = m.security?.pgp, pgp != "none" {
                     Label(pgp == "decrypted" ? "Decrypted with OpenPGP" : pgp == "signed" ? "Signed\(m.security?.signedBy.map { " by \($0)" } ?? "")" : "OpenPGP: \(pgp)", systemImage: "lock.fill")
-                        .font(.callout).foregroundStyle(Color.accentColor).padding(.horizontal, 14).padding(.bottom, 6)
+                        .auraFont(12.5, .medium).foregroundStyle(theme.accentText).padding(.horizontal, 14).padding(.bottom, 6)
                 }
                 let prepared = EmailHTML.prepare(m)
                 if prepared.hasRemote && !allowRemote && model.settings.reading.blockRemoteImages {
@@ -144,13 +164,14 @@ struct MessageCard: View {
                         Spacer()
                         Button("Load images") { allowRemote = true }.buttonStyle(.link)
                     }
-                    .font(.callout).padding(10).background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 10))
+                    .auraFont(12.5).foregroundStyle(.ink2).padding(10).background(Color.washActive, in: RoundedRectangle(cornerRadius: 10))
                     .padding(.horizontal, 14).padding(.bottom, 8)
                 }
                 EmailWebView(api: model.api, html: prepared.html, allowRemote: allowRemote || !model.settings.reading.blockRemoteImages,
+                             dark: theme.dark && model.settings.appearance.emailBodyTheme == "adaptive",
                              onMailto: { model.compose = mailtoDraft($0) }, height: $height)
                     .frame(height: height)
-                    .background(Color.white)
+                    .background(theme.dark && model.settings.appearance.emailBodyTheme == "adaptive" ? Color(hex: "1b1d25") : Color.white)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     .padding(.horizontal, 10)
                 let files = m.attachments.filter { a in
@@ -166,20 +187,21 @@ struct MessageCard: View {
                 Spacer().frame(height: 10)
             }
         }
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.separator.opacity(0.6)))
+        .background(Color.glassStrong, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.hairline))
+        .shadow(color: .black.opacity(0.06), radius: 10, y: 4)
         .quickLookPreview($previewURL)
     }
 
     private var details: some View {
         Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 3) {
             row("From", [m.from]); row("To", m.to); row("Cc", m.cc); row("Bcc", m.bcc); row("Reply-To", m.replyTo)
-        }.font(.callout).textSelection(.enabled)
+        }.auraFont(12.5).foregroundStyle(.ink).textSelection(.enabled)
     }
 
     @ViewBuilder private func row(_ label: String, _ list: [Address]) -> some View {
         if !list.isEmpty {
-            GridRow { Text(label).foregroundStyle(.secondary); Text(list.map(\.full).joined(separator: ", ")) }
+            GridRow { Text(label).foregroundStyle(.ink3); Text(list.map(\.full).joined(separator: ", ")) }
         }
     }
 }
@@ -197,10 +219,10 @@ struct AttachmentChip: View {
             HStack(spacing: 6) {
                 if busy { ProgressView().controlSize(.small) } else { Image(systemName: "paperclip") }
                 Text(a.filename).lineLimit(1)
-                Text(fileSize(a.size)).foregroundStyle(.secondary)
+                Text(fileSize(a.size)).foregroundStyle(.ink3)
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
-            .background(.quaternary.opacity(0.7), in: Capsule())
+            .auraFont(12.5).background(Color.washActive, in: Capsule())
         }
         .buttonStyle(.plain)
         .contextMenu { Button("Save As…") { save() } }
@@ -212,7 +234,7 @@ struct AttachmentChip: View {
         let dir = TempFiles.dir
         let safe = a.filename.replacingOccurrences(of: "/", with: "_")
         let url = dir.appendingPathComponent(safe.isEmpty ? "attachment" : safe)
-        try data.write(to: url, options: .atomic)
+        try Quarantine.write(data, to: url, options: .atomic)
         return url
     }
 
@@ -231,7 +253,7 @@ struct AttachmentChip: View {
         Task {
             do {
                 let (data, _) = try await model.api.bytes(model.api.attachmentURL(messageId, a.id, disposition: "attachment"))
-                try data.write(to: dest)
+                try Quarantine.write(data, to: dest)
             } catch { model.show(error.localizedDescription) }
         }
     }
@@ -253,7 +275,7 @@ struct MovePicker: View {
     let pick: (String) -> Void
     var body: some View {
         VStack(alignment: .leading) {
-            Text("Move to").font(.headline)
+            Text("Move to").auraFont(15, .semibold)
             List(model.folders.filter { $0.accountId == accountId && $0.selectable }) { f in
                 Button { pick(f.id); dismiss() } label: {
                     Label(f.name, systemImage: mailboxIcon(f.specialUse)).padding(.leading, CGFloat(f.depth) * 12)

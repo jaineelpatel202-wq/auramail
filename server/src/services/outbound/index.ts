@@ -2,6 +2,8 @@
 import { startQueueWorker } from './queue';
 import { purgeOldUploads } from './uploads';
 import { startTransportJanitor } from './transport';
+import { enqueueSend } from './queue';
+import { setDivertSender } from '../rules/divert';
 
 export { enqueueSend, cancelSend, listOutbox, retrySend, shouldSkipServerAppend } from './queue';
 export { saveUpload, getUploadMeta, readUpload, deleteUpload } from './uploads';
@@ -13,6 +15,7 @@ let started = false;
 export async function startOutbound(): Promise<void> {
   if (started) return;
   started = true;
+  setDivertSender(enqueueSend);
   startTransportJanitor();
   startQueueWorker();
   const purge = () => {

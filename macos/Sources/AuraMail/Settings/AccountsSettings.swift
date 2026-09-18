@@ -71,6 +71,11 @@ struct AccountsSettings: View {
         }
         .sheet(isPresented: $wizard) { AccountWizard() }
         .task { model.reloadStatuses(); model.reloadAccounts() }
+        .debugHook(model) { a in
+            if a == "wizard" { wizard = true }
+            if a == "dismiss" { wizard = false }
+            if a == "expand-account" { expanded = model.accounts.first?.id }
+        }
     }
 
     /// Swaps sort order with the neighbour and saves both (PATCH /accounts/:id { sortOrder }).
@@ -153,7 +158,7 @@ struct AccountCard: View {
                                         .init(value: "servers", label: "Servers", symbol: "server.rack"),
                                         .init(value: "folders", label: folders.isEmpty ? "Folders" : "Folders (\(folders.count))", symbol: "folder")],
                               selection: tab) { tab = $0 }
-                        .padding(.horizontal, 16).padding(.top, 16)
+                        .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 6)
                     Group {
                         switch tab {
                         case "servers": ServersTab(account: account)
@@ -169,6 +174,7 @@ struct AccountCard: View {
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(expanded ? Color.inputBorder : Color.hairline))
         .shadow(color: .black.opacity(expanded ? 0.08 : 0), radius: 16, y: 8)
         .onHover { hover = $0 }
+        .debugHook(model) { a in if a == "folders-tab" { tab = "folders" } }
     }
 
     private func update(_ patch: [String: Any], what: String) {

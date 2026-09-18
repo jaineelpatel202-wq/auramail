@@ -10,7 +10,7 @@ import kotlinx.serialization.json.put
 
 /*
  * Endpoints behind the Settings screens. Each is a thin wrapper over the REST route of the same name in
- * server/src/routes/*.ts; validation messages come back from the server and are shown as-is.
+ * server/src/routes; validation messages come back from the server and are shown as-is.
  */
 
 private fun enc(id: String) = Uri.encode(id)
@@ -33,6 +33,10 @@ suspend fun Api.changePassword(current: String, next: String) {
         put("newPassword", next)
     })
 }
+
+suspend fun Api.sessions(): List<DeviceSession> = get("/auth/sessions")
+suspend fun Api.revokeSession(id: String): OkResult = delete("/auth/sessions/${enc(id)}")
+suspend fun Api.revokeOtherSessions(): RevokeResult = post("/auth/sessions/revoke-others")
 
 /* ───────── Accounts & folders ───────── */
 

@@ -17,7 +17,7 @@ enum SettingsGroupId: String, CaseIterable {
 
 /// Every settings page. Copy mirrors client/src/features/settings/meta.ts.
 enum SettingsSection: String, CaseIterable, Identifiable {
-    case profile, accounts, signatures, filters, labels, reading, sending, sync, appearance, notifications, ai, spam, integrations, security, users, data
+    case profile, accounts, signatures, filters, labels, reading, sending, sync, appearance, notifications, ai, spam, integrations, security, devices, users, data
     var id: String { rawValue }
 
     var label: String {
@@ -36,6 +36,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .spam: return "Spam protection"
         case .integrations: return "Calendar & cloud"
         case .security: return "Encryption"
+        case .devices: return "Devices & app lock"
         case .users: return "Users"
         case .data: return "Data management"
         }
@@ -57,6 +58,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .spam: return "Keep junk out of your inbox with an on-device classifier."
         case .integrations: return "Connect Google, Microsoft and Dropbox for calendar events and cloud attachments."
         case .security: return "End-to-end encryption with OpenPGP, on top of AES-256 encryption at rest."
+        case .devices: return "See where you’re signed in, sign other devices out, and lock AuraMail on this Mac."
         case .users: return "Create sign-in details for other people. Every user gets fully separate, encrypted data."
         case .data: return "Flush stored data so you can start fresh with your own configuration."
         }
@@ -78,6 +80,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .spam: return "exclamationmark.shield.fill"
         case .integrations: return "calendar.badge.plus"
         case .security: return "lock.fill"
+        case .devices: return "laptopcomputer.and.iphone"
         case .users: return "person.2.fill"
         case .data: return "cylinder.split.1x2.fill"
         }
@@ -99,6 +102,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .spam: return ("ffc53d", "ff9500")
         case .integrations: return ("5ac8fa", "0a84ff")
         case .security: return ("8e8e93", "48484a")
+        case .devices: return ("5eead4", "0d9488")
         case .users: return ("6aa5ff", "3a6fd8")
         case .data: return ("ff8595", "e11d48")
         }
@@ -111,7 +115,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .appearance, .notifications: return .personalize
         case .ai, .spam: return .intelligence
         case .integrations: return .connections
-        case .security: return .security
+        case .security, .devices: return .security
         case .users, .data: return .admin
         }
     }
@@ -132,6 +136,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .spam: return "spam junk phishing filter sensitivity"
         case .integrations: return "google calendar drive microsoft outlook onedrive dropbox oauth integrations cloud storage"
         case .security: return "pgp openpgp gpg encryption keys public private e2e end-to-end sign security fingerprint"
+        case .devices: return "devices sessions signed in sign out other browsers phone touch id lock password inactive"
         case .users: return "users admin create login people team role disable reset password"
         case .data: return "flush delete reset clear data cache wipe start over sign out"
         }

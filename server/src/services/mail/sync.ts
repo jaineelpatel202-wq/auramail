@@ -8,7 +8,7 @@ import { bus } from '../../lib/bus';
 import { publish } from '../../realtime/hub';
 import { getAccountWithSecret, markAccountSynced, type AccountWithSecret } from '../accounts';
 import { getSettings } from '../settings';
-import { classifyIncoming, type Classification } from '../rules';
+import { classifyIncoming, divertMessage, isDivertedCopy, type Classification } from '../rules';
 import {
   decodeFolder,
   hashMessageId,
@@ -160,6 +160,8 @@ interface Planned {
   spamScore: number;
   suppress: boolean;
   addFlags: Set<string>;
+  /** Filter "forward" actions to run once the message is stored */
+  diverts: { to: string; filterId: string; filterName: string }[];
   target: { kind: 'special'; special: SpecialUse } | { kind: 'folder'; folderId: string } | null;
   date: number;
 }
@@ -203,6 +205,7 @@ async function plan(ctx: SyncContext, folder: FolderRow, cand: Candidate, parsed
     spamScore: prior?.spamScore ?? 0,
     suppress: false,
     addFlags: new Set(),
+    diverts: [],
     target: null,
     date: pickDate(parsed.date, cand.internalDate),
   };
@@ -216,6 +219,8 @@ async function plan(ctx: SyncContext, folder: FolderRow, cand: Candidate, parsed
 
   // Filters & spam moves only run for fresh arrivals in the inbox (never rewrite existing mailboxes on first link).
   if (!p.isNewArrival || special !== 'inbox') return p;
+  // Diverts: never re-forward a copy that was itself diverted (prevents loops between mailboxes), never forward junk.
+  if (cls.diverts?.length && !isDivertedCopy(parsed.meta.headers)) p.diverts = cls.diverts;
   let trash = false;
   let forcedSpam = false;
   let moveTo: string | null = null;
@@ -574,6 +579,11 @@ async function ingestPlanned(ctx: SyncContext, folder: FolderRow, planned: Plann
     if (p.parsed.body.html && /cid:/i.test(p.parsed.body.html)) {
       const html = rewriteCidLinks(p.parsed.body.html, ins.id, meta.attachments);
       if (html !== p.parsed.body.html) updateMessageBody(userId, ins.id, { ...p.parsed.body, html });
+    }
+    if (p.diverts.length && !p.isSpam && targetSpecial !== 'junk' && targetSpecial !== 'trash') {
+      for (const d of p.diverts) {
+        void divertMessage(userId, ins.id, d.to, { id: d.filterId, name: d.filterName });
+      }
     }
     bus.emit('message:stored', {
       userId,

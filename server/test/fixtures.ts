@@ -20,6 +20,17 @@ export async function makeUser(ownEmail = 'me@example.com') {
   return { userId: user.id, accountId: account.id, folderId };
 }
 
+/** A second linked mailbox (with its own Inbox) for an existing test user. */
+export function addAccount(userId: string, email: string) {
+  const endpoint = { host: '127.0.0.1', port: 993, secure: true, user: email, password: 'x' };
+  const account = createAccount(userId, { email, displayName: email, imap: endpoint, smtp: { ...endpoint, port: 465 } });
+  const folderId = newId();
+  db.prepare(
+    'INSERT INTO folders (id, user_id, account_id, path_hash, data_enc, special_use, depth, sort_order, selectable) VALUES (?, ?, ?, ?, ?, ?, 0, 0, 1)',
+  ).run(folderId, userId, account.id, folderPathHash(userId, `INBOX-${account.id}`), encryptJson(userId, { path: 'INBOX', name: 'Inbox', delimiter: '/' }), 'inbox');
+  return { userId, accountId: account.id, folderId };
+}
+
 const addr = (address: string): Address => ({ name: '', address });
 
 export function addMail(

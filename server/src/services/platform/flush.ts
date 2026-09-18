@@ -77,6 +77,7 @@ export function flushUserData(userId: string, scope: FlushScope) {
         run('DELETE FROM search_index WHERE user_id = ?', userId);
         run('DELETE FROM user_settings WHERE user_id = ?', userId);
         run('DELETE FROM labels WHERE user_id = ?', userId);
+        run('DELETE FROM diverts WHERE user_id = ?', userId);
       });
       deleteUserBlobs(userId);
       forgetSettings(userId);
@@ -90,6 +91,7 @@ export function flushUserData(userId: string, scope: FlushScope) {
         run('DELETE FROM messages WHERE user_id = ?', userId);
         run('DELETE FROM attachment_cache WHERE user_id = ?', userId);
         run('UPDATE accounts SET last_sync_at = NULL WHERE user_id = ?', userId);
+        run('DELETE FROM diverts WHERE user_id = ?', userId);
       });
       deleteMailBlobs(userId);
       break;

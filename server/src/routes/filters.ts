@@ -1,9 +1,13 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import type { FilterInput } from '@shared/types';
-import { parse, route } from '../lib/http';
+import { HttpError, parse, route } from '../lib/http';
 import { uid } from '../auth/sessions';
-import { createFilter, deleteFilter, listFilters, reorderFilters, runFilter, testFilter, updateFilter } from '../services/rules';
+import { verifyPassword } from '../auth/passwords';
+import { countAttempt } from '../auth/throttle';
+import { getUserRow } from '../services/users';
+import { announceForwarding } from '../services/rules/divert';
+import { clearDiverts, createFilter, deleteFilter, getFilter, listDiverts, listFilters, reorderFilters, runFilter, testFilter, updateFilter } from '../services/rules';
 
 /** OWNER: Agent B — automated filters. */
 export const filtersRouter = Router();
@@ -25,6 +29,7 @@ const action = z.discriminatedUnion('type', [
   z.object({ type: z.literal('mark_spam') }),
   z.object({ type: z.literal('trash') }),
   z.object({ type: z.literal('no_notify') }),
+  z.object({ type: z.literal('forward'), to: z.email().max(320) }),
 ]);
 
 const filterFields = {
@@ -36,7 +41,28 @@ const filterFields = {
   enabled: z.boolean().optional(),
   priority: z.number().int().min(0).max(1_000_000).optional(),
   stopProcessing: z.boolean().optional(),
+  /** Required when a filter starts forwarding to an address it didn't forward to before */
+  currentPassword: z.string().max(200).optional(),
 };
+
+const forwardTargets = (actions: FilterInput['actions'] | undefined) =>
+  new Set((actions ?? []).filter((a) => a.type === 'forward').map((a) => (a as { to: string }).to.trim().toLowerCase()));
+
+/**
+ * Forwarding mail to a new address is the classic way to keep reading someone's mail after stealing a session, so it
+ * needs the account password (brute-force limited) — a session cookie alone is not enough.
+ */
+async function requirePasswordForNewTargets(userId: string, before: Set<string>, after: Set<string>, password: string | undefined): Promise<string[]> {
+  const added = [...after].filter((t) => !before.has(t));
+  if (added.length === 0) return added;
+  if (!password) throw new HttpError(403, 'Enter your password to forward mail to a new address', { passwordRequired: true });
+  countAttempt([[`forward-password:${userId}`, 8]]);
+  const row = getUserRow(userId);
+  if (!row || !(await verifyPassword(password, row.password_hash))) {
+    throw new HttpError(403, 'Incorrect password', { passwordRequired: true });
+  }
+  return added;
+}
 
 const createSchema = z.object({ ...filterFields, accountId: filterFields.accountId.default(null), matchType: filterFields.matchType.default('all') });
 const patchSchema = z.object(filterFields).partial();
@@ -50,8 +76,13 @@ filtersRouter.get(
 
 filtersRouter.post(
   '/',
-  route((req, res) => {
-    res.status(201).json(createFilter(uid(req), parse(createSchema, req.body) as FilterInput));
+  route(async (req, res) => {
+    const userId = uid(req);
+    const { currentPassword, ...input } = parse(createSchema, req.body);
+    const added = await requirePasswordForNewTargets(userId, new Set(), forwardTargets(input.actions as FilterInput['actions']), currentPassword);
+    const filter = createFilter(userId, input as FilterInput);
+    if (added.length) void announceForwarding(userId, filter.name, added);
+    res.status(201).json(filter);
   }),
 );
 
@@ -78,10 +109,41 @@ filtersRouter.post(
   }),
 );
 
+/** Divert log: every email auto-forwarded by a filter's "forward" action. */
+filtersRouter.get(
+  '/diverts',
+  route((req, res) => {
+    const q = parse(z.object({ limit: z.coerce.number().int().min(1).max(500).default(200) }), req.query);
+    res.set('Cache-Control', 'private, no-store');
+    res.json(listDiverts(uid(req), q.limit));
+  }),
+);
+
+filtersRouter.delete(
+  '/diverts',
+  route((req, res) => {
+    // Only entries older than 30 days can be removed: the log is an audit trail of where your mail went.
+    res.json({ ok: true, removed: clearDiverts(uid(req)) });
+  }),
+);
+
 filtersRouter.patch(
   '/:id',
-  route((req, res) => {
-    res.json(updateFilter(uid(req), String(req.params.id), parse(patchSchema, req.body) as Partial<FilterInput>));
+  route(async (req, res) => {
+    const userId = uid(req);
+    const id = String(req.params.id);
+    const { currentPassword, ...patch } = parse(patchSchema, req.body);
+    const current = getFilter(userId, id);
+    const added = patch.actions
+      ? await requirePasswordForNewTargets(userId, forwardTargets(current.actions), forwardTargets(patch.actions as FilterInput['actions']), currentPassword)
+      : [];
+    // Re-enabling a disabled forwarding filter also re-authorises forwarding.
+    const reenabled = patch.enabled === true && !current.enabled ? [...forwardTargets(patch.actions as FilterInput['actions'] ?? current.actions)] : [];
+    if (reenabled.length && added.length === 0) await requirePasswordForNewTargets(userId, new Set(), new Set(reenabled), currentPassword);
+    const filter = updateFilter(userId, id, patch as Partial<FilterInput>);
+    const announced = [...new Set([...added, ...reenabled])];
+    if (announced.length) void announceForwarding(userId, filter.name, announced);
+    res.json(filter);
   }),
 );
 

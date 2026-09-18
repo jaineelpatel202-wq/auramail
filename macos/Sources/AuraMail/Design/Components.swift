@@ -160,7 +160,7 @@ struct AuraButtonStyle: ButtonStyle {
     var kind: ButtonKind = .secondary
     var size: ButtonSize = .regular
     var fullWidth = false
-    func makeBody(configuration: Configuration) -> some View { Body(configuration: configuration, kind: kind, size: size, fullWidth: fullWidth) }
+    func makeBody(configuration: Configuration) -> Body { Body(configuration: configuration, kind: kind, size: size, fullWidth: fullWidth) }
 
     struct Body: View {
         let configuration: Configuration
@@ -901,4 +901,42 @@ func fullDate(_ ms: Double?) -> String {
 
 func isValidEmail(_ s: String) -> Bool {
     s.trimmingCharacters(in: .whitespaces).range(of: #"^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$"#, options: .regularExpression) != nil
+}
+
+/* ───────────────────────── Password re-prompt ───────────────────────── */
+
+/// A request for the account password before a sensitive change. `submit` returns an error message, or nil on success.
+struct PasswordPrompt: Identifiable {
+    let id = UUID()
+    let title: String
+    let message: String
+    let submit: (String) async -> String?
+    var cancelled: () -> Void = {}
+}
+
+struct PasswordPromptSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let prompt: PasswordPrompt
+    @State private var password = ""
+    @State private var error: String?
+    @State private var busy = false
+
+    var body: some View {
+        SheetScaffold(title: prompt.title, subtitle: prompt.message, width: 440) {
+            FormField(label: "Password", error: error) {
+                AuraField(placeholder: "Your AuraMail password", text: $password, secure: true, onSubmit: { Task { await go() } })
+            }
+        } footer: {
+            Spacer()
+            Button("Cancel") { prompt.cancelled(); dismiss() }.auraButton(.ghost).keyboardShortcut(.cancelAction).disabled(busy)
+            AsyncButton(title: "Confirm", symbol: "lock.fill", kind: .primary, busy: busy) { await go() }.disabled(password.isEmpty)
+        }
+    }
+
+    private func go() async {
+        guard !password.isEmpty, !busy else { return }
+        busy = true
+        defer { busy = false }
+        if let e = await prompt.submit(password) { error = e } else { dismiss() }
+    }
 }

@@ -335,6 +335,37 @@ const MIGRATIONS: string[] = [
   ) WITHOUT ROWID;
   CREATE INDEX idx_message_labels_label ON message_labels(label_id);
   `,
+  /* v3 — divert (auto-forward) log, native-app push devices (Firebase Cloud Messaging) */ `
+  CREATE TABLE diverts (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    account_id TEXT NOT NULL,
+    filter_id TEXT,
+    message_id TEXT,
+    outbox_id TEXT,
+    status TEXT NOT NULL,                     -- queued | sending | sent | failed | cancelled | skipped
+    data_enc TEXT NOT NULL,                   -- {filterName, from, subject, forwardedTo, error?}
+    created_at INTEGER NOT NULL,
+    sent_at INTEGER
+  );
+  CREATE INDEX idx_diverts_user ON diverts(user_id, created_at DESC);
+  CREATE INDEX idx_diverts_outbox ON diverts(outbox_id);
+
+  CREATE TABLE push_devices (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL UNIQUE,          -- blindHash of the FCM registration token
+    session_id TEXT,                          -- sessions.id that registered it; the device is dropped with the session
+    data_enc TEXT NOT NULL,                   -- {token, platform, name}
+    created_at INTEGER NOT NULL,
+    last_used_at INTEGER
+  );
+  CREATE INDEX idx_push_devices_user ON push_devices(user_id);
+  CREATE INDEX idx_push_devices_session ON push_devices(session_id);
+
+  -- Device label ("AuraMail for Android", "Chrome on macOS"…) so users can review and revoke their sessions
+  ALTER TABLE sessions ADD COLUMN label_enc TEXT;
+  `,
 ];
 
 export function migrate() {

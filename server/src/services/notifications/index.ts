@@ -11,6 +11,7 @@ import { decodeMeta } from '../store';
 import { extractCalendarEvent } from '../ai';
 import { insertNotification, trimNotifications, type NotificationInput } from './store';
 import { ensureVapid, sendPushToUser, type PushPayload } from './push';
+import { sendFcmToUser } from './fcm';
 
 export {
   listNotifications,
@@ -19,6 +20,7 @@ export {
   clearNotifications,
 } from './store';
 export { getVapidPublicKey, saveSubscription, removeSubscription, sendPushToUser, countSubscriptions } from './push';
+export { getFcmStatus, setFcmServiceAccount, clearFcmServiceAccount, registerDevice, unregisterDevice, countDevices, sendFcmToUser } from './fcm';
 
 let started = false;
 
@@ -172,6 +174,15 @@ export async function handleMailArrived({ userId, accountId, folderId, messageId
   }
   if (created.length === 0 || !settings.push) return;
 
+  // Native apps: one data-only ping per batch; the app fetches the notification itself (nothing readable goes via Google).
+  const latest = created[created.length - 1];
+  sendFcmToUser(userId, {
+    type: 'mail',
+    count: String(created.length),
+    notificationId: latest.id,
+    threadId: latest.threadId ?? '',
+  }).catch((err) => console.error('[notifications] fcm failed', err));
+
   try {
     if (created.length <= PUSH_BATCH_THRESHOLD) {
       for (const n of created) {
@@ -208,6 +219,7 @@ export async function handleSendFailed({ userId, accountId, outboxId, error, sub
   // Failures are always recorded in-app (the user must know); push follows the user's push preference.
   const n = notify(userId, { type: 'send_failed', title, body, accountId });
   if (settings.enabled && settings.push) {
+    sendFcmToUser(userId, { type: 'send_failed', notificationId: n.id }).catch((err) => console.error('[notifications] fcm failed', err));
     await sendPushToUser(userId, {
       title,
       body: n.body,

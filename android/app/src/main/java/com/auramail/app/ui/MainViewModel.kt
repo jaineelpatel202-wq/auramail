@@ -77,11 +77,11 @@ data class ComposeDraft(
     val rawHtml: String? = null,
 )
 
-/** Top-level areas of the app (drawer destinations). Mail and Settings are built; the rest arrive in a later update. */
+/** Top-level areas of the app (drawer destinations). Mail, Dashboard and Settings are built; the rest arrive in a later update. */
 enum class AppArea(val title: String, val blurb: String) {
     Mail("Mail", "All your inboxes in one place."),
-    Ask("Ask AI", "Ask questions about your email and get answers with the messages they came from."),
     Dashboard("Dashboard", "Your week in mail: who writes to you, when, and how it compares with last week."),
+    Ask("Ask AI", "Ask questions about your email and get answers with the messages they came from."),
     Contacts("Contacts", "Everyone you email with, grouped by domain, with notes and favourites."),
     Notifications("Notifications", "New-mail alerts, calendar suggestions and delivery problems in one list."),
     Status("Status", "Live connection health for every linked account: IMAP, SMTP and sync progress."),
@@ -89,15 +89,16 @@ enum class AppArea(val title: String, val blurb: String) {
 }
 
 /** Settings sections (one file each under ui/settings). */
-enum class SettingsId { Profile, Accounts, Signatures, Filters, Labels, Favorites, Reading, Sending, Sync, Appearance, Notifications, Ai, Spam, Integrations, Security, Users, Data }
+enum class SettingsId { Profile, Accounts, Signatures, Filters, Labels, Favorites, Reading, Sending, Sync, Appearance, Notifications, Ai, Spam, Integrations, Privacy, Security, Users, Data }
 
 sealed interface Route {
     data object Mail : Route
     data class Thread(val threadId: String, val subject: String) : Route
     data class Compose(val draft: ComposeDraft) : Route
-    data object Search : Route
+    data class Search(val query: String = "") : Route
     data class Attachment(val messageId: String, val meta: AttachmentMeta) : Route
-    /** Placeholder for areas that are not built yet (Ask AI, Dashboard, Contacts, Notifications, Status). */
+    data object Dashboard : Route
+    /** Placeholder for areas that are not built yet (Ask AI, Contacts, Notifications, Status). */
     data class Area(val area: AppArea) : Route
     data object Settings : Route
     data class Section(val id: SettingsId) : Route
@@ -109,7 +110,7 @@ sealed interface Route {
 }
 
 /** Routes that show the navigation drawer button instead of Back. */
-val Route.isTopLevel: Boolean get() = this == Route.Mail || this is Route.Area || this == Route.Settings
+val Route.isTopLevel: Boolean get() = this == Route.Mail || this == Route.Dashboard || this is Route.Area || this == Route.Settings
 
 enum class Phase { Loading, Setup, SignedOut, SignedIn }
 
@@ -118,6 +119,38 @@ data class UiMessage(val text: String, val actionLabel: String? = null, val acti
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     val api = (app as AuraMailApp).api
     private val realtime = (app as AuraMailApp).realtime
+    private val device = (app as AuraMailApp).device
+
+    /* ───── This-phone privacy: screenshots and app lock (stored only on the device) ───── */
+    var allowScreenshots by mutableStateOf(device.allowScreenshots)
+        private set
+    var appLock by mutableStateOf(device.appLock)
+        private set
+    var lockAfterMinutes by mutableStateOf(device.lockAfterMinutes)
+        private set
+    /** True while the app-lock screen is shown. */
+    var locked by mutableStateOf(device.appLock && api.hasSession)
+        private set
+    private var backgroundedAt = 0L
+
+    fun updateAllowScreenshots(v: Boolean) {
+        device.allowScreenshots = v
+        allowScreenshots = v
+    }
+
+    fun updateAppLock(v: Boolean) {
+        device.appLock = v
+        appLock = v
+    }
+
+    fun updateLockAfter(minutes: Int) {
+        device.lockAfterMinutes = minutes
+        lockAfterMinutes = minutes
+    }
+
+    fun unlock() {
+        locked = false
+    }
 
     var phase by mutableStateOf(Phase.Loading)
         private set
@@ -152,6 +185,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var unreadOnly by mutableStateOf(false)
         private set
+
+    /** Dashboard filters survive leaving the screen (e.g. opening a sender's emails and coming back). */
+    var dashboardFilters by mutableStateOf<com.auramail.app.data.DashboardFilters?>(null)
 
     val backStack = mutableStateListOf<Route>(Route.Mail)
     val current: Route get() = backStack.last()
@@ -229,6 +265,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun signedOut(reason: String?) {
         realtime.stop()
+        locked = false
         user = null
         threads = emptyList()
         accounts = emptyList()
@@ -253,12 +290,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Called when the app returns to the foreground: nothing is kept, so re-ask the server. */
     fun onForeground() {
         if (phase != Phase.SignedIn) return
+        if (appLock && backgroundedAt > 0 && System.currentTimeMillis() - backgroundedAt >= lockAfterMinutes * 60_000L) locked = true
         realtime.start(viewModelScope)
         loadChrome()
         refresh(silent = true)
     }
 
-    fun onBackground() = realtime.stop()
+    fun onBackground() {
+        backgroundedAt = System.currentTimeMillis()
+        realtime.stop()
+    }
 
     /* ───────────── Message list ───────────── */
 
@@ -403,7 +444,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     val isAdmin: Boolean get() = user?.role == "admin"
 
-    fun setUser(u: User) {
+    fun replaceUser(u: User) {
         user = u
     }
 
@@ -518,6 +559,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun toast(text: String) {
         _messages.tryEmit(UiMessage(text))
+    }
+
+    fun toastAction(text: String, label: String, action: () -> Unit) {
+        _messages.tryEmit(UiMessage(text, label, action))
     }
 
     fun folder(id: String?) = folders.firstOrNull { it.id == id }

@@ -8,7 +8,9 @@ struct SettingsRootView: View {
     var body: some View {
         ZStack {
             AuraBackdrop().ignoresSafeArea()
-            if model.phase == .signedIn, model.user != nil {
+            if model.locked {
+                LockView()
+            } else if model.phase == .signedIn, model.user != nil {
                 HStack(spacing: 10) {
                     SettingsSidebar()
                         .frame(width: 256)
@@ -133,7 +135,7 @@ struct SettingsSidebar: View {
 struct HoverRowStyle: ButtonStyle {
     var selected = false
     var radius: CGFloat = 9
-    func makeBody(configuration: Configuration) -> some View { Body(configuration: configuration, selected: selected, radius: radius) }
+    func makeBody(configuration: Configuration) -> Body { Body(configuration: configuration, selected: selected, radius: radius) }
     struct Body: View {
         let configuration: Configuration
         let selected: Bool
@@ -191,6 +193,7 @@ struct SettingsContent: View {
         case .spam: SpamSettings()
         case .integrations: IntegrationsSettings()
         case .security: SecuritySettings()
+        case .devices: DevicesSettings()
         case .users: UsersSettings()
         case .data: DataSettings()
         }

@@ -1,7 +1,9 @@
 import SwiftUI
 
+/// Sign-in screen: a single glass card floating over the backdrop.
 struct LoginView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.aura) private var t
     @State private var email = ""
     @State private var password = ""
     @State private var server = ""
@@ -10,37 +12,31 @@ struct LoginView: View {
     @State private var error: String?
 
     var body: some View {
-        ZStack {
-            LinearGradient(colors: [accent(model.settings.appearance.accent).opacity(0.18), Color(nsColor: .windowBackgroundColor)],
-                           startPoint: .top, endPoint: .bottom).ignoresSafeArea()
-            VStack(spacing: 18) {
-                AppIconView(size: 76)
-                VStack(spacing: 4) {
-                    Text("AuraMail").font(.system(size: 30, weight: .bold))
-                    Text("Sign in to your AuraMail server").font(.title3).foregroundStyle(.secondary)
-                }
-                VStack(spacing: 12) {
-                    TextField("Email", text: $email).textContentType(.username)
-                    SecureField("Password", text: $password).textContentType(.password).onSubmit(submit)
-                    if showServer {
-                        TextField("Server address", text: $server)
+        AuthScaffold(subtitle: "Sign in to your AuraMail server") {
+            VStack(alignment: .leading, spacing: 14) {
+                FormField(label: "Email") { AuraField(placeholder: "you@example.com", text: $email) }
+                FormField(label: "Password") { AuraField(placeholder: "", text: $password, secure: true, onSubmit: submit) }
+                if showServer {
+                    FormField(label: "Server address", hint: "The web address of your AuraMail server.") {
+                        AuraField(placeholder: "https://mail.example.com", text: $server, mono: true, onSubmit: submit)
                     }
-                    if let error { Text(error).foregroundStyle(.red).font(.callout).frame(maxWidth: .infinity, alignment: .leading) }
-                    Button(action: submit) {
-                        Group { if busy { ProgressView().controlSize(.small) } else { Text("Sign in").fontWeight(.semibold) } }
-                            .frame(maxWidth: .infinity).frame(height: 28)
-                    }
-                    .buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.defaultAction).disabled(busy)
-                    Button(showServer ? "Hide server settings" : "Server: \(server.replacingOccurrences(of: "https://", with: ""))") { showServer.toggle() }
-                        .buttonStyle(.link)
                 }
-                .textFieldStyle(.roundedBorder).controlSize(.large)
-                .padding(24).frame(width: 380)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
-                .shadow(color: .black.opacity(0.08), radius: 20, y: 8)
-                Text("Your mail stays on your server. Nothing is stored on this Mac.").font(.footnote).foregroundStyle(.secondary)
+                if let error {
+                    Label(error, systemImage: "exclamationmark.circle.fill").auraFont(12.5, .medium).foregroundStyle(.danger).fixedSize(horizontal: false, vertical: true)
+                }
+                AsyncButton(title: "Sign in", kind: .primary, size: .large, fullWidth: true, busy: busy) { submit() }
+                    .keyboardShortcut(.defaultAction)
+                    .padding(.top, 4)
+                Button { withAnimation(t.spring) { showServer.toggle() } } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "server.rack")
+                        Text(showServer ? "Hide server settings" : server.replacingOccurrences(of: "https://", with: ""))
+                    }
+                    .auraFont(12, .medium).foregroundStyle(t.accentText)
+                }
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity)
             }
-            .padding(40)
         }
         .onAppear { server = model.api.serverURL }
     }
@@ -50,16 +46,108 @@ struct LoginView: View {
         error = nil
         if let e = model.api.setServer(server) { error = e; return }
         server = model.api.serverURL
-        guard !email.isEmpty, !password.isEmpty else { error = "Enter your email and password"; return }
         busy = true
         Task {
             defer { busy = false }
-            do { try await model.login(email: email.trimmingCharacters(in: .whitespaces), password: password) } catch let e as URLError {
-                error = e.code == .cannotFindHost ? "Can't find the server. Check the address." : "The server isn't responding."
+            do {
+                // A brand-new server has no users yet — go straight to first-run setup.
+                if (try? await model.api.authState())?.setupRequired == true { model.phase = .setup; return }
+                guard !email.isEmpty, !password.isEmpty else { error = "Enter your email and password"; return }
+                try await model.login(email: email.trimmingCharacters(in: .whitespaces), password: password)
+            } catch let e as URLError {
+                error = e.code == .cannotFindHost ? "Can’t find the server. Check the address." : "The server isn’t responding."
             } catch {
                 self.error = error.localizedDescription
             }
         }
+    }
+}
+
+/// First-run setup (POST /auth/setup): creates the administrator.
+struct SetupView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.aura) private var t
+    @State private var name = ""
+    @State private var email = ""
+    @State private var password = ""
+    @State private var confirm = ""
+    @State private var busy = false
+    @State private var error: String?
+
+    var body: some View {
+        let strength = PasswordStrength.check(password)
+        let mismatch = !confirm.isEmpty && confirm != password
+        let valid = !name.trimmingCharacters(in: .whitespaces).isEmpty && isValidEmail(email) && strength.problem == nil && !password.isEmpty && confirm == password
+        AuthScaffold(subtitle: "Welcome! Create the administrator account for this server.") {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 8) {
+                    Image(systemName: "server.rack").foregroundStyle(t.accentText)
+                    Text(model.api.serverURL.replacingOccurrences(of: "https://", with: "")).lineLimit(1).truncationMode(.middle)
+                }
+                .auraFont(12, .medium).foregroundStyle(.ink2)
+                .padding(.horizontal, 10).frame(height: 28).background(Color.washActive, in: Capsule())
+                FormField(label: "Your name") { AuraField(placeholder: "Alex Morgan", text: $name) }
+                FormField(label: "Email", hint: "You’ll sign in with this address.", error: !email.isEmpty && !isValidEmail(email) ? "That doesn’t look like an email address" : nil) {
+                    AuraField(placeholder: "you@example.com", text: $email)
+                }
+                FormField(label: "Password") {
+                    AuraField(placeholder: "", text: $password, secure: true)
+                    StrengthMeter(password: password)
+                }
+                FormField(label: "Confirm password", error: mismatch ? "Passwords don’t match" : nil) {
+                    AuraField(placeholder: "", text: $confirm, secure: true, invalid: mismatch, onSubmit: { if valid { submit() } })
+                }
+                if let error {
+                    Label(error, systemImage: "exclamationmark.circle.fill").auraFont(12.5, .medium).foregroundStyle(.danger).fixedSize(horizontal: false, vertical: true)
+                }
+                AsyncButton(title: "Create account", kind: .primary, size: .large, fullWidth: true, busy: busy) { submit() }
+                    .disabled(!valid)
+                    .keyboardShortcut(.defaultAction)
+                Button("Use a different server") { model.phase = .signedOut }
+                    .buttonStyle(.plain).auraFont(12, .medium).foregroundStyle(t.accentText).frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    private func submit() {
+        busy = true
+        error = nil
+        Task {
+            defer { busy = false }
+            do { try await model.setup(name: name.trimmingCharacters(in: .whitespaces), email: email.trimmingCharacters(in: .whitespaces), password: password) }
+            catch { self.error = error.localizedDescription }
+        }
+    }
+}
+
+/// Shared chrome for sign-in and setup.
+struct AuthScaffold<Content: View>: View {
+    let subtitle: String
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        ZStack {
+            AuraBackdrop().ignoresSafeArea()
+            ScrollView {
+                VStack(spacing: 22) {
+                    VStack(spacing: 12) {
+                        AppIconView(size: 78).shadow(color: .black.opacity(0.18), radius: 16, y: 10)
+                        Text("AuraMail").auraFont(30, .bold).foregroundStyle(.ink)
+                        Text(subtitle).auraFont(14).foregroundStyle(.ink2).multilineTextAlignment(.center)
+                    }
+                    content
+                        .padding(26)
+                        .frame(width: 400)
+                        .glass(24, strong: true)
+                    Label("Your mail stays on your server. Nothing is stored on this Mac.", systemImage: "lock.fill")
+                        .auraFont(12, .medium).foregroundStyle(.ink2)
+                }
+                .padding(40)
+                .frame(maxWidth: .infinity, minHeight: 600)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .background(WindowChrome(hideTitle: true))
     }
 }
 
@@ -69,6 +157,7 @@ struct AppIconView: View {
         RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
             .fill(LinearGradient(colors: [Color(hex: "6D5BF6"), Color(hex: "2F7BEA")], startPoint: .topLeading, endPoint: .bottomTrailing))
             .frame(width: size, height: size)
+            .overlay(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous).strokeBorder(.white.opacity(0.25), lineWidth: 1))
             .overlay(Image(systemName: "envelope.fill").font(.system(size: size * 0.42)).foregroundStyle(.white))
             .overlay(alignment: .topTrailing) {
                 Image(systemName: "sparkle").font(.system(size: size * 0.2, weight: .bold)).foregroundStyle(.white).padding(size * 0.12)

@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import type { AuthState } from '@shared/types';
 import { HttpError, parse, route } from '../lib/http';
-import { createSession, destroySession, requireAuth, uid } from '../auth/sessions';
+import { createSession, currentSessionId, destroySession, listSessions, requireAuth, revokeOtherSessions, revokeSessionById, uid } from '../auth/sessions';
 import { checkNewPassword, dummyPasswordHash, verifyPassword } from '../auth/passwords';
 import { beginLoginAttempt, countAttempt } from '../auth/throttle';
 import { countUsers, createUser, findUserRowByEmail, getUserRow, rowToUser, touchLogin, updateUser } from '../services/users';
@@ -26,7 +26,7 @@ authRouter.post(
     const weak = await checkNewPassword(body.password);
     if (weak) throw new HttpError(400, weak);
     const user = await createUser({ ...body, role: 'admin' }, { onlyIfNoUsers: true });
-    createSession(res, user.id);
+    createSession(res, user.id, req);
     touchLogin(user.id);
     res.status(201).json({ user });
   }),
@@ -43,7 +43,7 @@ authRouter.post(
     if (!row || !ok) throw new HttpError(401, 'Invalid email or password');
     if (row.disabled) throw new HttpError(403, 'This user has been disabled by an administrator');
     succeeded();
-    createSession(res, row.id);
+    createSession(res, row.id, req);
     touchLogin(row.id);
     res.json({ user: rowToUser(row) });
   }),
@@ -85,7 +85,37 @@ authRouter.post(
     const weak = await checkNewPassword(body.newPassword);
     if (weak) throw new HttpError(400, weak);
     await updateUser(row.id, { password: body.newPassword });
-    createSession(res, row.id);
+    createSession(res, row.id, req);
     res.json({ ok: true });
+  }),
+);
+
+/* ───────────── Signed-in devices ───────────── */
+
+authRouter.get(
+  '/sessions',
+  requireAuth,
+  route((req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    res.json(listSessions(uid(req), currentSessionId(req)));
+  }),
+);
+
+authRouter.delete(
+  '/sessions/:id',
+  requireAuth,
+  route((req, res) => {
+    const id = String(req.params.id);
+    if (currentSessionId(req)?.startsWith(id)) throw new HttpError(400, 'Use Sign out to end this session');
+    if (!revokeSessionById(uid(req), id)) throw new HttpError(404, 'Session not found');
+    res.json({ ok: true });
+  }),
+);
+
+authRouter.post(
+  '/sessions/revoke-others',
+  requireAuth,
+  route((req, res) => {
+    res.json({ ok: true, revoked: revokeOtherSessions(uid(req), currentSessionId(req)) });
   }),
 );

@@ -3,12 +3,22 @@ import Foundation
 struct APIError: LocalizedError {
     let status: Int
     let message: String
+    /// Server asked for the account password before it will apply this change (e.g. a new filter forward target).
+    var passwordRequired = false
     var errorDescription: String? { message }
 }
 
-/// Stores the session token — the only thing the app keeps on disk — in an owner-only (0600) file
-/// under Application Support. Mail, folders and settings are never written anywhere.
+/// Stores the session token — the only secret the app keeps. Prefers the data-protection keychain
+/// (this-device-only, after first unlock); that needs a keychain-access-group entitlement, which an ad-hoc signed build
+/// doesn't have (SecItem returns errSecMissingEntitlement), so it falls back to an owner-only (0600) file under
+/// Application Support. Mail, folders and settings are never written anywhere.
 enum TokenStore {
+    private static let service = "com.auramail.mac.session"
+    private static var keychainQuery: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: "am_session",
+         kSecUseDataProtectionKeychain as String: true]
+    }
+
     private static var file: URL {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("AuraMail", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -16,14 +26,37 @@ enum TokenStore {
     }
 
     static func read() -> String? {
+        var q = keychainQuery
+        q[kSecReturnData as String] = true
+        var out: CFTypeRef?
+        if SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data, let t = String(data: d, encoding: .utf8), !t.isEmpty { return t }
         guard let s = try? String(contentsOf: file, encoding: .utf8) else { return nil }
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
         return t.isEmpty ? nil : t
     }
 
     static func write(_ value: String?) {
+        SecItemDelete(keychainQuery as CFDictionary)
         guard let value else { try? FileManager.default.removeItem(at: file); return }
+        var add = keychainQuery
+        add[kSecValueData as String] = Data(value.utf8)
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        if SecItemAdd(add as CFDictionary, nil) == errSecSuccess {
+            try? FileManager.default.removeItem(at: file)
+            return
+        }
         FileManager.default.createFile(atPath: file.path, contents: Data(value.utf8), attributes: [.posixPermissions: 0o600])
+    }
+}
+
+/// Refuses any redirect that would leave the configured server's origin, so the session cookie header
+/// (added manually per request) can never be replayed to another host, scheme or port.
+final class RedirectGuard: NSObject, URLSessionTaskDelegate {
+    weak var client: APIClient?
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        guard let url = request.url, client?.isServer(url) == true else { return completionHandler(nil) }
+        completionHandler(request)
     }
 }
 
@@ -44,6 +77,12 @@ final class APIClient: @unchecked Sendable {
 
     let decoder = JSONDecoder()
     let encoder = JSONEncoder()
+    private let redirectGuard = RedirectGuard()
+
+    static let userAgent: String = {
+        let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+        return "AuraMail-Mac/\(v)"
+    }()
 
     init() {
         serverURL = UserDefaults.standard.string(forKey: "server") ?? APIClient.defaultServer
@@ -54,13 +93,16 @@ final class APIClient: @unchecked Sendable {
         cfg.httpShouldSetCookies = false
         cfg.httpCookieAcceptPolicy = .never
         cfg.timeoutIntervalForRequest = 90
-        session = URLSession(configuration: cfg)
+        cfg.httpAdditionalHeaders = ["User-Agent": APIClient.userAgent]
+        session = URLSession(configuration: cfg, delegate: redirectGuard, delegateQueue: nil)
         let s = URLSessionConfiguration.ephemeral
         s.urlCache = nil
         s.httpShouldSetCookies = false
         s.timeoutIntervalForRequest = .infinity
         s.timeoutIntervalForResource = .infinity
-        streamSession = URLSession(configuration: s)
+        s.httpAdditionalHeaders = ["User-Agent": APIClient.userAgent]
+        streamSession = URLSession(configuration: s, delegate: redirectGuard, delegateQueue: nil)
+        redirectGuard.client = self
     }
 
     /// Normalises and saves the server address. Returns an error message when invalid.
@@ -84,6 +126,13 @@ final class APIClient: @unchecked Sendable {
 
     var serverHost: String? { URL(string: serverURL)?.host }
 
+    /// True when `url` has exactly the configured server's scheme, host and port.
+    func isServer(_ url: URL) -> Bool {
+        guard let base = URL(string: serverURL) else { return false }
+        func port(_ u: URL) -> Int? { u.port ?? (u.scheme?.lowercased() == "https" ? 443 : u.scheme?.lowercased() == "http" ? 80 : nil) }
+        return url.scheme?.lowercased() == base.scheme?.lowercased() && url.host?.lowercased() == base.host?.lowercased() && port(url) == port(base)
+    }
+
     func url(_ path: String, _ query: [String: String?] = [:]) -> URL {
         var c = URLComponents(string: serverURL + "/api" + path)!
         let items = query.compactMap { k, v in v.flatMap { $0.isEmpty ? nil : URLQueryItem(name: k, value: $0) } }
@@ -100,7 +149,8 @@ final class APIClient: @unchecked Sendable {
     func authorize(_ req: inout URLRequest) {
         req.setValue("1", forHTTPHeaderField: "X-AuraMail")
         req.setValue("no-store", forHTTPHeaderField: "Cache-Control")
-        if let token, req.url?.host == serverHost { req.setValue("\(APIClient.sessionCookie)=\(token)", forHTTPHeaderField: "Cookie") }
+        req.setValue(APIClient.userAgent, forHTTPHeaderField: "User-Agent")
+        if let token, let url = req.url, isServer(url) { req.setValue("\(APIClient.sessionCookie)=\(token)", forHTTPHeaderField: "Cookie") }
     }
 
     private func capture(_ res: HTTPURLResponse) {
@@ -130,8 +180,10 @@ final class APIClient: @unchecked Sendable {
                 clearSession()
                 await MainActor.run { onUnauthorized?() }
             }
-            let msg = (try? decoder.decode(ApiErrorBody.self, from: data))?.error
-            throw APIError(status: http.statusCode, message: msg?.isEmpty == false ? msg! : "Server error (\(http.statusCode))")
+            let body = try? decoder.decode(ApiErrorBody.self, from: data)
+            let msg = body?.error
+            throw APIError(status: http.statusCode, message: msg?.isEmpty == false ? msg! : "Server error (\(http.statusCode))",
+                           passwordRequired: body?.details?.passwordRequired == true)
         }
         return data
     }

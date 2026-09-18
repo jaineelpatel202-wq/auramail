@@ -209,6 +209,11 @@ function validate(userId: string, input: Pick<FilterInput, 'accountId' | 'condit
       if (problem) throw badRequest(problem);
     }
   }
+  const forwards = input.actions.filter((a) => a.type === 'forward');
+  if (forwards.length > 5) throw badRequest('A filter can divert to at most 5 addresses');
+  for (const a of forwards) {
+    if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(a.to.trim())) throw badRequest(`"${a.to}" is not a valid email address`);
+  }
   for (const a of input.actions) {
     if (a.type !== 'move') continue;
     const folder = getFolderRow(userId, a.folderId);

@@ -53,6 +53,21 @@ enum EmailHTML {
         return (html, remote)
     }
 
+    /// Removes every remote (http/https/protocol-relative) reference — used when the WebKit block list is unavailable,
+    /// so remote-image blocking still fails closed.
+    static func stripRemote(_ html: String) -> String {
+        var h = html
+        let patterns = [
+            #"(?i)\b(src|background|poster|srcset|href|action|data)\s*=\s*(["'])\s*(https?:)?//[^"']*\2"#,
+            #"(?i)\b(src|background|poster|srcset|data)\s*=\s*(https?:)?//[^\s>]+"#,
+            #"(?i)url\(\s*(["']?)\s*(https?:)?//[^)]*\)"#,
+            #"(?i)@import[^;]+;"#,
+            #"(?i)<link\b[^>]*>"#,
+        ]
+        for p in patterns { h = h.replacingOccurrences(of: p, with: "", options: .regularExpression) }
+        return h
+    }
+
     static func escape(_ s: String) -> String {
         s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
@@ -62,8 +77,9 @@ enum EmailHTML {
         s.replacingOccurrences(of: #"(https?://[^\s<]+)"#, with: "<a href=\"$1\">$1</a>", options: .regularExpression)
     }
 
-    static func wrap(_ body: String) -> String {
-        """
+    static func wrap(_ body: String, dark: Bool = false) -> String {
+        let adaptive = dark ? "html,body{background:#1b1d25!important;color:#e9ebf0!important;} *{background-color:transparent!important;color:inherit!important;border-color:#3a3f4b!important;} a{color:#7fb5ff!important;} img{opacity:.92}" : ""
+        return """
         <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
         <style>
           html,body{margin:0;padding:0;background:#fff;color:#111418;}
@@ -73,6 +89,7 @@ enum EmailHTML {
           pre{white-space:pre-wrap;}
           a{color:#1f5ad6;}
           blockquote{margin:8px 0 8px 4px;padding-left:12px;border-left:3px solid #cfd5df;color:#363b47;}
+          \(adaptive)
         </style></head><body>\(body)</body></html>
         """
     }
@@ -84,6 +101,7 @@ struct EmailWebView: NSViewRepresentable {
     let api: APIClient
     let html: String
     let allowRemote: Bool
+    var dark = false
     var onMailto: (URL) -> Void = { _ in }
     @Binding var height: CGFloat
 
@@ -105,10 +123,10 @@ struct EmailWebView: NSViewRepresentable {
 
     func updateNSView(_ web: WKWebView, context: Context) {
         context.coordinator.parent = self
-        let key = "\(html.hashValue)-\(allowRemote)"
+        let key = "\(html.hashValue)-\(allowRemote)-\(dark)"
         guard context.coordinator.loadedKey != key else { return }
         context.coordinator.loadedKey = key
-        let doc = EmailHTML.wrap(html)
+        let doc = EmailHTML.wrap(html, dark: dark)
         let rules = web.configuration.userContentController
         rules.removeAllContentRuleLists()
         if allowRemote {
@@ -118,8 +136,14 @@ struct EmailWebView: NSViewRepresentable {
             web.loadHTMLString(doc, baseURL: nil)
         } else {
             WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "am-block-remote", encodedContentRuleList: Self.rulesJSON) { list, _ in
-                if let list { Self.blockRules = list; rules.add(list) }
-                web.loadHTMLString(doc, baseURL: nil)
+                if let list {
+                    Self.blockRules = list
+                    rules.add(list)
+                    web.loadHTMLString(doc, baseURL: nil)
+                } else {
+                    // Fail closed: without the block list, show the body with every remote reference removed.
+                    web.loadHTMLString(EmailHTML.wrap(EmailHTML.stripRemote(html), dark: dark), baseURL: nil)
+                }
             }
         }
     }
@@ -144,8 +168,19 @@ struct EmailWebView: NSViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            guard action.navigationType == .linkActivated, let url = action.request.url else { return decisionHandler(.allow) }
-            if url.scheme?.lowercased() == "mailto" { parent.onMailto(url) } else { NSWorkspace.shared.open(url) }
+            guard let url = action.request.url else { return decisionHandler(.cancel) }
+            let scheme = url.scheme?.lowercased() ?? ""
+            // The body itself is loaded with loadHTMLString (about:blank); inline attachments use our scheme.
+            if action.navigationType != .linkActivated {
+                let inline = ["about", "data", AttachmentSchemeHandler.scheme].contains(scheme)
+                let subframe = action.targetFrame?.isMainFrame == false && ["http", "https"].contains(scheme)
+                return decisionHandler(inline || subframe ? .allow : .cancel)
+            }
+            switch scheme {
+            case "mailto": parent.onMailto(url)
+            case "http", "https", "tel": NSWorkspace.shared.open(url)
+            default: break   // file:, javascript:, custom app schemes… are ignored
+            }
             decisionHandler(.cancel)
         }
     }

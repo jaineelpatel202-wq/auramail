@@ -369,7 +369,9 @@ export const hashDomain = (userId: string, domain: string) => blindHash(userId, 
 export const domainOf = (address: string) => (address.split('@')[1] ?? '').trim().toLowerCase();
 
 /**
- * Decide which conversation a message belongs to.
+ * Decide which conversation a message belongs to. Conversations never span linked accounts: every lookup is limited to
+ * the account the message was delivered to (an email sent to two of the user's addresses gives two conversations).
+ * `+account_id` filters without letting SQLite pick the account index, which would scan the whole mailbox per lookup.
  *  1. In-Reply-To / References match a stored Message-ID (or a stored message references this one)
  *  2. Reply/forward-prefixed subject matching a message from the last 60 days
  *  3. Same subject and at least one shared participant (not the user's own addresses) within 60 days
@@ -377,35 +379,38 @@ export const domainOf = (address: string) => (address.split('@')[1] ?? '').trim(
  */
 export function resolveThread(
   userId: string,
+  accountId: string,
   meta: Pick<StoredMeta, 'messageId' | 'inReplyTo' | 'references' | 'subject' | 'from' | 'to' | 'cc' | 'bcc'>,
   date: number,
 ): { threadId: string; isFollowUp: boolean } {
   const refs = [meta.inReplyTo, ...meta.references].filter((r): r is string => !!r).map((r) => hashMessageId(userId, r));
   for (const h of refs.reverse()) {
     const hit =
-      db.prepare<[string, string], { thread_id: string }>('SELECT thread_id FROM messages WHERE user_id = ? AND message_id_hash = ? LIMIT 1').get(userId, h) ??
       db
-        .prepare<[string, string], { thread_id: string }>(
-          'SELECT m.thread_id FROM message_refs r JOIN messages m ON m.id = r.message_id WHERE r.user_id = ? AND r.ref_hash = ? LIMIT 1',
+        .prepare<[string, string, string], { thread_id: string }>('SELECT thread_id FROM messages WHERE user_id = ? AND message_id_hash = ? AND +account_id = ? LIMIT 1')
+        .get(userId, h, accountId) ??
+      db
+        .prepare<[string, string, string], { thread_id: string }>(
+          'SELECT m.thread_id FROM message_refs r JOIN messages m ON m.id = r.message_id WHERE r.user_id = ? AND r.ref_hash = ? AND +m.account_id = ? LIMIT 1',
         )
-        .get(userId, h);
+        .get(userId, h, accountId);
     if (hit) return { threadId: hit.thread_id, isFollowUp: true };
   }
   if (meta.messageId) {
     const child = db
-      .prepare<[string, string], { thread_id: string }>(
-        'SELECT m.thread_id FROM message_refs r JOIN messages m ON m.id = r.message_id WHERE r.user_id = ? AND r.ref_hash = ? LIMIT 1',
+      .prepare<[string, string, string], { thread_id: string }>(
+        'SELECT m.thread_id FROM message_refs r JOIN messages m ON m.id = r.message_id WHERE r.user_id = ? AND r.ref_hash = ? AND +m.account_id = ? LIMIT 1',
       )
-      .get(userId, hashMessageId(userId, meta.messageId));
+      .get(userId, hashMessageId(userId, meta.messageId), accountId);
     if (child) return { threadId: child.thread_id, isFollowUp: false };
   }
   const normalized = normalizeSubject(meta.subject);
   if (normalized.length >= 3 && (hasReplyPrefix(meta.subject) || refs.length > 0)) {
     const hit = db
-      .prepare<[string, string, number, number], { thread_id: string }>(
-        'SELECT thread_id FROM messages WHERE user_id = ? AND subject_hash = ? AND date BETWEEN ? AND ? ORDER BY date DESC LIMIT 1',
+      .prepare<[string, string, string, number, number], { thread_id: string }>(
+        'SELECT thread_id FROM messages WHERE user_id = ? AND subject_hash = ? AND +account_id = ? AND date BETWEEN ? AND ? ORDER BY date DESC LIMIT 1',
       )
-      .get(userId, blindHash(userId, normalized.toLowerCase(), 'subject'), date - 60 * 86_400_000, date + 86_400_000);
+      .get(userId, blindHash(userId, normalized.toLowerCase(), 'subject'), accountId, date - 60 * 86_400_000, date + 86_400_000);
     if (hit) return { threadId: hit.thread_id, isFollowUp: true };
   }
   if (groupsBySubject(meta)) {
@@ -417,10 +422,10 @@ export function resolveThread(
       const hit = db
         .prepare<(string | number)[], { thread_id: string }>(
           `SELECT m.thread_id FROM messages m JOIN message_addresses a ON a.message_id = m.id
-           WHERE m.user_id = ? AND m.subject_hash = ? AND m.date BETWEEN ? AND ? AND a.addr_hash IN (${placeholders(people.length)})
+           WHERE m.user_id = ? AND m.subject_hash = ? AND +m.account_id = ? AND m.date BETWEEN ? AND ? AND a.addr_hash IN (${placeholders(people.length)})
            ORDER BY m.date DESC LIMIT 1`,
         )
-        .get(userId, blindHash(userId, normalized.toLowerCase(), 'subject'), date - GROUPING_WINDOW_MS, date + GROUPING_WINDOW_MS, ...people);
+        .get(userId, blindHash(userId, normalized.toLowerCase(), 'subject'), accountId, date - GROUPING_WINDOW_MS, date + GROUPING_WINDOW_MS, ...people);
       if (hit) return { threadId: hit.thread_id, isFollowUp: refs.length > 0 || hasReplyPrefix(meta.subject) };
     }
   }
@@ -460,7 +465,7 @@ export function insertMessage(userId: string, input: NewMessageInput): { id: str
     if (existing) return { id: existing.id, threadId: existing.thread_id, isFollowUp: !!existing.is_followup, inserted: false };
   }
   const m = input.meta;
-  const thread = input.thread ?? resolveThread(userId, m, input.date);
+  const thread = input.thread ?? resolveThread(userId, input.accountId, m, input.date);
   const id = newId();
   const normalized = normalizeSubject(m.subject).toLowerCase();
   const fromAddr = m.from.address.toLowerCase();

@@ -28,7 +28,11 @@ import okio.source
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-class ApiException(val status: Int, message: String) : IOException(message)
+class ApiException(val status: Int, message: String, val details: JsonElement? = null) : IOException(message) {
+    /** The server wants the account password again (e.g. adding a forwarding address to a filter). */
+    val passwordRequired: Boolean
+        get() = runCatching { (details as? kotlinx.serialization.json.JsonObject)?.get("passwordRequired")?.let { (it as kotlinx.serialization.json.JsonPrimitive).content == "true" } }.getOrNull() == true
+}
 
 val AppJson = Json {
     ignoreUnknownKeys = true
@@ -47,11 +51,12 @@ val AppJson = Json {
  */
 class Api(context: Context) {
     private val prefs = context.getSharedPreferences("session", Context.MODE_PRIVATE)
+    private val secure = SecureStore(context, prefs)
     private val resolver = context.contentResolver
 
     var serverUrl: String = prefs.getString("server", null) ?: BuildConfig.DEFAULT_SERVER
         private set
-    private var token: String? = prefs.getString("token", null)
+    private var token: String? = secure.getString("token")
 
     val hasSession: Boolean get() = token != null
 
@@ -64,6 +69,9 @@ class Api(context: Context) {
 
     val http: OkHttpClient = OkHttpClient.Builder()
         .cache(null)
+        // Never follow redirects: OkHttp would carry the manually-set session Cookie header to another host.
+        .followRedirects(false)
+        .followSslRedirects(false)
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(90, TimeUnit.SECONDS)
         .writeTimeout(120, TimeUnit.SECONDS)
@@ -76,6 +84,7 @@ class Api(context: Context) {
             }
             val req = chain.request()
             val b = req.newBuilder()
+                .header("User-Agent", USER_AGENT)
                 .header("X-AuraMail", "1")
                 .header("Accept", "application/json")
                 .header("Cache-Control", "no-store")
@@ -90,7 +99,11 @@ class Api(context: Context) {
     /** Long-lived connection for server-sent events (no read timeout). */
     val streaming: OkHttpClient = http.newBuilder().readTimeout(0, TimeUnit.SECONDS).build()
 
-    fun isOurHost(url: HttpUrl): Boolean = url.host == serverUrl.toHttpUrlOrNull()?.host
+    /** Same origin as the configured server: scheme, host and port must all match. */
+    fun isOurHost(url: HttpUrl): Boolean {
+        val server = serverUrl.toHttpUrlOrNull() ?: return false
+        return url.scheme == server.scheme && url.host.equals(server.host, ignoreCase = true) && url.port == server.port
+    }
 
     private fun captureSession(res: Response) {
         for (h in res.headers("Set-Cookie")) {
@@ -104,7 +117,7 @@ class Api(context: Context) {
 
     private fun setToken(value: String?) {
         token = value
-        prefs.edit().apply { if (value == null) remove("token") else putString("token", value) }.apply()
+        secure.putString("token", value)
     }
 
     fun clearSession() = setToken(null)
@@ -137,13 +150,14 @@ class Api(context: Context) {
     suspend fun execute(request: Request): String = withContext(io) {
         http.newCall(request).execute().use { res ->
             val body = res.body?.string().orEmpty()
+            if (res.isRedirect) throw ApiException(res.code, "The server redirected the request — check the server address")
             if (!res.isSuccessful) {
                 if (res.code == 401 && request.url.encodedPath != "/api/auth/login") {
                     clearSession()
                     _unauthorized.tryEmit(Unit)
                 }
-                val msg = runCatching { AppJson.decodeFromString(ApiErrorBody.serializer(), body).error }.getOrNull()
-                throw ApiException(res.code, msg?.takeIf { it.isNotBlank() } ?: "Server error (${res.code})")
+                val err = runCatching { AppJson.decodeFromString(ApiErrorBody.serializer(), body) }.getOrNull()
+                throw ApiException(res.code, err?.error?.takeIf { it.isNotBlank() } ?: "Server error (${res.code})", err?.details)
             }
             body
         }
@@ -151,7 +165,7 @@ class Api(context: Context) {
 
     suspend fun bytes(url: String): Pair<ByteArray, String?> = withContext(io) {
         http.newCall(Request.Builder().url(url).build()).execute().use { res ->
-            if (!res.isSuccessful) throw ApiException(res.code, "Download failed (${res.code})")
+            if (!res.isSuccessful || res.isRedirect) throw ApiException(res.code, "Download failed (${res.code})")
             (res.body?.bytes() ?: ByteArray(0)) to res.header("Content-Type")
         }
     }
@@ -226,6 +240,8 @@ class Api(context: Context) {
 
     companion object {
         const val SESSION_COOKIE = "am_session"
+        /** Lets the server label this device in the signed-in devices list. */
+        val USER_AGENT = "AuraMail-Android/${BuildConfig.VERSION_NAME}"
         val JSON = "application/json; charset=utf-8".toMediaType()
 
         /** Test hook: answer a request with (status, JSON body) instead of the network. Never set in the app. */

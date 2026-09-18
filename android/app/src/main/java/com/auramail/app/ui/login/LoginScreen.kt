@@ -273,3 +273,35 @@ fun SetupScreen(vm: MainViewModel) {
         AuraButton("I already have an account", { vm.showSignIn() }, Modifier.fillMaxWidth(), kind = ButtonKind.Ghost, small = true)
     }
 }
+
+/* ───────────── App lock ───────────── */
+
+/** Implemented by MainActivity with BiometricPrompt; absent (null) in previews/tests. */
+interface AppLockAuth {
+    fun available(): Boolean
+    fun authenticate(title: String, onResult: (Boolean, String?) -> Unit)
+}
+
+val LocalAppLock = androidx.compose.runtime.staticCompositionLocalOf<AppLockAuth?> { null }
+
+@Composable
+fun LockScreen(vm: MainViewModel) {
+    val auth = LocalAppLock.current
+    var error by remember { mutableStateOf<String?>(null) }
+    fun unlock() {
+        if (auth == null || !auth.available()) {
+            // The screen lock was removed from the phone: nothing to verify against, so let the user in.
+            vm.unlock(); return
+        }
+        auth.authenticate("Unlock AuraMail") { ok, message -> if (ok) vm.unlock() else error = message }
+    }
+    androidx.compose.runtime.LaunchedEffect(Unit) { unlock() }
+    AuthFrame("AuraMail is locked", "Unlock with your fingerprint, face or screen lock.", "App lock is on. Change it in Settings → Privacy & devices.") {
+        vm.user?.let { u ->
+            Text(u.email, Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyLarge, color = Aura.colors.text, textAlign = TextAlign.Center)
+        }
+        InlineError(error)
+        AuraButton("Unlock", ::unlock, Modifier.fillMaxWidth(), icon = Icons.Outlined.Lock)
+        AuraButton("Sign out", { vm.logout() }, Modifier.fillMaxWidth(), kind = ButtonKind.Ghost, small = true)
+    }
+}

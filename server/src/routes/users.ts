@@ -78,7 +78,7 @@ usersRouter.patch(
 
     const user = await updateUser(id, body);
     // updateUser revokes sessions on password change — keep the acting admin signed in when editing themselves.
-    if (self && body.password) createSession(res, id);
+    if (self && body.password) createSession(res, id, req);
     res.json(user);
   }),
 );

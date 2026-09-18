@@ -57,6 +57,7 @@ The web app's look, translated natively. Light by default, readable dark text in
 - **Users** (admin only): list, create, edit (name/email/role/password/disabled), delete.
 - **Data**: flush (`POST /data/flush` with scope + `confirm: "FLUSH"`), sign out.
 - Labels management (create, rename, recolour, reorder, delete) and sidebar **favorites** (`settings.sidebar.favorites`).
+- **Dashboard** (moved up from Phase 3 at the user's request — must be visible now): see Phase 3 spec below.
 
 ### Phase 2: mail, compose & AI in mail
 - Categories (primary/work/…) filter, unread-only, multi-select with bulk actions, all message actions incl. categorize,
@@ -73,6 +74,22 @@ The web app's look, translated natively. Light by default, readable dark text in
   attachments), rewrite (`POST /ai/rewrite`: improve/shorten/expand/formal/friendly/fix_grammar/continue), writing check
   (`POST /ai/writing-check` suggestions you can apply).
 - System notifications for new mail while the app runs (respect notification settings).
+- **Divert (auto-forward)**: filters get a "Forward to…" action (`{ type: 'forward', to: 'someone@example.com' }`, max 5
+  per filter). Every matching *new* inbox arrival is forwarded from the account it arrived in, immediately (no undo window),
+  and recorded in the **divert log**: `GET /api/filters/diverts?limit=` → `DivertLogEntry[]` (status queued/sending/sent/
+  failed/cancelled/skipped, error, forwardedTo, filterName, from, subject, threadId to open the original), `DELETE
+  /api/filters/diverts` clears it. Show the log in the app (e.g. Settings → Filters → Divert log, and from the filter).
+  "Run on existing mail" never diverts. Loop-protected server-side.
+- **Android push (Firebase Cloud Messaging)**: the server sends data-only pings (`{type: 'mail'|'send_failed'|'test',
+  notificationId, threadId, count}`) — no mail content goes through Google. On receipt the app fetches
+  `GET /api/notifications` over its own session and posts the notification itself. Register the FCM token with
+  `POST /api/push/fcm/register {token, platform:'android', name}`, unregister on sign-out (`/api/push/fcm/unregister`),
+  `GET /api/push/fcm/status` (configured, devices; admins also get projectId/source), `POST /api/push/fcm/test`.
+  Admins upload the Firebase service-account JSON from the app: `PUT /api/push/fcm/config {serviceAccountJson}`, `DELETE`.
+  The Firebase client config (`google-services.json`) is needed at build time.
+- **Distinct, recordable push sound (Android)**: push alerts use their own notification channel with a custom sound,
+  different from other AuraMail notifications. In Settings → Notifications the user can **record** a sound with the
+  microphone (a few seconds, preview/re-record/reset to default); it becomes the push channel's sound.
 
 ### Phase 3: other areas
 - **Ask AI**: conversations list, new question, answers (markdown) with source-email references that open the thread,

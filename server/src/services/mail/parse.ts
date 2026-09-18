@@ -17,6 +17,8 @@ export const SELECTED_HEADERS = [
   'arc-authentication-results',
   'received-spf',
   'x-mailer',
+  'x-auramail-diverted',
+  'content-type',
   'precedence',
   'auto-submitted',
   'return-path',

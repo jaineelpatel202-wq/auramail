@@ -19,6 +19,8 @@ struct WindowChrome: NSViewRepresentable {
             w.titlebarAppearsTransparent = true
             w.styleMask.insert(.fullSizeContentView)
             if hideTitle { w.titleVisibility = .hidden }
+            w.titlebarSeparatorStyle = .none
+            w.toolbar?.showsBaselineSeparator = false
         }
     }
 }

@@ -45,6 +45,8 @@ fun prepareBody(api: Api, m: MessageDetail): Pair<String, Boolean> {
     return html to remote
 }
 
+private fun empty() = WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+
 private fun linkify(s: String) = Regex("(https?://[^\\s<]+)").replace(s) { "<a href=\"${it.value}\">${it.value}</a>" }
 
 /** Dark re-colouring used when Settings → Reading → Message body is "Adaptive" and the app is in dark mode. */
@@ -125,17 +127,21 @@ fun EmailWebView(
             web.webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                     val url = request.url.toString()
-                    val parsed = url.toHttpUrlOrNull() ?: return null
-                    if (url.startsWith("data:")) return null
+                    // data: URIs are inline content; anything else that isn't http(s) is refused.
+                    val parsed = url.toHttpUrlOrNull() ?: return if (url.startsWith("data:")) null else empty()
                     if (api.isOurHost(parsed)) {
+                        // Only inline attachments are fetched with the session; any other same-server URL in an email
+                        // (e.g. <img src="/api/...">) must never trigger an authenticated request.
+                        if (!parsed.encodedPath.startsWith("/api/attachments/")) return empty()
                         return runCatching {
                             api.http.newCall(Request.Builder().url(parsed).build()).execute().use { res ->
+                                if (!res.isSuccessful) return@use empty()
                                 val type = res.header("Content-Type")?.substringBefore(';') ?: "application/octet-stream"
                                 WebResourceResponse(type, null, ByteArrayInputStream(res.body?.bytes() ?: ByteArray(0)))
                             }
-                        }.getOrNull()
+                        }.getOrElse { empty() }
                     }
-                    if (!allowRemote) return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                    if (!allowRemote) return empty()
                     return null
                 }
 
@@ -150,8 +156,14 @@ fun EmailWebView(
 
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     val uri = request.url
-                    if (uri.scheme.equals("mailto", true)) onMailto(uri)
-                    else runCatching { view.context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    // Allow-list: web, mail and phone links only. intent:, file:, javascript: and custom schemes are ignored.
+                    when (uri.scheme?.lowercase()) {
+                        "mailto" -> onMailto(uri)
+                        "http", "https", "tel" -> runCatching {
+                            view.context.startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }
+                        else -> Unit
+                    }
                     return true
                 }
             }

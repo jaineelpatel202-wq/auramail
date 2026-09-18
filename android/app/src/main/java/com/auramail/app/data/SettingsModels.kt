@@ -83,9 +83,9 @@ data class AccountStatus(
 @Serializable
 data class FilterCondition(val field: String = "from", val operator: String = "contains", val value: String = "")
 
-/** { type: 'move', folderId } | { type: 'categorize', category } | { type: 'mark_read' | 'flag' | 'mark_spam' | 'trash' | 'no_notify' } */
+/** { type: 'move', folderId } | { type: 'categorize', category } | { type: 'forward', to } | { type: 'mark_read' | 'flag' | 'mark_spam' | 'trash' | 'no_notify' } */
 @Serializable
-data class FilterAction(val type: String, val folderId: String? = null, val category: String? = null)
+data class FilterAction(val type: String, val folderId: String? = null, val category: String? = null, val to: String? = null)
 
 @Serializable
 data class MailFilter(
@@ -165,3 +165,10 @@ data class ClearCacheResult(val ok: Boolean = false, val removed: Int = 0)
 
 @Serializable
 data class OkResult(val ok: Boolean = false)
+
+/** GET /api/auth/sessions */
+@Serializable
+data class DeviceSession(val id: String, val label: String = "Unknown device", val createdAt: Long = 0, val lastSeenAt: Long = 0, val current: Boolean = false)
+
+@Serializable
+data class RevokeResult(val ok: Boolean = false, val revoked: Int = 0)

@@ -5,7 +5,7 @@ import { FlaskConical, Info, Paperclip, Plus, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Account, FilterAction, FilterCondition, FilterInput, Folder, MailFilter, MessageSummary } from '@shared/types';
 import { Button, Checkbox, Field, IconButton, Input, Modal, SegmentedControl, Select, useConfirm } from '@/components/ui';
-import { errorMessage, patch, post } from '@/lib/api';
+import { ApiError, errorMessage, patch, post } from '@/lib/api';
 import { qk } from '@/lib/queryKeys';
 import { CATEGORY_META, cn, displayName, formatListDate } from '@/lib/utils';
 import { buildFolderTree, flattenTree } from './FolderTree';
@@ -58,6 +58,7 @@ function validateDraft(d: Draft): string | null {
   }
   if (!d.actions.length) return 'Add at least one action';
   if (d.actions.some((a) => a.type === 'move' && !a.folderId)) return 'Choose a folder to move messages to';
+  if (d.actions.some((a) => a.type === 'forward' && !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(a.to.trim()))) return 'Enter a valid address to forward to';
   return null;
 }
 
@@ -67,6 +68,9 @@ export function FilterBuilder({ open, seed, accounts, folders, onClose }: { open
   const [draft, setDraft] = useState<Draft>(() => draftFromSeed({}));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Forwarding to a new address needs the account password (server-enforced).
+  const [password, setPassword] = useState('');
+  const [needsPassword, setNeedsPassword] = useState(false);
   const [testing, setTesting] = useState(false);
   const [test, setTest] = useState<TestResult | null>(null);
   const [testError, setTestError] = useState<string | null>(null);
@@ -148,7 +152,8 @@ export function FilterBuilder({ open, seed, accounts, folders, onClose }: { open
       enabled: draft.enabled,
     };
     try {
-      const saved = existing ? await patch<MailFilter>(`/filters/${existing.id}`, body) : await post<MailFilter>('/filters', body);
+      const payload = password ? { ...body, currentPassword: password } : body;
+      const saved = existing ? await patch<MailFilter>(`/filters/${existing.id}`, payload) : await post<MailFilter>('/filters', payload);
       await qc.invalidateQueries({ queryKey: qk.filters });
       onClose();
       toast.success(existing ? 'Filter saved' : 'Filter created', {
@@ -168,6 +173,9 @@ export function FilterBuilder({ open, seed, accounts, folders, onClose }: { open
         },
       });
     } catch (err) {
+      if (err instanceof ApiError && err.status === 403 && (err.details as { passwordRequired?: boolean } | undefined)?.passwordRequired) {
+        setNeedsPassword(true);
+      }
       setError(errorMessage(err));
     } finally {
       setSaving(false);
@@ -181,7 +189,7 @@ export function FilterBuilder({ open, seed, accounts, folders, onClose }: { open
   const updateAction = (i: number, next: FilterAction) => set({ actions: draft.actions.map((a, idx) => (idx === i ? next : a)) });
 
   const usedTypes = new Set(draft.actions.map((a) => a.type));
-  const canAddAction = ACTIONS.some((a) => !usedTypes.has(a.type) || (a.type === 'move' && !draft.accountId));
+  const canAddAction = ACTIONS.some((a) => !usedTypes.has(a.type) || (a.type === 'move' && !draft.accountId) || a.type === 'forward');
 
   const addAction = () => {
     const nextType = ACTIONS.find((a) => !usedTypes.has(a.type))?.type ?? 'move';
@@ -202,6 +210,18 @@ export function FilterBuilder({ open, seed, accounts, folders, onClose }: { open
         <div className="flex w-full flex-wrap items-center justify-between gap-3">
           <Checkbox checked={draft.enabled} onChange={(v) => set({ enabled: v })} label="Enabled" />
           <div className="flex items-center gap-3">
+            {needsPassword && (
+              <Input
+                type="password"
+                autoComplete="current-password"
+                aria-label="Your password"
+                placeholder="Your password"
+                className="w-44"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && save()}
+              />
+            )}
             {error && <span className="text-[0.8125rem] font-medium text-danger">{error}</span>}
             <Button variant="ghost" onClick={requestClose}>
               Cancel
@@ -373,6 +393,7 @@ export function FilterBuilder({ open, seed, accounts, folders, onClose }: { open
 function blankAction(type: FilterAction['type']): FilterAction {
   if (type === 'move') return { type: 'move', folderId: '' };
   if (type === 'categorize') return { type: 'categorize', category: 'work' };
+  if (type === 'forward') return { type: 'forward', to: '' };
   return { type } as FilterAction;
 }
 
@@ -468,7 +489,7 @@ function ActionRow({
       </span>
       <Select aria-label="Action" className="w-48 shrink-0" value={action.type} onChange={(e) => onChange(blankAction(e.target.value as FilterAction['type']))}>
         {ACTIONS.map((a) => (
-          <option key={a.type} value={a.type} disabled={a.type !== action.type && usedTypes.has(a.type) && !(a.type === 'move' && allowDuplicateMove)}>
+          <option key={a.type} value={a.type} disabled={a.type !== action.type && usedTypes.has(a.type) && !(a.type === 'move' && allowDuplicateMove) && a.type !== 'forward'}>
             {a.label}
           </option>
         ))}
@@ -486,6 +507,15 @@ function ActionRow({
         )}
         {action.type === 'mark_spam' && <span className="text-[0.8125rem] text-fg-2">Moves to Junk and trains the spam classifier</span>}
         {action.type === 'no_notify' && <span className="text-[0.8125rem] text-fg-2">Deliver silently — no push or in-app alert</span>}
+        {action.type === 'forward' && (
+          <Input
+            type="email"
+            aria-label="Forward to address"
+            placeholder="someone@example.com"
+            value={action.to}
+            onChange={(e) => onChange({ type: 'forward', to: e.target.value })}
+          />
+        )}
       </div>
       {onRemove ? (
         <IconButton label="Remove action" onClick={onRemove}>

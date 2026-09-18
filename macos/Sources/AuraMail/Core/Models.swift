@@ -15,7 +15,17 @@ struct User: Codable, Equatable, Identifiable, Hashable {
 
 struct AuthState: Codable { let setupRequired: Bool; let user: User? }
 struct UserEnvelope: Codable { let user: User }
-struct ApiErrorBody: Codable { let error: String? }
+struct ApiErrorBody: Decodable {
+    struct Details: Decodable { let passwordRequired: Bool? }
+    let error: String?
+    let details: Details?
+    private enum K: String, CodingKey { case error, details }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        error = try? c.decodeIfPresent(String.self, forKey: .error)
+        details = try? c.decodeIfPresent(Details.self, forKey: .details)   // details can be any shape (e.g. validation issues)
+    }
+}
 struct OkResponse: Codable { let ok: Bool? }
 
 enum FavoriteItem: Codable, Hashable {

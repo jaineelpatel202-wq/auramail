@@ -454,7 +454,9 @@ export type FilterAction =
   | { type: 'categorize'; category: MailCategory }
   | { type: 'mark_spam' }
   | { type: 'trash' }
-  | { type: 'no_notify' };
+  | { type: 'no_notify' }
+  /** Divert: forward every matching new arrival to this address (from the account it arrived in). Logged in the divert log. */
+  | { type: 'forward'; to: string };
 
 export interface MailFilter {
   id: ID;
@@ -475,6 +477,26 @@ export interface MailFilter {
 
 export type FilterInput = Pick<MailFilter, 'name' | 'accountId' | 'matchType' | 'conditions' | 'actions'> &
   Partial<Pick<MailFilter, 'enabled' | 'priority' | 'stopProcessing'>>;
+
+export type DivertStatus = 'queued' | 'sending' | 'sent' | 'failed' | 'cancelled' | 'skipped';
+
+/** One diverted (auto-forwarded) email. GET /api/filters/diverts */
+export interface DivertLogEntry {
+  id: ID;
+  filterId: ID | null;
+  filterName: string;
+  /** The original email (null once it has been deleted) */
+  messageId: ID | null;
+  threadId: ID | null;
+  accountId: ID;
+  from: Address;
+  subject: string;
+  forwardedTo: string;
+  status: DivertStatus;
+  error?: string;
+  createdAt: Millis;
+  sentAt: Millis | null;
+}
 
 /* ────────────────────────────── Contacts ────────────────────────────── */
 

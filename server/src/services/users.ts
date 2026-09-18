@@ -106,6 +106,7 @@ export async function updateUser(
     );
     if (patch.password || patch.disabled) {
       db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+      db.prepare('DELETE FROM push_devices WHERE user_id = ?').run(id);
       removeAllSubscriptions(id);
     }
   });

@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode } from 'react';
-import { BellOff, Flag, FolderInput, MailOpen, ShieldAlert, Tag, Trash2, type LucideIcon } from 'lucide-react';
+import { BellOff, Flag, FolderInput, Forward, MailOpen, ShieldAlert, Tag, Trash2, type LucideIcon } from 'lucide-react';
 import type { Account, FilterAction, FilterCondition, FilterField, FilterOperator, Folder, MailCategory, MailFilter } from '@shared/types';
 import { CATEGORY_META } from '@/lib/utils';
 import { folderDisplayPath } from './FolderTree';
@@ -50,6 +50,7 @@ export const ACTIONS: { type: FilterAction['type']; label: string; icon: LucideI
   { type: 'mark_spam', label: 'Mark as spam', icon: ShieldAlert },
   { type: 'trash', label: 'Move to Trash', icon: Trash2 },
   { type: 'no_notify', label: 'Don’t notify me', icon: BellOff },
+  { type: 'forward', label: 'Forward to (divert)', icon: Forward },
 ];
 
 export const CATEGORIES = Object.keys(CATEGORY_META) as MailCategory[];
@@ -94,6 +95,13 @@ export function FilterSentence({ filter, folders, accounts }: { filter: Pick<Mai
         );
         break;
       }
+      case 'forward':
+        node = (
+          <>
+            Forward to <Em>{a.to || 'an address'}</Em>
+          </>
+        );
+        break;
       case 'categorize':
         node = (
           <>

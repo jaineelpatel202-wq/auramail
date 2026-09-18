@@ -206,6 +206,30 @@ fun TextPromptDialog(
     )
 }
 
+/** Asks for the account password (server replied 403 with details.passwordRequired). */
+@Composable
+fun PasswordPromptDialog(
+    title: String,
+    message: String,
+    confirmLabel: String,
+    busy: Boolean,
+    error: String?,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var pw by remember { mutableStateOf("") }
+    ConfirmDialog(
+        title = title,
+        message = message,
+        confirmLabel = confirmLabel,
+        busy = busy,
+        confirmEnabled = pw.isNotEmpty(),
+        onConfirm = { onConfirm(pw) },
+        onDismiss = onDismiss,
+        content = { AuraTextField(pw, { pw = it }, label = "Your AuraMail password", password = true, error = error) },
+    )
+}
+
 /** Modal bottom sheet with the glass look. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

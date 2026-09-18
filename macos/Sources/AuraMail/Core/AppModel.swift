@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import LocalAuthentication
 
 enum Mailbox: Hashable {
     case unified(String)
@@ -113,6 +114,20 @@ final class AppModel {
     var settingsToast: Toast?
 
     var area: AppArea = .mail
+    var dashboardFilters = DashboardFilters()
+    /// DEBUG snapshot driver only: asks a visible view to open a sheet / tab.
+    var debugAction: String?
+
+    /* App lock — a per-Mac preference (UserDefaults), since it protects this device rather than the account. */
+    var locked = false
+    var lockEnabled = UserDefaults.standard.bool(forKey: "appLock") {
+        didSet { UserDefaults.standard.set(lockEnabled, forKey: "appLock") }
+    }
+    var lockMinutes = UserDefaults.standard.object(forKey: "appLockMinutes") as? Int ?? 5 {
+        didSet { UserDefaults.standard.set(lockMinutes, forKey: "appLockMinutes") }
+    }
+    @ObservationIgnored private var lastActivity = Date()
+    @ObservationIgnored private var activityMonitor: Any?
     var statuses: [AccountStatus] = []
     var settingsSection: SettingsSection = .profile
     var saveState: SaveState = .idle
@@ -141,6 +156,7 @@ final class AppModel {
             self.signedOut("Your session ended. Please sign in again.")
         }
         boot()
+        startLockWatch()
         #if DEBUG
         DebugSnapshots.start(self)
         #endif
@@ -172,6 +188,7 @@ final class AppModel {
     }
 
     func enter(_ u: User) {
+        if lockEnabled && phase != .signedIn { locked = true }
         user = u
         phase = .signedIn
         startRealtime()
@@ -428,6 +445,41 @@ final class AppModel {
                     show(r.reason ?? "Too late — the email was already sent")
                 }
             } catch { show(error.localizedDescription) }
+        }
+    }
+
+    /* ───────────── App lock ───────────── */
+
+    private func startLockWatch() {
+        activityMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel, .mouseMoved]) { [weak self] e in
+            self?.lastActivity = Date()
+            return e
+        }
+        Task { [weak self] in
+            while true {
+                try? await Task.sleep(for: .seconds(15))
+                guard let self else { return }
+                if self.lockEnabled, self.phase == .signedIn, !self.locked, Date().timeIntervalSince(self.lastActivity) > Double(self.lockMinutes * 60) {
+                    self.locked = true
+                }
+            }
+        }
+    }
+
+    /// Touch ID, Apple Watch or the Mac's login password.
+    static var canLock: Bool { LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) }
+
+    func authenticate(_ reason: String) async -> Bool {
+        let ctx = LAContext()
+        do { return try await ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) } catch { return false }
+    }
+
+    func unlock() {
+        Task {
+            if await authenticate("unlock AuraMail") {
+                lastActivity = Date()
+                locked = false
+            }
         }
     }
 

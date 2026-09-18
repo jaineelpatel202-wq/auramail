@@ -362,4 +362,4 @@ data class RealtimeEvent(
 )
 
 @Serializable
-data class ApiErrorBody(val error: String = "")
+data class ApiErrorBody(val error: String = "", val details: kotlinx.serialization.json.JsonElement? = null)

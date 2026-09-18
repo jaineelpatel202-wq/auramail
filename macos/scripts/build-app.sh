@@ -34,6 +34,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>LSFileQuarantineEnabled</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
   <key>CFBundleURLTypes</key><array><dict>
@@ -43,7 +44,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 
-# Ad-hoc signature so macOS will run it locally (use a Developer ID to distribute).
+# Ad-hoc signature with the hardened runtime so macOS will run it locally (use a Developer ID to distribute).
 xattr -cr "$APP"
-codesign --force --deep --sign - "$APP"
+codesign --force --options runtime --timestamp=none --sign - "$APP"
 echo "Built $APP"

@@ -25,6 +25,7 @@ export {
   regexProblem,
 } from './filters';
 export { categorize } from './categorize';
+export { listDiverts, clearDiverts, divertMessage, isDivertedCopy } from './divert';
 export { heuristicScore, spamScore } from './spam';
 
 export interface IncomingMail {
@@ -47,6 +48,8 @@ export interface Classification {
   actions: FilterAction[];
   matchedFilterIds: string[];
   suppressNotification: boolean;
+  /** Divert (auto-forward) targets from matching filters' `forward` actions */
+  diverts?: { to: string; filterId: string; filterName: string }[];
 }
 
 const SUPPRESSING: FilterAction['type'][] = ['no_notify', 'trash', 'mark_spam', 'mark_read'];
@@ -106,6 +109,14 @@ export async function classifyIncoming(mail: IncomingMail): Promise<Classificati
             const folder = getFolderRow(userId, action.folderId);
             // Move targets must exist, hold messages and live in the same account as the message.
             if (!folder || !folder.selectable || folder.account_id !== mail.accountId || folder.id === mail.folderId) continue;
+          } else if (action.type === 'forward') {
+            // Several filters may divert to different addresses; never the same address twice.
+            const to = action.to.trim();
+            result.diverts ??= [];
+            if (!result.diverts.some((d) => d.to.toLowerCase() === to.toLowerCase())) {
+              result.diverts.push({ to, filterId: filter.id, filterName: filter.name });
+            }
+            continue;
           } else if (result.actions.some((a) => a.type === action.type)) {
             continue;
           }

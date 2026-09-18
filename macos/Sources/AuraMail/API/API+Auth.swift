@@ -1,5 +1,13 @@
 import Foundation
 
+struct DeviceSession: Codable, Identifiable, Hashable {
+    let id: String
+    var label: String
+    var createdAt: Double
+    var lastSeenAt: Double
+    var current: Bool
+}
+
 // Auth, profile and admin user management (server/src/routes/auth.ts, users.ts).
 extension APIClient {
     func setup(name: String, email: String, password: String) async throws -> User {
@@ -12,6 +20,15 @@ extension APIClient {
     }
     func changePassword(current: String, new: String) async throws {
         try await perform("POST", "/auth/change-password", json: ["currentPassword": current, "newPassword": new])
+    }
+
+    /// Signed-in devices (sessions) for this user.
+    func sessions() async throws -> [DeviceSession] { try await get("/auth/sessions") }
+    func revokeSession(_ id: String) async throws { try await perform("DELETE", "/auth/sessions/\(seg(id))") }
+    func revokeOtherSessions() async throws -> Int {
+        struct R: Decodable { let revoked: Int? }
+        let r: R = try await call("POST", "/auth/sessions/revoke-others")
+        return r.revoked ?? 0
     }
 
     func users() async throws -> [User] { try await get("/users") }

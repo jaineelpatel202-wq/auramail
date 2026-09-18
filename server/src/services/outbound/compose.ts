@@ -19,6 +19,8 @@ export interface OutboxPayload {
   messageId: string;
   /** Stored message id of the replied-to message (for \Answered) */
   answeredMessageId: string | null;
+  /** Automatic divert (auto-forward): adds loop-protection headers */
+  diverted?: boolean;
 }
 
 /** Permanent composition problems (missing attachment…) — never retried. */
@@ -105,7 +107,9 @@ export async function buildMessage(userId: string, account: AccountWithSecret, p
     html: html || undefined,
     text,
     attachments,
-    headers: { 'X-Mailer': 'AuraMail' },
+    headers: payload.diverted
+      ? { 'X-Mailer': 'AuraMail', 'X-AuraMail-Diverted': '1', 'Auto-Submitted': 'auto-generated' }
+      : { 'X-Mailer': 'AuraMail' },
     disableFileAccess: true,
     disableUrlAccess: true,
     newline: 'win',

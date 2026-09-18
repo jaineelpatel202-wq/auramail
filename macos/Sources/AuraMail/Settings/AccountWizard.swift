@@ -60,6 +60,7 @@ struct AccountWizard: View {
         .frame(width: 700, height: 600)
         .background(Color.glassStrong)
         .animation(t.spring, value: step)
+        .debugHook(model) { a in if a == "wizard-custom", let p = presets.last { choose(p); email = "sam@example.com"; displayName = "Sam Rivera" } }
         .task {
             color = HexColorPicker.presets[model.accounts.count % HexColorPicker.presets.count]
             do { presets = try await model.api.presets() } catch { presetsError = error.localizedDescription }

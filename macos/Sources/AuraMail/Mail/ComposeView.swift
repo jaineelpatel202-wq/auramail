@@ -11,6 +11,7 @@ private struct PendingFile: Identifiable {
 
 struct ComposeView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.aura) private var theme
     @Environment(\.dismiss) private var dismiss
     let draft: ComposeDraft
 
@@ -36,74 +37,89 @@ struct ComposeView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text(["reply": "Reply", "replyAll": "Reply all", "forward": "Forward"][draft.mode] ?? "New email").font(.headline)
+            HStack(spacing: 10) {
+                Text(["reply": "Reply", "replyAll": "Reply all", "forward": "Forward"][draft.mode] ?? "New email").auraFont(17, .semibold).foregroundStyle(.ink)
                 Spacer()
-                Button { importer = true } label: { Label("Attach", systemImage: "paperclip") }
-                Button("Cancel") { close() }.keyboardShortcut(.cancelAction)
-                Button { send() } label: {
-                    if sending { ProgressView().controlSize(.small) } else { Label("Send", systemImage: "paperplane.fill") }
-                }
-                .buttonStyle(.borderedProminent).keyboardShortcut(.return, modifiers: .command).disabled(sending)
+                IconButton(symbol: "paperclip", help: "Attach files") { importer = true }
+                Button("Cancel") { close() }.auraButton(.ghost).keyboardShortcut(.cancelAction)
+                AsyncButton(title: "Send", symbol: "paperplane.fill", kind: .primary, busy: sending) { send() }
+                    .keyboardShortcut(.return, modifiers: .command)
             }
-            .padding(14)
-            Divider()
-            Form {
-                Picker("From", selection: $accountId) {
-                    ForEach(model.accounts) { a in Text("\(a.title) <\(a.email)>").tag(Optional(a.id)) }
+            .padding(.horizontal, 18).padding(.vertical, 14)
+            Rectangle().fill(Color.hairline).frame(height: 1)
+            VStack(spacing: 0) {
+                field("From") {
+                    MenuPicker(options: model.accounts.map { ($0.id, "\($0.title) <\($0.email)>") }, selection: accountId ?? "", width: nil) { accountId = $0 }
+                        .frame(maxWidth: 420, alignment: .leading)
+                    Spacer()
                 }
-                HStack {
-                    TextField("To", text: $to)
-                    if !showCc { Button("Cc/Bcc") { showCc = true }.buttonStyle(.link) }
+                field("To") {
+                    TextField("Recipients", text: $to).textFieldStyle(.plain).auraFont(13.5)
+                    if !showCc { Button("Cc / Bcc") { showCc = true }.buttonStyle(.plain).auraFont(12.5, .medium).foregroundStyle(theme.accentText) }
                 }
                 if showCc {
-                    TextField("Cc", text: $cc)
-                    TextField("Bcc", text: $bcc)
+                    field("Cc") { TextField("", text: $cc).textFieldStyle(.plain).auraFont(13.5) }
+                    field("Bcc") { TextField("", text: $bcc).textFieldStyle(.plain).auraFont(13.5) }
                 }
-                TextField("Subject", text: $subject)
+                field("Subject", last: true) { TextField("", text: $subject).textFieldStyle(.plain).auraFont(13.5, .medium) }
             }
-            .formStyle(.columns).padding(.horizontal, 16).padding(.vertical, 10)
-            Divider()
+            .padding(.horizontal, 18)
             if !files.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack {
+                    HStack(spacing: 8) {
                         ForEach(files) { f in
                             HStack(spacing: 6) {
-                                if f.ref == nil && f.error == nil { ProgressView().controlSize(.mini) } else { Image(systemName: "paperclip") }
-                                Text(f.error.map { "\(f.name) — \($0)" } ?? f.name).lineLimit(1).foregroundStyle(f.error == nil ? Color.primary : Color.red)
-                                if f.size > 0 { Text(fileSize(f.size)).foregroundStyle(.secondary) }
-                                Button { remove(f) } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain).foregroundStyle(.secondary)
+                                if f.ref == nil && f.error == nil { ProgressView().controlSize(.mini) } else { Image(systemName: f.error == nil ? "doc.fill" : "exclamationmark.triangle.fill") }
+                                Text(f.error.map { "\(f.name) — \($0)" } ?? f.name).lineLimit(1).foregroundStyle(f.error == nil ? Color.ink : Color.danger)
+                                if f.size > 0 { Text(fileSize(f.size)).foregroundStyle(.ink3) }
+                                Button { remove(f) } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.ink3) }.buttonStyle(.plain)
                             }
-                            .padding(.horizontal, 10).padding(.vertical, 5).background(.quaternary.opacity(0.7), in: Capsule())
+                            .auraFont(12.5)
+                            .padding(.horizontal, 10).frame(height: 28).background(Color.washActive, in: Capsule())
                         }
-                    }.padding(10)
+                    }
+                    .padding(.horizontal, 18).padding(.vertical, 10)
                 }
-                Divider()
+                Rectangle().fill(Color.hairline).frame(height: 1)
             }
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 12) {
                     TextEditor(text: $bodyText)
-                        .font(.system(size: 14))
-                        .frame(minHeight: 220)
+                        .font(.system(size: 14 * theme.fontScale))
+                        .foregroundStyle(Color(hex: "111318"))
                         .scrollContentBackground(.hidden)
+                        .frame(minHeight: 260)
                         .overlay(alignment: .topLeading) {
-                            if bodyText.isEmpty { Text("Write your email").foregroundStyle(.secondary).padding(.leading, 5).allowsHitTesting(false) }
+                            if bodyText.isEmpty { Text("Write your email").font(.system(size: 14 * theme.fontScale)).foregroundStyle(Color(hex: "6b7280")).padding(.leading, 5).allowsHitTesting(false) }
                         }
-                    HStack {
-                        if let s = signature, draft.rawHtml == nil { Toggle("Signature: \(s.name)", isOn: $useSignature).toggleStyle(.checkbox) }
-                        if draft.quotedHtml != nil, draft.rawHtml == nil {
-                            Toggle(draft.mode == "forward" ? "Include forwarded message" : "Include original message", isOn: $includeQuote).toggleStyle(.checkbox)
+                    if let s = signature, draft.rawHtml == nil, useSignature {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("— \(s.name)").font(.system(size: 11.5, weight: .medium)).foregroundStyle(Color(hex: "4b5160"))
+                            Text(plainText(s.html)).font(.system(size: 12.5)).foregroundStyle(Color(hex: "4b5160")).lineLimit(3)
                         }
                     }
                     if let preview = draft.rawHtml ?? (includeQuote ? draft.quotedHtml : nil) {
                         EmailWebView(api: model.api, html: preview, allowRemote: false, height: $quoteHeight)
                             .frame(height: min(quoteHeight, 600)).clipShape(RoundedRectangle(cornerRadius: 10))
-                            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.separator))
+                            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color(hex: "e2e5eb")))
                     }
                 }
-                .padding(16)
+                .padding(18)
             }
+            .background(Color.white)
+            Rectangle().fill(Color.hairline).frame(height: 1)
+            HStack(spacing: 16) {
+                if let s = signature, draft.rawHtml == nil { Toggle("Signature: \(s.name)", isOn: $useSignature).toggleStyle(.checkbox) }
+                if draft.quotedHtml != nil, draft.rawHtml == nil {
+                    Toggle(draft.mode == "forward" ? "Include forwarded message" : "Include original message", isOn: $includeQuote).toggleStyle(.checkbox)
+                }
+                Spacer()
+                Text("⌘↩ to send").foregroundStyle(.ink3)
+            }
+            .auraFont(12.5).foregroundStyle(.ink2)
+            .padding(.horizontal, 18).padding(.vertical, 10)
         }
+        .background(Color.glassStrong)
         .frame(minWidth: 680, idealWidth: 760, minHeight: 560, idealHeight: 680)
         .fileImporter(isPresented: $importer, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { urls.forEach(upload) }
@@ -113,6 +129,17 @@ struct ComposeView: View {
             Button("Keep editing", role: .cancel) {}
         } message: { Text("Drafts aren't saved on this Mac.") }
         .onAppear(perform: setup)
+    }
+
+    private func field<C: View>(_ label: String, last: Bool = false, @ViewBuilder content: () -> C) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Text(label).auraFont(13).foregroundStyle(.ink2).frame(width: 58, alignment: .leading)
+                content()
+            }
+            .frame(minHeight: 40)
+            if !last { Rectangle().fill(Color.hairline).frame(height: 1) }
+        }
     }
 
     private func setup() {
@@ -157,7 +184,7 @@ struct ComposeView: View {
     }
 
     private func send() {
-        guard let acct = accountId else { return model.show("Link a mail account first (in the web app)") }
+        guard let acct = accountId else { return model.show("Link a mail account first (Settings → Linked accounts)") }
         let (t, b1) = parseAddresses(to), (c, b2) = parseAddresses(cc), (bc, b3) = parseAddresses(bcc)
         if let bad = (b1 + b2 + b3).first { return model.show("Check this address: \(bad)") }
         if t.isEmpty && c.isEmpty && bc.isEmpty { return model.show("Add at least one recipient") }

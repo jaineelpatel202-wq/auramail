@@ -2,6 +2,7 @@ package com.auramail.app
 
 import android.app.Application
 import com.auramail.app.data.Api
+import com.auramail.app.data.DevicePrefs
 import com.auramail.app.data.Realtime
 
 class AuraMailApp : Application() {
@@ -9,9 +10,12 @@ class AuraMailApp : Application() {
         private set
     lateinit var realtime: Realtime
         private set
+    lateinit var device: DevicePrefs
+        private set
 
     override fun onCreate() {
         super.onCreate()
+        device = DevicePrefs(this)
         api = Api(this)
         realtime = Realtime(api)
         wipeLocalCaches()

@@ -74,7 +74,16 @@ function publishRow(id: string) {
 
 /* ───────────────────────── API ───────────────────────── */
 
-export async function enqueueSend(userId: string, request: SendRequest): Promise<SendResponse> {
+export interface EnqueueOptions {
+  /** Skip the undo window (automatic sends such as diverts) */
+  immediate?: boolean;
+  /** Mark the related email read (default true for replies/forwards the user writes) */
+  markRead?: boolean;
+  /** Automatic divert: stamps loop-protection headers on the outgoing email */
+  diverted?: boolean;
+}
+
+export async function enqueueSend(userId: string, request: SendRequest, opts: EnqueueOptions = {}): Promise<SendResponse> {
   const account = requireAccount(userId, request.accountId);
 
   // Validate attachments up-front (ownership + existence)
@@ -114,10 +123,17 @@ export async function enqueueSend(userId: string, request: SendRequest): Promise
     }
   }
 
-  const undoSeconds = getSettings(userId).sending.undoSendSeconds;
+  const undoSeconds = opts.immediate ? 0 : getSettings(userId).sending.undoSendSeconds;
   const ts = Date.now();
   const sendAt = ts + undoSeconds * 1000;
-  const payload: OutboxPayload = { request, inReplyTo, references, messageId: makeMessageId(account.email), answeredMessageId };
+  const payload: OutboxPayload = {
+    request,
+    inReplyTo,
+    references,
+    messageId: makeMessageId(account.email),
+    answeredMessageId,
+    ...(opts.diverted ? { diverted: true } : {}),
+  };
   const id = newId();
   db.prepare(
     `INSERT INTO outbox (id, user_id, account_id, status, send_at, attempts, payload_enc, created_at, updated_at)
@@ -126,7 +142,7 @@ export async function enqueueSend(userId: string, request: SendRequest): Promise
   publishRow(id);
   if (undoSeconds === 0) setImmediate(tick);
   // Answering or forwarding an email means it has been read, even when opening mail leaves it unread.
-  if (request.relatedMessageId && request.mode !== 'new') {
+  if (request.relatedMessageId && request.mode !== 'new' && opts.markRead !== false) {
     markReadOnResponse(userId, request.relatedMessageId).catch((err) =>
       console.warn(`[outbound] could not mark the answered email read: ${(err as Error).message}`),
     );
@@ -282,7 +298,8 @@ async function processItem(id: string) {
 
   // Post-send housekeeping — none of this may flip the status back to failed.
   let storedId: string | null = null;
-  try {
+  // Diverts are recorded in the divert log instead of cluttering the Sent folder.
+  if (!payload.diverted) try {
     const stored = await appendAndStore(userId, account.id, 'sent', sentCopy, {
       seen: true,
       isOutgoing: true,

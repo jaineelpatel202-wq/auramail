@@ -93,7 +93,7 @@ fun MailboxScreen(vm: MainViewModel) {
                 onNav = LocalOpenDrawer.current,
             ) {
                 GlassIconButton(Icons.Outlined.FilterList, if (vm.unreadOnly) "Show all" else "Show unread only", vm::toggleUnreadOnly, active = vm.unreadOnly)
-                GlassIconButton(Icons.Outlined.Search, "Search", { vm.navigate(Route.Search) })
+                GlassIconButton(Icons.Outlined.Search, "Search", { vm.navigate(Route.Search()) })
             }
             PullToRefreshBox(
                 isRefreshing = vm.refreshing,

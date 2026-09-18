@@ -13,11 +13,17 @@ struct FilterAction: Codable, Hashable {
     var type: String
     var folderId: String?
     var category: String?
+    /// For "forward" (divert): the address matching new mail is forwarded to
+    var to: String?
     var json: [String: Any] {
         var d: [String: Any] = ["type": type]
         if type == "move" { d["folderId"] = folderId ?? "" }
         if type == "categorize" { d["category"] = category ?? "work" }
+        if type == "forward" { d["to"] = (to ?? "").trimmingCharacters(in: .whitespaces) }
         return d
+    }
+    static func blank(_ type: String) -> FilterAction {
+        FilterAction(type: type, folderId: type == "move" ? "" : nil, category: type == "categorize" ? "work" : nil, to: type == "forward" ? "" : nil)
     }
 }
 

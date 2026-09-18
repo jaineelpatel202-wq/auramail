@@ -84,6 +84,7 @@ import com.auramail.app.ui.SettingsId
 import com.auramail.app.ui.attachments.AttachmentScreen
 import com.auramail.app.ui.common.Avatar
 import com.auramail.app.ui.compose.ComposeScreen
+import com.auramail.app.ui.dashboard.DashboardScreen
 import com.auramail.app.ui.design.IconTile
 import com.auramail.app.ui.design.PlainIconButton
 import com.auramail.app.ui.design.pressable
@@ -118,6 +119,7 @@ fun areaTile(area: AppArea): Pair<ImageVector, Pair<Color, Color>> = when (area)
 
 fun areaRoute(area: AppArea): Route = when (area) {
     AppArea.Mail -> Route.Mail
+    AppArea.Dashboard -> Route.Dashboard
     AppArea.Settings -> Route.Settings
     else -> Route.Area(area)
 }
@@ -180,7 +182,8 @@ private fun Screen(vm: MainViewModel, route: Route) {
         Route.Mail -> MailboxScreen(vm)
         is Route.Thread -> ThreadScreen(vm, route)
         is Route.Compose -> ComposeScreen(vm, route.draft)
-        Route.Search -> SearchScreen(vm)
+        is Route.Search -> SearchScreen(vm, route.query)
+        Route.Dashboard -> DashboardScreen(vm)
         is Route.Attachment -> AttachmentScreen(vm, route)
         is Route.Area -> PlaceholderScreen(vm, route.area)
         Route.Settings -> SettingsScreen(vm)
@@ -201,7 +204,7 @@ private data class DrawerEntry(val key: String, val title: String, val icon: Ima
 fun AppDrawer(vm: MainViewModel, go: (() -> Unit) -> Unit) {
     val c = Aura.colors
     val expanded = remember { mutableStateMapOf<String, Boolean>() }
-    val inMail = vm.backStack.none { it is Route.Area || it == Route.Settings }
+    val inMail = vm.backStack.none { it is Route.Area || it == Route.Settings || it == Route.Dashboard }
 
     fun sum(special: String, unread: Boolean) = vm.folders.filter { it.specialUse == special }.sumOf { if (unread) it.unreadCount else it.totalCount }
     fun mailboxEntry(box: String): DrawerEntry {
@@ -279,7 +282,7 @@ fun AppDrawer(vm: MainViewModel, go: (() -> Unit) -> Unit) {
             items(AppArea.entries.toList(), key = { "area-${it.name}" }) { area ->
                 val route = areaRoute(area)
                 val selected = when (area) {
-                    AppArea.Mail -> vm.backStack.none { it is Route.Area || it == Route.Settings }
+                    AppArea.Mail -> inMail
                     AppArea.Settings -> vm.backStack.any { it == Route.Settings }
                     else -> vm.backStack.any { it == route }
                 }
@@ -363,7 +366,7 @@ private fun AreaRow(area: AppArea, selected: Boolean, onClick: () -> Unit) {
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             color = if (selected) c.accentText else c.text,
         )
-        if (area != AppArea.Mail && area != AppArea.Settings) {
+        if (area != AppArea.Mail && area != AppArea.Settings && area != AppArea.Dashboard) {
             Text("Soon", style = MaterialTheme.typography.labelSmall, color = c.text3)
         }
     }

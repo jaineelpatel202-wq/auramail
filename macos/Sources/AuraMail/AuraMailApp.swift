@@ -10,21 +10,27 @@ struct AuraMailApp: App {
         WindowGroup("AuraMail", id: "main") {
             RootView()
                 .environment(model)
-                .preferredColorScheme(scheme)
-                .tint(accent(model.settings.appearance.accent))
-                .frame(minWidth: 960, minHeight: 600)
+                .auraTheme(model.settings.appearance)
+                .frame(minWidth: 1020, minHeight: 640)
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in model.onForeground() }
         }
-        .windowToolbarStyle(.unified)
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1320, height: 840)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("New Email") { model.compose = ComposeDraft() }.keyboardShortcut("n").disabled(model.phase != .signedIn)
+                Button("New Email") { model.area = .mail; model.compose = ComposeDraft() }.keyboardShortcut("n").disabled(model.phase != .signedIn)
+            }
+            CommandMenu("Go") {
+                ForEach(Array([AppArea.mail, .dashboard, .ask, .contacts, .notifications, .status].enumerated()), id: \.offset) { i, area in
+                    Button(area.title) { model.area = area }.keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: [.command, .option])
+                        .disabled(model.phase != .signedIn)
+                }
             }
             CommandMenu("Mailbox") {
                 Button("Refresh") { model.refresh() }.keyboardShortcut("r").disabled(model.phase != .signedIn)
                 Divider()
                 ForEach(Array(AppModel.unified.prefix(9).enumerated()), id: \.offset) { i, box in
-                    Button(box.1) { model.open(.unified(box.0)) }.keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .command)
+                    Button(box.1) { model.area = .mail; model.open(.unified(box.0)) }.keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .command)
                 }
                 Divider()
                 Button("Sign Out") { model.logout() }.disabled(model.phase != .signedIn)
@@ -32,16 +38,11 @@ struct AuraMailApp: App {
         }
 
         Settings {
-            SettingsView().environment(model).preferredColorScheme(scheme).tint(accent(model.settings.appearance.accent))
+            SettingsRootView()
+                .environment(model)
+                .auraTheme(model.settings.appearance)
         }
-    }
-
-    private var scheme: ColorScheme? {
-        switch model.settings.appearance.mode {
-        case "dark": return .dark
-        case "system": return nil
-        default: return .light
-        }
+        .windowResizability(.contentMinSize)
     }
 }
 
@@ -57,56 +58,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
-    var body: some View {
-        switch model.phase {
-        case .loading:
-            if let e = model.bootError {
-                ContentUnavailableView { Label("Can't reach your AuraMail server", systemImage: "wifi.exclamationmark") } description: { Text(e) } actions: {
-                    Button("Try again") { model.boot() }
-                    Button("Sign in to another server") { model.api.clearSession(); model.phase = .signedOut }
-                }
-            } else {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        case .signedOut: LoginView()
-        case .signedIn: MainView()
-        }
-    }
-}
-
-struct SettingsView: View {
-    @Environment(AppModel.self) private var model
+    @Environment(\.aura) private var t
 
     var body: some View {
-        let s = model.settings
-        Form {
-            Section("Appearance") {
-                Picker("Theme", selection: Binding(get: { s.appearance.mode }, set: { model.updateSetting("appearance", "mode", $0) })) {
-                    Text("Light").tag("light"); Text("Dark").tag("dark"); Text("System").tag("system")
-                }.pickerStyle(.segmented)
-            }
-            Section("Reading") {
-                Toggle("Mark as read when opened", isOn: Binding(get: { s.reading.markAsReadOnOpen }, set: { model.updateSetting("reading", "markAsReadOnOpen", $0) }))
-                Toggle("Block remote images", isOn: Binding(get: { s.reading.blockRemoteImages }, set: { model.updateSetting("reading", "blockRemoteImages", $0) }))
-            }
-            Section("Linked accounts") {
-                if model.accounts.isEmpty { Text("No mail accounts yet. Link them in the AuraMail web app.") }
-                ForEach(model.accounts) { a in
-                    HStack {
-                        Circle().fill(Color(hex: a.color)).frame(width: 9, height: 9)
-                        VStack(alignment: .leading) { Text(a.title); Text(a.email).font(.caption).foregroundStyle(.secondary) }
+        Group {
+            switch model.phase {
+            case .loading:
+                ZStack {
+                    AuraBackdrop().ignoresSafeArea()
+                    if let e = model.bootError {
+                        VStack(spacing: 4) {
+                            ErrorState(title: "Can’t reach your AuraMail server", message: e) { model.boot() }
+                            Button("Sign in to another server") { model.api.clearSession(); model.phase = .signedOut }
+                                .buttonStyle(.plain).auraFont(12.5, .medium).foregroundStyle(t.accentText).padding(.bottom, 22)
+                        }
+                        .frame(width: 440).glass(22)
+                    } else {
+                        VStack(spacing: 14) {
+                            AppIconView(size: 64)
+                            ProgressView().controlSize(.small)
+                        }
                     }
                 }
-            }
-            Section("Signed in") {
-                LabeledContent("User", value: model.user.map { "\($0.name) · \($0.email)" } ?? "—")
-                LabeledContent("Server", value: model.api.serverURL)
-                Text("Mail is loaded live from your server and never saved on this Mac. Only your sign-in token is kept.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Button("Sign Out") { model.logout() }.disabled(model.phase != .signedIn)
+                .background(WindowChrome(hideTitle: true))
+            case .setup: SetupView()
+            case .signedOut: LoginView()
+            case .signedIn: if model.locked { LockView() } else { MainView() }
             }
         }
-        .formStyle(.grouped)
-        .frame(width: 480, height: 520)
+        .animation(t.spring, value: model.phase)
     }
 }

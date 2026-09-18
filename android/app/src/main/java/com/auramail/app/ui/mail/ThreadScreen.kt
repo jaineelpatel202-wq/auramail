@@ -3,9 +3,10 @@ package com.auramail.app.ui.mail
 import android.net.Uri
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,7 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.automirrored.outlined.Forward
 import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.automirrored.outlined.Reply
@@ -28,33 +29,19 @@ import androidx.compose.material.icons.automirrored.outlined.ReplyAll
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Attachment
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.ImageNotSupported
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Report
 import androidx.compose.material.icons.outlined.StarOutline
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -77,19 +64,27 @@ import com.auramail.app.ui.ComposeDraft
 import com.auramail.app.ui.MainViewModel
 import com.auramail.app.ui.Route
 import com.auramail.app.ui.common.Avatar
-import com.auramail.app.ui.common.CenteredLoading
-import com.auramail.app.ui.common.ErrorState
 import com.auramail.app.ui.common.LabelChip
 import com.auramail.app.ui.common.escapeHtml
 import com.auramail.app.ui.common.fileSize
 import com.auramail.app.ui.common.longDate
 import com.auramail.app.ui.common.shortDate
+import com.auramail.app.ui.design.AuraButton
+import com.auramail.app.ui.design.ButtonKind
+import com.auramail.app.ui.design.CenteredLoading
+import com.auramail.app.ui.design.ErrorState
+import com.auramail.app.ui.design.GlassIconButton
+import com.auramail.app.ui.design.GlassSheet
+import com.auramail.app.ui.design.GlassTopBar
+import com.auramail.app.ui.design.glass
+import com.auramail.app.ui.design.pressable
+import com.auramail.app.ui.theme.Aura
 import com.auramail.app.ui.theme.accent
 import kotlinx.coroutines.delay
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ThreadScreen(vm: MainViewModel, route: Route.Thread, snackbar: SnackbarHostState) {
+fun ThreadScreen(vm: MainViewModel, route: Route.Thread) {
+    val c = Aura.colors
     var detail by remember { mutableStateOf<ThreadDetail?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var reload by remember { mutableIntStateOf(0) }
@@ -122,22 +117,23 @@ fun ThreadScreen(vm: MainViewModel, route: Route.Thread, snackbar: SnackbarHostS
         else reload++
     }
 
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbar) },
-        topBar = {
-            TopAppBar(
-                navigationIcon = { IconButton(onClick = { vm.back() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") } },
-                title = {},
-                actions = {
-                    IconButton(onClick = { act("archive") }) { Icon(Icons.Outlined.Archive, "Archive") }
-                    IconButton(onClick = { act("trash") }) { Icon(Icons.Outlined.Delete, "Move to Trash") }
-                    IconButton(onClick = { act("unread") }) { Icon(Icons.Outlined.MarkEmailUnread, "Mark unread") }
-                    IconButton(onClick = { act(if (flagged) "unflag" else "flag") }) {
-                        Icon(if (flagged) Icons.Filled.Star else Icons.Outlined.StarOutline, if (flagged) "Unflag" else "Flag", tint = if (flagged) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurface)
-                    }
-                    IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "More") }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text("Move to…") }, leadingIcon = { Icon(Icons.Outlined.DriveFileMove, null) }, onClick = { menu = false; picker = "move" })
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            GlassTopBar("", onNav = { vm.back() }) {
+                GlassIconButton(Icons.Outlined.Archive, "Archive", { act("archive") })
+                GlassIconButton(Icons.Outlined.Delete, "Move to Trash", { act("trash") })
+                GlassIconButton(
+                    if (flagged) Icons.Filled.Star else Icons.Outlined.StarOutline, if (flagged) "Unflag" else "Flag",
+                    { act(if (flagged) "unflag" else "flag") }, tint = if (flagged) c.star else c.text,
+                )
+                Box {
+                    GlassIconButton(Icons.Outlined.MoreVert, "More", { menu = true })
+                    DropdownMenu(
+                        expanded = menu, onDismissRequest = { menu = false }, shape = RoundedCornerShape(16.dp),
+                        containerColor = if (c.dark) Color(0xFF22252E) else Color.White,
+                    ) {
+                        DropdownMenuItem(text = { Text("Mark as unread") }, leadingIcon = { Icon(Icons.Outlined.MarkEmailUnread, null) }, onClick = { menu = false; act("unread") })
+                        DropdownMenuItem(text = { Text("Move to…") }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.DriveFileMove, null) }, onClick = { menu = false; picker = "move" })
                         DropdownMenuItem(text = { Text("Labels…") }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Label, null) }, onClick = { menu = false; picker = "label" })
                         val isJunk = vm.folder(latest?.folderId)?.specialUse == "junk"
                         DropdownMenuItem(
@@ -146,35 +142,17 @@ fun ThreadScreen(vm: MainViewModel, route: Route.Thread, snackbar: SnackbarHostS
                             onClick = { menu = false; act(if (isJunk) "not_spam" else "spam") },
                         )
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-            )
-        },
-        bottomBar = {
-            if (latest != null) {
-                Row(
-                    Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    FilledTonalButton(onClick = { vm.navigate(Route.Compose(replyDraft(vm, latest, "reply"))) }, Modifier.weight(1f)) {
-                        Icon(Icons.AutoMirrored.Outlined.Reply, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Reply")
-                    }
-                    OutlinedButton(onClick = { vm.navigate(Route.Compose(replyDraft(vm, latest, "replyAll"))) }, Modifier.weight(1f)) {
-                        Icon(Icons.AutoMirrored.Outlined.ReplyAll, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("All")
-                    }
-                    OutlinedButton(onClick = { vm.navigate(Route.Compose(replyDraft(vm, latest, "forward"))) }, Modifier.weight(1f)) {
-                        Icon(Icons.AutoMirrored.Outlined.Forward, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Forward")
-                    }
                 }
             }
-        },
-        containerColor = MaterialTheme.colorScheme.background,
-    ) { padding ->
-        val d = detail
-        when {
-            d == null && error != null -> ErrorState(error!!) { reload++ }
-            d == null -> CenteredLoading()
-            else -> ThreadBody(vm, d, Modifier.padding(padding))
+            val d = detail
+            Box(Modifier.weight(1f)) {
+                when {
+                    d == null && error != null -> ErrorState(error!!) { reload++ }
+                    d == null -> CenteredLoading()
+                    else -> ThreadBody(vm, d)
+                }
+            }
+            if (latest != null) ReplyBar(vm, latest)
         }
     }
 
@@ -182,17 +160,17 @@ fun ThreadScreen(vm: MainViewModel, route: Route.Thread, snackbar: SnackbarHostS
     if (picker == "move" && d != null) {
         val accountId = d.messages.lastOrNull()?.accountId
         val options = vm.folders.filter { it.accountId == accountId && it.selectable }
-        PickerDialog("Move to", options.map { it.id to ("  ".repeat(it.depth) + it.name) }, onDismiss = { picker = null }) { id ->
+        PickerSheet("Move to", options.map { Triple(it.id, "  ".repeat(it.depth) + it.name, false) }, onDismiss = { picker = null }) { id ->
             picker = null
             act("move", folderId = id)
         }
     }
     if (picker == "label" && d != null) {
         val applied = d.messages.flatMap { it.labelIds }.toSet()
-        PickerDialog(
+        PickerSheet(
             "Labels",
-            vm.labels.map { it.id to ((if (it.id in applied) "✓  " else "") + it.name) },
-            empty = "No labels yet — create them in the AuraMail web app.",
+            vm.labels.map { Triple(it.id, it.name, it.id in applied) },
+            empty = "No labels yet — create them in Settings → Labels.",
             onDismiss = { picker = null },
         ) { id ->
             picker = null
@@ -202,22 +180,46 @@ fun ThreadScreen(vm: MainViewModel, route: Route.Thread, snackbar: SnackbarHostS
 }
 
 @Composable
-private fun ThreadBody(vm: MainViewModel, d: ThreadDetail, modifier: Modifier) {
+private fun ReplyBar(vm: MainViewModel, latest: MessageDetail) {
+    val primaryAll = vm.settings.sending.defaultReply == "replyAll"
+    Row(
+        Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 10.dp).glass(corner = 22.dp, strong = true).padding(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        AuraButton(
+            if (primaryAll) "Reply all" else "Reply",
+            { vm.navigate(Route.Compose(replyDraft(vm, latest, if (primaryAll) "replyAll" else "reply"))) },
+            Modifier.weight(1.3f),
+            icon = if (primaryAll) Icons.AutoMirrored.Outlined.ReplyAll else Icons.AutoMirrored.Outlined.Reply,
+        )
+        AuraButton(
+            if (primaryAll) "Reply" else "All",
+            { vm.navigate(Route.Compose(replyDraft(vm, latest, if (primaryAll) "reply" else "replyAll"))) },
+            Modifier.weight(1f),
+            kind = ButtonKind.Secondary,
+            icon = if (primaryAll) Icons.AutoMirrored.Outlined.Reply else Icons.AutoMirrored.Outlined.ReplyAll,
+        )
+        AuraButton("Forward", { vm.navigate(Route.Compose(replyDraft(vm, latest, "forward"))) }, Modifier.weight(1f), kind = ButtonKind.Secondary, icon = Icons.AutoMirrored.Outlined.Forward)
+    }
+}
+
+@Composable
+private fun ThreadBody(vm: MainViewModel, d: ThreadDetail) {
+    val c = Aura.colors
     val expanded = remember(d.threadId) { mutableStateMapOf<String, Boolean>() }
     val labelIds = d.messages.flatMap { it.labelIds }.distinct()
-    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
         Text(
             d.subject.ifBlank { "(no subject)" },
             Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
             style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onBackground,
+            color = c.text,
         )
         if (labelIds.isNotEmpty()) {
             Row(Modifier.padding(horizontal = 6.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 labelIds.mapNotNull { vm.label(it) }.forEach { LabelChip(it.name, it.color) }
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
         }
         d.messages.forEachIndexed { i, m ->
             val isLast = i == d.messages.lastIndex
@@ -226,25 +228,21 @@ private fun ThreadBody(vm: MainViewModel, d: ThreadDetail, modifier: Modifier) {
             MessageCard(vm, m, open) { expanded[m.id] = !open }
             Spacer(Modifier.height(10.dp))
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(12.dp))
     }
 }
 
 @Composable
 private fun MessageCard(vm: MainViewModel, m: MessageDetail, open: Boolean, toggle: () -> Unit) {
+    val c = Aura.colors
     var allowRemote by remember(m.id) { mutableStateOf(!vm.settings.reading.blockRemoteImages) }
     var showDetails by remember(m.id) { mutableStateOf(false) }
-    Card(
-        Modifier.fillMaxWidth().animateContentSize(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-    ) {
+    Column(Modifier.fillMaxWidth().glass(corner = 20.dp).animateContentSize()) {
         Row(
-            Modifier.fillMaxWidth().clickable(onClick = toggle).padding(14.dp),
+            Modifier.fillMaxWidth().pressable(label = m.from.display, scaleDown = false, onClick = toggle).padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Avatar(m.from, 38.dp)
+            Avatar(m.from, 40.dp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -253,26 +251,30 @@ private fun MessageCard(vm: MainViewModel, m: MessageDetail, open: Boolean, togg
                         Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = if (!m.seen) FontWeight.Bold else FontWeight.SemiBold,
+                        color = c.text,
                     )
-                    Text(shortDate(m.date), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(shortDate(m.date), style = MaterialTheme.typography.labelMedium, color = c.text2)
                 }
                 if (open) {
                     Text(
                         "to " + (m.to + m.cc).joinToString(", ") { if (it.address.lowercase() in vm.ownAddresses) "me" else it.display }.ifBlank { "undisclosed recipients" },
-                        Modifier.clickable { showDetails = !showDetails },
+                        Modifier.pressable(label = "Details", scaleDown = false) { showDetails = !showDetails },
                         maxLines = if (showDetails) 10 else 1, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium, color = c.text2,
                     )
                 } else {
-                    Text(m.snippet, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(m.snippet, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, color = c.text2)
                 }
             }
         }
-        if (!open) return@Card
+        if (!open) return@Column
         if (showDetails) AddressDetails(m)
         if (m.security.pgp != "none") {
-            Row(Modifier.padding(horizontal = 14.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Lock, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+            Row(
+                Modifier.padding(horizontal = 14.dp, vertical = 2.dp).clip(RoundedCornerShape(8.dp)).background(c.accentSoft).padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Outlined.Lock, null, Modifier.size(15.dp), tint = c.accentText)
                 Spacer(Modifier.width(6.dp))
                 Text(
                     when (m.security.pgp) {
@@ -282,40 +284,50 @@ private fun MessageCard(vm: MainViewModel, m: MessageDetail, open: Boolean, togg
                         else -> "OpenPGP: ${m.security.pgp}"
                     },
                     style = MaterialTheme.typography.labelMedium,
+                    color = c.text,
                 )
             }
         }
         val (html, hasRemote) = remember(m.id, m.html, m.text) { prepareBody(vm.api, m) }
         if (hasRemote && !allowRemote) {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(start = 12.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).clip(RoundedCornerShape(12.dp))
+                    .background(c.fill).padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Outlined.ImageNotSupported, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("Remote images blocked", Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.bodyMedium)
-                TextButton(onClick = { allowRemote = true }) { Text("Load") }
+                Icon(Icons.Outlined.ImageNotSupported, null, Modifier.size(18.dp), tint = c.text2)
+                Text("Remote images blocked", Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.bodyMedium, color = c.text)
+                AuraButton("Load", { allowRemote = true }, kind = ButtonKind.Ghost, small = true)
             }
         }
+        val adaptiveDark = c.dark && !Aura.look.paperBodies
         EmailWebView(
             api = vm.api,
             html = html,
             allowRemote = allowRemote,
             onMailto = { uri -> vm.navigate(Route.Compose(mailtoDraft(uri))) },
-            modifier = Modifier.fillMaxWidth().padding(top = 4.dp).clip(RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp)),
+            modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 8.dp).clip(RoundedCornerShape(14.dp)),
+            dark = adaptiveDark,
         )
         val files = m.attachments.filter { !it.inline || it.contentId.isNullOrBlank() || !(m.html ?: "").contains(it.contentId.trim('<', '>'), true) }
         if (files.isNotEmpty()) {
             Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 10.dp),
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 files.forEach { a ->
-                    AssistChip(
-                        onClick = { vm.navigate(Route.Attachment(m.id, a)) },
-                        label = { Text("${a.filename} · ${fileSize(a.size)}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        leadingIcon = { Icon(Icons.Outlined.Attachment, null, Modifier.size(18.dp)) },
-                    )
+                    Row(
+                        Modifier.clip(RoundedCornerShape(12.dp)).background(c.glassStrong).border(0.8.dp, c.inputBorder, RoundedCornerShape(12.dp))
+                            .pressable(label = a.filename) { vm.navigate(Route.Attachment(m.id, a)) }.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Outlined.Attachment, null, Modifier.size(18.dp), tint = c.accentText)
+                        Spacer(Modifier.width(8.dp))
+                        Column {
+                            Text(a.filename, style = MaterialTheme.typography.labelLarge, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(fileSize(a.size), style = MaterialTheme.typography.labelSmall, color = c.text2)
+                        }
+                    }
                 }
             }
         }
@@ -324,13 +336,14 @@ private fun MessageCard(vm: MainViewModel, m: MessageDetail, open: Boolean, togg
 
 @Composable
 private fun AddressDetails(m: MessageDetail) {
+    val c = Aura.colors
     Column(Modifier.padding(horizontal = 14.dp).padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         @Composable
         fun line(label: String, list: List<Address>) {
             if (list.isEmpty()) return
             Row {
-                Text(label, Modifier.width(52.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(list.joinToString(", ") { it.full }, style = MaterialTheme.typography.bodySmall)
+                Text(label, Modifier.width(52.dp), style = MaterialTheme.typography.bodySmall, color = c.text2)
+                Text(list.joinToString(", ") { it.full }, style = MaterialTheme.typography.bodySmall, color = c.text)
             }
         }
         line("From", listOf(m.from))
@@ -339,31 +352,30 @@ private fun AddressDetails(m: MessageDetail) {
         line("Bcc", m.bcc)
         line("Reply", m.replyTo)
         Row {
-            Text("Date", Modifier.width(52.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(longDate(m.date), style = MaterialTheme.typography.bodySmall)
+            Text("Date", Modifier.width(52.dp), style = MaterialTheme.typography.bodySmall, color = c.text2)
+            Text(longDate(m.date), style = MaterialTheme.typography.bodySmall, color = c.text)
         }
     }
 }
 
+/** Bottom-sheet list picker (move to folder, labels). Third value = currently applied (shows a check). */
 @Composable
-fun PickerDialog(title: String, options: List<Pair<String, String>>, empty: String = "Nothing to choose", onDismiss: () -> Unit, onPick: (String) -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            if (options.isEmpty()) Text(empty)
-            else Column(Modifier.verticalScroll(rememberScrollState())) {
-                options.forEach { (id, label) ->
-                    Text(
-                        label,
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { onPick(id) }.padding(horizontal = 8.dp, vertical = 12.dp),
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
+fun PickerSheet(title: String, options: List<Triple<String, String, Boolean>>, empty: String = "Nothing to choose", onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    val c = Aura.colors
+    GlassSheet(onDismiss, title) {
+        if (options.isEmpty()) Text(empty, style = MaterialTheme.typography.bodyLarge, color = c.text2)
+        Column(Modifier.fillMaxWidth().glass(corner = 18.dp, shadow = false)) {
+            options.forEach { (id, label, on) ->
+                Row(
+                    Modifier.fillMaxWidth().pressable(label = label, scaleDown = false) { onPick(id) }.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = c.text)
+                    if (on) Icon(Icons.Outlined.Check, "Applied", tint = c.accentText)
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
+        }
+    }
 }
 
 /* ───────────── Reply / forward drafts ───────────── */

@@ -11,7 +11,31 @@ import { friendlyError } from './util';
 const IDLE_CLOSE_MS = 10 * 60_000;
 /** NOOP on idle connections so servers and NAT routers don't silently drop them (and dead ones are noticed early). */
 const KEEPALIVE_MS = 2 * 60_000;
+/** A connection idle longer than this is checked with a NOOP before reuse: it may have died quietly (sleep, network change). */
+const PROBE_AFTER_MS = 30_000;
+const PROBE_TIMEOUT_MS = 3_000;
 const WAIT_TIMEOUT_MS = 120_000;
+
+/** True when the server answers a NOOP in time. Never rejects (a late failure is swallowed). */
+async function answers(client: ImapFlow): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      client.noop().then(
+        () => true,
+        () => false,
+      ),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), PROBE_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** imapflow's error for a command on a connection that had already closed — nothing reached the server. */
+const isDeadConnection = (err: unknown) => (err as { code?: string } | null)?.code === 'NoConnection';
 
 interface Waiter {
   resolve: (c: ImapFlow) => void;
@@ -20,7 +44,7 @@ interface Waiter {
 }
 
 export class ImapPool {
-  private idle: { client: ImapFlow; timer: NodeJS.Timeout; keepalive: NodeJS.Timeout }[] = [];
+  private idle: { client: ImapFlow; timer: NodeJS.Timeout; keepalive: NodeJS.Timeout; checkedAt: number }[] = [];
   private busy = new Set<ImapFlow>();
   private waiters: Waiter[] = [];
   private creating = 0;
@@ -56,11 +80,21 @@ export class ImapPool {
       const entry = this.idle.pop()!;
       clearTimeout(entry.timer);
       clearInterval(entry.keepalive);
-      if (entry.client.usable) {
-        this.busy.add(entry.client);
-        return entry.client;
+      if (!entry.client.usable) {
+        safeClose(entry.client);
+        continue;
       }
-      safeClose(entry.client);
+      this.busy.add(entry.client);
+      if (Date.now() - entry.checkedAt > PROBE_AFTER_MS && !(await answers(entry.client))) {
+        this.busy.delete(entry.client);
+        safeClose(entry.client);
+        continue;
+      }
+      if (this.closed) {
+        this.release(entry.client);
+        throw new HttpError(503, 'Account connection is shutting down');
+      }
+      return entry.client;
     }
     if (this.busy.size + this.creating < this.max) {
       this.creating++;
@@ -120,11 +154,15 @@ export class ImapPool {
     };
     const keepalive = setInterval(() => {
       if (!client.usable) discard();
-      else client.noop().catch(discard);
+      else
+        client.noop().then(() => {
+          entry.checkedAt = Date.now();
+        }, discard);
     }, KEEPALIVE_MS);
     timer.unref();
     keepalive.unref();
-    this.idle.push({ client, timer, keepalive });
+    const entry = { client, timer, keepalive, checkedAt: Date.now() };
+    this.idle.push(entry);
   }
 
   private serveWaiterWithNewConnection() {
@@ -147,8 +185,18 @@ export class ImapPool {
     const client = await this.lease();
     try {
       return await fn(client);
+    } catch (err) {
+      if (this.closed || !isDeadConnection(err)) throw err;
+      safeClose(client); // never hand this one out again
     } finally {
       this.release(client);
+    }
+    // The connection had died quietly before the command left, so nothing reached the server: run once more on a fresh one.
+    const fresh = await this.lease();
+    try {
+      return await fn(fresh);
+    } finally {
+      this.release(fresh);
     }
   }
 
