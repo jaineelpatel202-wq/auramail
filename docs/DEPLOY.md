@@ -88,6 +88,11 @@ before sending. AuraAI's lessons (the edited drafts you send) are what make it s
 
 ## Troubleshooting
 
+- **"Gemma runtime isn't installed"** in Settings → Private AI: npm drops an optional package silently when its install
+  script fails. `package.json` (`config.nodeLlamaCppPostinstall: "skip"`) and `.npmrc` (`onnxruntime-node-install=skip`)
+  turn those scripts off — the packages ship prebuilt binaries. Redeploy after pulling them. To check on the server:
+  `ls ~/domains/<domain>/hbuilds/current/nodejs/node_modules | grep -E 'node-llama-cpp|onnxruntime'`.
+
 - **`ExperimentalWarning: SQLite is an experimental feature`** in the runtime logs is expected. AuraMail uses Node's built-in SQLite, so nothing needs compiling on Hostinger.
 - **`EBADENGINE … react-router … node >=22.22.0`** during install is only a warning. The web app still builds on Hostinger's Node 22.
 - **Site doesn't respond after a successful build**: check **Runtime logs** for `[auramail] API listening on …`. If it's missing, the log shows why startup failed.
