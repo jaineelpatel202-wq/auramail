@@ -246,8 +246,9 @@ export function ThreadView({ threadId, focusMessageId, onlyMessageId, scopeFolde
 
   const removeThread = async (action: 'archive' | 'trash' | 'delete' | 'spam' | 'not_spam') => {
     if (!target) return;
+    if (action === 'delete' && !(await commands.confirmDelete([target]))) return;
     onBeforeRemove?.();
-    await commands.remove([target], action);
+    await commands.remove([target], action, { confirmed: true });
   };
 
   // Collapse long middles ("5 earlier messages").

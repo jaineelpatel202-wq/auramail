@@ -167,12 +167,14 @@ function MailWorkspace({ route }: { route: MailRoute }) {
   const removeItems = useCallback(
     async (targets: ListItem[], action: RemoveAction) => {
       if (!targets.length) return;
+      const actionTargets = targets.map(targetFromItem);
+      if (action === 'delete' && !(await commands.confirmDelete(actionTargets))) return;
+      // Move on at once — the list already hides the mail while the server catches up.
       const keys = new Set(targets.map((t) => t.key));
       const next = neighbourOf(keys);
-      if (next !== undefined && action !== 'delete') open(next);
-      const ok = await commands.remove(targets.map(targetFromItem), action);
-      if (ok && next !== undefined && action === 'delete') open(next);
-      if (ok) setChecked((prev) => new Set([...prev].filter((k) => !keys.has(k))));
+      if (next !== undefined) open(next);
+      setChecked((prev) => new Set([...prev].filter((k) => !keys.has(k))));
+      await commands.remove(actionTargets, action, { confirmed: true });
     },
     [commands, neighbourOf, open],
   );

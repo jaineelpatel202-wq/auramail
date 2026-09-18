@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect, type ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router';
 import { QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { Toaster } from 'sonner';
@@ -10,11 +10,27 @@ import { ConfirmProvider, Spinner } from '@/components/ui';
 import { AppShell } from '@/components/layout/AppShell';
 import { LoginPage, SetupPage } from '@/features/auth/AuthPages';
 import { MailPage } from '@/features/mail/MailPage';
-import { SearchPage } from '@/features/search/SearchPage';
-import { DashboardPage } from '@/features/dashboard/DashboardPage';
-import { ContactsPage } from '@/features/contacts/ContactsPage';
-import { AskPage } from '@/features/ask/AskPage';
-import { StatusPage } from '@/features/status/StatusPage';
+
+// Mail is the landing screen and ships in the main bundle; the other pages (charts, chat, …) load on first visit.
+const SearchPage = lazy(() => import('@/features/search/SearchPage').then((m) => ({ default: m.SearchPage })));
+const DashboardPage = lazy(() => import('@/features/dashboard/DashboardPage').then((m) => ({ default: m.DashboardPage })));
+const ContactsPage = lazy(() => import('@/features/contacts/ContactsPage').then((m) => ({ default: m.ContactsPage })));
+const AskPage = lazy(() => import('@/features/ask/AskPage').then((m) => ({ default: m.AskPage })));
+const StatusPage = lazy(() => import('@/features/status/StatusPage').then((m) => ({ default: m.StatusPage })));
+
+function Page({ children }: { children: ReactNode }) {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex flex-1 items-center justify-center">
+          <Spinner size={24} />
+        </div>
+      }
+    >
+      {children}
+    </Suspense>
+  );
+}
 
 function AuthGate() {
   const { data, isLoading } = useAuth();
@@ -55,11 +71,11 @@ function AuthGate() {
     <Routes>
       <Route element={<AppShell />}>
         <Route path="/mail/*" element={<MailPage />} />
-        <Route path="/search" element={<SearchPage />} />
-        <Route path="/dashboard" element={<DashboardPage />} />
-        <Route path="/contacts" element={<ContactsPage />} />
-        <Route path="/ask" element={<AskPage />} />
-        <Route path="/status" element={<StatusPage />} />
+        <Route path="/search" element={<Page><SearchPage /></Page>} />
+        <Route path="/dashboard" element={<Page><DashboardPage /></Page>} />
+        <Route path="/contacts" element={<Page><ContactsPage /></Page>} />
+        <Route path="/ask" element={<Page><AskPage /></Page>} />
+        <Route path="/status" element={<Page><StatusPage /></Page>} />
       </Route>
       <Route path="*" element={<Navigate to="/mail" replace />} />
     </Routes>

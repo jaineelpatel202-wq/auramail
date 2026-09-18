@@ -22,6 +22,9 @@ import { qk } from '@/lib/queryKeys';
 import { useFolders } from '@/lib/hooks';
 import { useConfirm } from '@/components/ui';
 import { findSpecialFolder } from './mailRoutes';
+import { forgetRemovals, isThreadSummary, matchesRequest, trackRemovals, withoutRemoved } from './optimisticRemoval';
+
+export { isThreadSummary };
 
 /* ───────── List items (threaded or flat, normalized) ───────── */
 
@@ -42,10 +45,6 @@ export interface ListItem {
   participants: Address[];
   date: number;
   labelIds: string[];
-}
-
-export function isThreadSummary(x: ThreadSummary | MessageSummary): x is ThreadSummary {
-  return 'latest' in x && 'messageCount' in x;
 }
 
 export function normalizeItem(x: ThreadSummary | MessageSummary): ListItem {
@@ -125,10 +124,6 @@ export function replyTarget(thread: ThreadDetail | undefined): MessageDetail | u
 
 type ListPage = MessageListResponse;
 type Patch = (m: MessageSummary) => Partial<MessageSummary> | null;
-
-function matchesRequest(req: MessageActionRequest, threadId: string, messageId: string) {
-  return (req.threadIds?.includes(threadId) ?? false) || (req.messageIds?.includes(messageId) ?? false);
-}
 
 function flagPatch(req: MessageActionRequest): Patch | null {
   switch (req.action) {
@@ -235,13 +230,16 @@ function applyOptimistic(qc: QueryClient, req: MessageActionRequest) {
       return data;
     });
   }
+  if (removing) qc.setQueriesData({ queryKey: qk.searchAll }, (data: unknown) => withoutRemoved(req, data));
 }
 
 function invalidateMail(qc: QueryClient) {
-  qc.invalidateQueries({ queryKey: qk.messagesAll });
-  qc.invalidateQueries({ queryKey: qk.folders });
-  qc.invalidateQueries({ queryKey: qk.threadAll });
-  qc.invalidateQueries({ queryKey: qk.searchAll });
+  return Promise.all([
+    qc.invalidateQueries({ queryKey: qk.messagesAll }),
+    qc.invalidateQueries({ queryKey: qk.folders }),
+    qc.invalidateQueries({ queryKey: qk.threadAll }),
+    qc.invalidateQueries({ queryKey: qk.searchAll }),
+  ]);
 }
 
 /* ───────── High-level commands ───────── */
@@ -283,21 +281,42 @@ function noun(targets: ActionTarget[]) {
   return n === 1 ? 'message' : `${n} messages`;
 }
 
-async function send(qc: QueryClient, reqs: MessageActionRequest[], opts: { optimistic?: boolean } = {}) {
+async function send(qc: QueryClient, reqs: MessageActionRequest[], opts: { optimistic?: boolean; patchThreads?: () => void } = {}) {
   const snapshot = qc.getQueriesData({ queryKey: qk.messagesAll });
   const threadSnap = qc.getQueriesData({ queryKey: qk.threadAll });
-  if (opts.optimistic !== false) reqs.forEach((r) => applyOptimistic(qc, r));
+  const searchSnap = qc.getQueriesData({ queryKey: qk.searchAll });
+  const removals = opts.optimistic === false ? [] : reqs.filter((r) => REMOVING.has(r.action));
+  if (opts.optimistic !== false) {
+    reqs.forEach((r) => applyOptimistic(qc, r));
+    opts.patchThreads?.();
+  }
+  const settle = trackRemovals(qc, removals);
   try {
     await Promise.all(reqs.map((r) => post<{ affected: number }>('/messages/actions', r)));
+    // Keep hiding until the lists have reloaded from the server, which now agrees.
+    void invalidateMail(qc).finally(settle);
     return true;
   } catch (err) {
+    settle();
     snapshot.forEach(([key, data]) => qc.setQueryData(key, data));
     threadSnap.forEach(([key, data]) => qc.setQueryData(key, data));
+    searchSnap.forEach(([key, data]) => qc.setQueryData(key, data));
     toast.error("Couldn't update mail", { description: errorMessage(err) });
+    void invalidateMail(qc);
     return false;
-  } finally {
-    invalidateMail(qc);
   }
+}
+
+/** Single emails in an open conversation: show them in their new folder (or gone, when deleted for good) at once. */
+function patchThreadFolders(qc: QueryClient, moved: Map<string, string | null>) {
+  if (!moved.size) return;
+  qc.setQueriesData<ThreadDetail>({ queryKey: qk.threadAll }, (data) => {
+    if (!data?.messages?.some((m) => moved.has(m.id))) return data;
+    const messages = data.messages
+      .filter((m) => moved.get(m.id) !== null)
+      .map((m) => (moved.has(m.id) ? { ...m, folderId: moved.get(m.id)! } : m));
+    return messages.length ? { ...data, messages } : data;
+  });
 }
 
 /** Group move-like requests by source folder so conversations are scoped correctly. */
@@ -365,22 +384,31 @@ export function useMailCommands() {
     [qc],
   );
 
+  /** Ask before a permanent delete. Callers that move the reading pane first confirm, then call remove(…, { confirmed: true }). */
+  const confirmDelete = useCallback(
+    (targets: ActionTarget[]) =>
+      confirm({
+        title: `Delete ${noun(targets)} permanently?`,
+        description: 'This removes the mail from the server. It cannot be undone.',
+        confirmLabel: 'Delete permanently',
+        danger: true,
+      }),
+    [confirm],
+  );
+
   const remove = useCallback(
-    async (targets: ActionTarget[], action: RemoveAction) => {
+    async (targets: ActionTarget[], action: RemoveAction, opts: { confirmed?: boolean } = {}) => {
       if (!targets.length) return false;
-      if (action === 'delete') {
-        const ok = await confirm({
-          title: `Delete ${noun(targets)} permanently?`,
-          description: 'This removes the mail from the server. It cannot be undone.',
-          confirmLabel: 'Delete permanently',
-          danger: true,
-        });
-        if (!ok) return false;
-      }
-      const ok = await send(qc, moveRequests(targets, action));
-      if (!ok) return false;
+      if (action === 'delete' && !opts.confirmed && !(await confirmDelete(targets))) return false;
 
       const dest = REMOVE_DEST[action];
+      const moved = new Map<string, string | null>();
+      for (const t of targets) {
+        if (t.threaded && !t.messageIds) continue;
+        const destId = dest ? findSpecialFolder(folders, t.accountId, dest)?.id : null;
+        if (destId === undefined) continue;
+        for (const id of t.messageIds ?? [t.messageId]) moved.set(id, destId);
+      }
       const undoReqs: MessageActionRequest[] = [];
       if (dest) {
         for (const [folderId, group] of groupByFolder(targets)) {
@@ -392,26 +420,53 @@ export function useMailCommands() {
           undoReqs.push({ action: 'move', threadIds: [...new Set(group.map((t) => t.threadId))], scopeFolderId: destFolder.id, folderId });
         }
       }
-      toast.success(`${REMOVE_VERB[action]} · ${noun(targets)}`, {
-        action: undoReqs.length ? { label: 'Undo', onClick: () => void send(qc, undoReqs, { optimistic: false }) } : undefined,
+      // The email is already gone from view, so confirm straight away; the mail server catches up in the background.
+      const reqs = moveRequests(targets, action);
+      const pending = send(qc, reqs, { patchThreads: () => patchThreadFolders(qc, moved) });
+      const toastId = toast.success(`${REMOVE_VERB[action]} · ${noun(targets)}`, {
+        action: undoReqs.length
+          ? {
+              label: 'Undo',
+              onClick: () =>
+                void pending.then((ok) => {
+                  if (!ok) return;
+                  forgetRemovals(reqs);
+                  return send(qc, undoReqs, { optimistic: false });
+                }),
+            }
+          : undefined,
       });
-      return true;
+      const ok = await pending;
+      if (!ok) toast.dismiss(toastId);
+      return ok;
     },
-    [qc, folders, confirm],
+    [qc, folders, confirmDelete],
   );
 
   const moveTo = useCallback(
     async (targets: ActionTarget[], folder: Folder) => {
       if (!targets.length) return false;
-      const ok = await send(qc, moveRequests(targets, 'move', { folderId: folder.id }));
-      if (!ok) return false;
+      const moved = new Map<string, string | null>();
+      for (const t of targets) if (!t.threaded || t.messageIds) for (const id of t.messageIds ?? [t.messageId]) moved.set(id, folder.id);
       const undoReqs = groupByFolder(targets).map(
         ([folderId, group]): MessageActionRequest => ({ action: 'move', threadIds: [...new Set(group.map((t) => t.threadId))], scopeFolderId: folder.id, folderId }),
       );
-      toast.success(`Moved ${noun(targets)} to ${folder.specialUse === 'inbox' ? 'Inbox' : folder.name}`, {
-        action: { label: 'Undo', onClick: () => void send(qc, undoReqs, { optimistic: false }) },
+      const reqs = moveRequests(targets, 'move', { folderId: folder.id });
+      const pending = send(qc, reqs, { patchThreads: () => patchThreadFolders(qc, moved) });
+      const toastId = toast.success(`Moved ${noun(targets)} to ${folder.specialUse === 'inbox' ? 'Inbox' : folder.name}`, {
+        action: {
+          label: 'Undo',
+          onClick: () =>
+            void pending.then((ok) => {
+              if (!ok) return;
+              forgetRemovals(reqs);
+              return send(qc, undoReqs, { optimistic: false });
+            }),
+        },
       });
-      return true;
+      const ok = await pending;
+      if (!ok) toast.dismiss(toastId);
+      return ok;
     },
     [qc],
   );
@@ -433,7 +488,7 @@ export function useMailCommands() {
     [qc],
   );
 
-  return useMemo(() => ({ markRead, setFlag, remove, moveTo, setLabel }), [markRead, setFlag, remove, moveTo, setLabel]);
+  return useMemo(() => ({ markRead, setFlag, remove, confirmDelete, moveTo, setLabel }), [markRead, setFlag, remove, confirmDelete, moveTo, setLabel]);
 }
 
 export type MailCommands = ReturnType<typeof useMailCommands>;

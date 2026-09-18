@@ -11,7 +11,7 @@ import { publish } from '../../realtime/hub';
 import { getSettings } from '../settings';
 import { getAccountWithSecret, requireAccount, type AccountWithSecret } from '../accounts';
 import { decodeMeta, getFolder, getMessageRow, normalizeMessageId } from '../store';
-import { appendAndStore } from '../mail/operations';
+import { appendAndStore, discardServerDraft, markReadOnResponse } from '../mail/operations';
 import { withImap } from '../mail/engine';
 import { PgpError, missingEncryptionKeys, protectOutgoing } from '../pgp';
 import { ComposeError, buildMessage, makeMessageId, type OutboxPayload } from './compose';
@@ -125,6 +125,12 @@ export async function enqueueSend(userId: string, request: SendRequest): Promise
   ).run(id, userId, account.id, sendAt, encryptJson(userId, payload), ts, ts);
   publishRow(id);
   if (undoSeconds === 0) setImmediate(tick);
+  // Answering or forwarding an email means it has been read, even when opening mail leaves it unread.
+  if (request.relatedMessageId && request.mode !== 'new') {
+    markReadOnResponse(userId, request.relatedMessageId).catch((err) =>
+      console.warn(`[outbound] could not mark the answered email read: ${(err as Error).message}`),
+    );
+  }
   return { outboxId: id, sendAt, undoSeconds };
 }
 
@@ -299,6 +305,11 @@ async function processItem(id: string) {
     } catch (err) {
       console.warn('[outbound] draft cleanup failed', (err as Error).message);
     }
+  }
+  if (payload.request.replacesMessageId) {
+    discardServerDraft(userId, payload.request.replacesMessageId).catch((err) =>
+      console.warn(`[outbound] could not remove the superseded server draft: ${(err as Error).message}`),
+    );
   }
 }
 

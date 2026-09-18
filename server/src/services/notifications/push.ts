@@ -6,6 +6,7 @@ import { encryptJson, instanceHash, tryDecryptJson } from '../../crypto/cipher';
 import { newId } from '../../lib/ids';
 import { HttpError } from '../../lib/http';
 import { getAppConfig, setAppConfigIfAbsent } from '../platform/appConfig';
+import { getSettings } from '../settings';
 
 const VAPID_CONFIG_KEY = 'vapid';
 
@@ -116,6 +117,10 @@ export interface PushPayload {
     notificationId?: string;
     messageId?: string;
     event?: CalendarEventDraft | null;
+    /** Show the system alert even when an AuraMail tab is focused (defaults to the user's setting) */
+    whileOpen?: boolean;
+    /** An open AuraMail tab plays its own chime, so the system alert should stay silent */
+    chime?: boolean;
     [key: string]: unknown;
   };
 }
@@ -147,7 +152,8 @@ export async function sendPushToUser(userId: string, payload: PushPayload): Prom
     .all(userId);
   if (rows.length === 0) return 0;
   ensureVapid();
-  const body = encodePayload(payload);
+  const prefs = getSettings(userId).notifications;
+  const body = encodePayload({ ...payload, data: { whileOpen: prefs.showWhileOpen, chime: prefs.enabled && prefs.sound, ...payload.data } });
   let sent = 0;
   await Promise.all(
     rows.map(async (row) => {

@@ -73,15 +73,18 @@ export function NotificationsBridge() {
       { id: `notification-${n.id}`, duration: n.event ? 12_000 : 7_000 },
     );
 
-    if (prefs?.sound) playChime();
+    const chime = !!prefs?.sound;
+    if (chime) playChime();
 
-    // In the background and no push subscription on this browser → fall back to a page-level Notification.
-    if (document.visibilityState !== 'visible' && notificationsSupported() && Notification.permission === 'granted' && !isPushActive()) {
+    // No push subscription on this browser → show the system alert from the page (push shows it from the service worker).
+    const inView = document.visibilityState === 'visible' && document.hasFocus();
+    if ((!inView || prefs?.showWhileOpen !== false) && notificationsSupported() && Notification.permission === 'granted' && !isPushActive()) {
       try {
         const bn = new Notification(n.title, {
           body: prefs?.showPreview === false ? undefined : n.body,
           tag: n.id,
           icon: '/icon.svg',
+          silent: chime,
         });
         bn.onclick = () => {
           window.focus();

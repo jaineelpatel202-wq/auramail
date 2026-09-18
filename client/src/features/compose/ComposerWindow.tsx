@@ -197,6 +197,8 @@ export function ComposerWindow({ win }: { win: ComposerWindowModel }) {
   const sendingRef = useRef(false);
   const autoMaximized = useRef(false);
   const initRan = useRef(false);
+  /** Server draft superseded by this message (kept across autosave, undo and restore). */
+  const replacesRef = useRef<string | null>(init.restore?.replacesMessageId ?? init.replacesMessageId ?? null);
 
   const latest = useRef({ accountId, to, cc, bcc, subject, attachments, encrypt, sign, draftId });
   latest.current = { accountId, to, cc, bcc, subject, attachments, encrypt, sign, draftId: latest.current.draftId ?? draftId };
@@ -308,6 +310,12 @@ export function ComposerWindow({ win }: { win: ComposerWindowModel }) {
         const quote = message && mode !== 'new' ? buildQuoteHtml(message, mode, blockRemote) : '';
         html = body + EMPTY_LINE + (sig ? signatureWrapperHtml(sig) : '') + (quote ? EMPTY_LINE + quote : '');
       }
+      if (init.attachments?.length) {
+        items = [
+          ...items,
+          ...init.attachments.map((a) => forwardItem(a.messageId, { id: a.attachmentId, filename: a.filename, size: a.size, contentType: a.contentType }, a.attachmentId)),
+        ];
+      }
       setEncrypt(settings?.sending.encryptByDefault ?? false);
       if (init.draftId) {
         latest.current.draftId = init.draftId;
@@ -383,6 +391,7 @@ export function ComposerWindow({ win }: { win: ComposerWindowModel }) {
         encrypt: l.encrypt,
         sign: l.sign,
         draftId: l.draftId,
+        replacesMessageId: replacesRef.current,
         ...overrides,
       };
     },

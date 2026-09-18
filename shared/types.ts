@@ -79,6 +79,8 @@ export interface UserSettings {
     sound: boolean;
     inboxOnly: boolean;
     showPreview: boolean;
+    /** Show system (macOS/Windows) alerts even while AuraMail is the focused tab */
+    showWhileOpen: boolean;
     calendarSuggestions: boolean;
   };
   ai: {
@@ -378,6 +380,8 @@ export interface SendRequest {
   encrypt?: boolean;
   sign?: boolean;
   draftId?: ID | null;
+  /** A draft stored on the mail server that this send supersedes ("Continue editing"); removed from Drafts after sending */
+  replacesMessageId?: ID | null;
 }
 
 export interface SendResponse {

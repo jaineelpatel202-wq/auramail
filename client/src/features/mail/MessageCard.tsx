@@ -6,9 +6,10 @@ import {
   BadgeCheck,
   ChevronLeft,
   CornerUpLeft,
+  Filter,
   Flag,
-  Forward,
   FolderInput,
+  Forward,
   Lock,
   LockOpen,
   Mail,
@@ -25,7 +26,7 @@ import {
 import type { Account, Address, MessageDetail } from '@shared/types';
 import { Avatar, Badge, IconButton, MenuItem, MenuSeparator, Popover } from '@/components/ui';
 import { useAccounts } from '@/lib/hooks';
-import { useComposer } from '@/lib/stores';
+import { useComposer, useSettingsModal } from '@/lib/stores';
 import { cn, displayName, formatAddress, formatFullDate, formatListDate } from '@/lib/utils';
 import { AttachmentList, visibleAttachments, type AttachmentRef } from './AttachmentList';
 import { EmailBody } from './EmailBody';
@@ -137,7 +138,22 @@ function MessageCardImpl({ message: m, expanded, onToggle, account, commands, bl
               <IconButton
                 label="Continue editing"
                 size="sm"
-                onClick={() => openComposer({ mode: 'new', accountId: m.accountId, to: m.to, cc: m.cc, bcc: m.bcc, subject: m.subject, html: m.html ?? (m.text ? `<p>${m.text.replace(/</g, '&lt;').replace(/\n/g, '<br>')}</p>` : '') })}
+                onClick={() =>
+                  openComposer({
+                    mode: 'new',
+                    accountId: m.accountId,
+                    to: m.to,
+                    cc: m.cc,
+                    bcc: m.bcc,
+                    subject: m.subject,
+                    html: m.html ?? (m.text ? `<p>${m.text.replace(/</g, '&lt;').replace(/\n/g, '<br>')}</p>` : ''),
+                    replacesMessageId: m.id,
+                    // Keep the draft's files: real attachments plus inline images its body still references.
+                    attachments: m.attachments
+                      .filter((a) => !a.inline || (a.contentId && (m.html ?? '').includes(a.contentId.replace(/^<|>$/g, ''))))
+                      .map((a) => ({ messageId: m.id, attachmentId: a.id, filename: a.filename, size: a.size, contentType: a.contentType })),
+                  })
+                }
               >
                 <PenLine />
               </IconButton>
@@ -261,6 +277,7 @@ function MessageMenu({
   target: ReturnType<typeof targetFromMessage>;
 }) {
   const [view, setView] = useState<'main' | 'move'>('main');
+  const openSettings = useSettingsModal((st) => st.openSettings);
   const run = (fn: () => unknown) => () => {
     close();
     void fn();
@@ -294,6 +311,11 @@ function MessageMenu({
       <MenuItem icon={<FolderInput />} onClick={() => setView('move')}>
         Move to folder…
       </MenuItem>
+      {!m.isOutgoing && m.from.address && (
+        <MenuItem icon={<Filter />} onClick={run(() => openSettings('filters', { new: '1', sender: m.from.address, accountId: m.accountId }))}>
+          Create filter from this sender…
+        </MenuItem>
+      )}
       <MenuSeparator />
       <MenuItem icon={<Archive />} onClick={run(() => commands.remove([target], 'archive'))}>Archive</MenuItem>
       {m.isSpam ? (

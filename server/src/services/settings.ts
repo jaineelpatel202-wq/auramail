@@ -38,6 +38,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
     sound: false,
     inboxOnly: true,
     showPreview: true,
+    showWhileOpen: true,
     calendarSuggestions: true,
   },
   ai: {

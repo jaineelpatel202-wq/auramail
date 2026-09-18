@@ -33,6 +33,7 @@ export const sendRequestSchema = z
     encrypt: z.boolean().optional(),
     sign: z.boolean().optional(),
     draftId: id.nullish(),
+    replacesMessageId: id.nullish(),
   })
   .refine((r) => r.to.length + r.cc.length + r.bcc.length > 0, { message: 'Add at least one recipient', path: ['to'] });
 

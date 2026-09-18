@@ -82,9 +82,11 @@ self.addEventListener('push', (event) => {
       const title = payload.title || 'AuraMail';
       const data = payload.data || {};
 
-      // A focused, visible AuraMail tab shows its own in-app notification — don't double up.
+      // A focused AuraMail tab already shows an in-app alert; the system alert is added unless the user turned that off.
       const clients = await windowClients();
-      if (clients.some((c) => c.visibilityState === 'visible' && c.focused)) return;
+      if (data.whileOpen === false && clients.some((c) => c.visibilityState === 'visible' && c.focused)) return;
+      // An open tab plays AuraMail's chime — keep the system alert quiet so it doesn't sound twice.
+      const silent = !!data.chime && clients.length > 0;
 
       const actions = [{ action: 'open', title: 'Open' }];
       if (data.event) actions.push({ action: 'calendar', title: 'Add to Google Calendar' });
@@ -93,8 +95,10 @@ self.addEventListener('push', (event) => {
         body: payload.body || '',
         icon: '/icon.svg',
         badge: '/icon.svg',
-        tag: payload.tag || undefined,
-        renotify: !!payload.tag,
+        // A silent alert can't re-alert under a reused tag (renotify), so it gets its own entry instead.
+        tag: silent ? undefined : payload.tag || undefined,
+        renotify: !silent && !!payload.tag,
+        silent,
         timestamp: Date.now(),
         data,
         actions,

@@ -149,6 +149,16 @@ function publishUpdates(userId: string, rows: { account_id: string }[], folderId
 /* ───────────────────────── flag actions ───────────────────────── */
 
 async function applyFlags(userId: string, rows: TargetRow[], flag: '\\Seen' | '\\Flagged', add: boolean) {
+  await setServerFlags(userId, rows, flag, add);
+  const column = flag === '\\Seen' ? 'seen' : 'flagged';
+  const stmt = db.prepare(`UPDATE messages SET ${column} = ? WHERE id = ? AND user_id = ?`);
+  tx(() => {
+    for (const r of rows) stmt.run(add ? 1 : 0, r.id, userId);
+  });
+  publishUpdates(userId, rows, new Set(rows.map((r) => r.folder_id)), rows.map((r) => r.id));
+}
+
+async function setServerFlags(userId: string, rows: TargetRow[], flag: '\\Seen' | '\\Flagged', add: boolean) {
   const onServer = rows.filter((r) => r.uid != null);
   for (const [accountId, accountRows] of groupBy(onServer, (r) => r.account_id)) {
     await withImap(userId, accountId, async (client) => {
@@ -161,12 +171,28 @@ async function applyFlags(userId: string, rows: TargetRow[], flag: '\\Seen' | '\
       }
     });
   }
-  const column = flag === '\\Seen' ? 'seen' : 'flagged';
-  const stmt = db.prepare(`UPDATE messages SET ${column} = ? WHERE id = ? AND user_id = ?`);
+}
+
+/**
+ * Replying to or forwarding an email marks it read, together with any earlier unread mail in the same conversation,
+ * whatever the "mark as read on open" setting says. The inbox updates at once; the server's \Seen flag follows.
+ */
+export async function markReadOnResponse(userId: string, messageId: string): Promise<number> {
+  const related = db.prepare<[string, string], { thread_id: string; date: number }>('SELECT thread_id, date FROM messages WHERE user_id = ? AND id = ?').get(userId, messageId);
+  if (!related) return 0;
+  const rows = db
+    .prepare<[string, string, number], TargetRow>(
+      `SELECT ${TARGET_COLUMNS} FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.user_id = ? AND m.thread_id = ? AND m.seen = 0 AND m.date <= ?`,
+    )
+    .all(userId, related.thread_id, related.date);
+  if (!rows.length) return 0;
+  const stmt = db.prepare('UPDATE messages SET seen = 1 WHERE id = ? AND user_id = ?');
   tx(() => {
-    for (const r of rows) stmt.run(add ? 1 : 0, r.id, userId);
+    for (const r of rows) stmt.run(r.id, userId);
   });
   publishUpdates(userId, rows, new Set(rows.map((r) => r.folder_id)), rows.map((r) => r.id));
+  await setServerFlags(userId, rows, '\\Seen', true);
+  return rows.length;
 }
 
 /* ───────────────────────── moves ───────────────────────── */
@@ -301,6 +327,23 @@ async function permanentDelete(userId: string, rows: TargetRow[], touched: Set<s
     userId,
     rows.map((r) => r.id),
   );
+}
+
+/**
+ * Permanently remove a draft from the account's Drafts folder once the message it became has been sent.
+ * Refuses anything that isn't a draft, so a crafted id can't delete ordinary mail.
+ */
+export async function discardServerDraft(userId: string, messageId: string): Promise<boolean> {
+  const row = db
+    .prepare<[string, string], TargetRow & { is_draft: number }>(
+      `SELECT ${TARGET_COLUMNS}, m.is_draft FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.user_id = ? AND m.id = ?`,
+    )
+    .get(userId, messageId);
+  if (!row || (row.special_use !== 'drafts' && !row.is_draft)) return false;
+  const touched = new Set<string>();
+  await permanentDelete(userId, [row], touched);
+  publishUpdates(userId, [row], touched, [row.id]);
+  return true;
 }
 
 /** Apply a user action (read/unread/flag/move/archive/trash/delete/spam/not_spam/categorize) locally AND on the IMAP server. */

@@ -7,7 +7,10 @@ import { getAccountWithSecret } from '../accounts';
 import { connectImap, createImapClient, pinEndpoint, safeClose, safeLogout } from './clients';
 import { friendlyError } from './util';
 
-const IDLE_CLOSE_MS = 90_000;
+/** Keep a signed-in connection warm between uses: a delete or move then skips TLS + LOGIN (often a second or more). */
+const IDLE_CLOSE_MS = 10 * 60_000;
+/** NOOP on idle connections so servers and NAT routers don't silently drop them (and dead ones are noticed early). */
+const KEEPALIVE_MS = 2 * 60_000;
 const WAIT_TIMEOUT_MS = 120_000;
 
 interface Waiter {
@@ -17,7 +20,7 @@ interface Waiter {
 }
 
 export class ImapPool {
-  private idle: { client: ImapFlow; timer: NodeJS.Timeout }[] = [];
+  private idle: { client: ImapFlow; timer: NodeJS.Timeout; keepalive: NodeJS.Timeout }[] = [];
   private busy = new Set<ImapFlow>();
   private waiters: Waiter[] = [];
   private creating = 0;
@@ -52,6 +55,7 @@ export class ImapPool {
     while (this.idle.length) {
       const entry = this.idle.pop()!;
       clearTimeout(entry.timer);
+      clearInterval(entry.keepalive);
       if (entry.client.usable) {
         this.busy.add(entry.client);
         return entry.client;
@@ -100,12 +104,27 @@ export class ImapPool {
       waiter.resolve(client);
       return;
     }
-    const timer = setTimeout(() => {
+    const drop = () => {
+      clearTimeout(timer);
+      clearInterval(keepalive);
       this.idle = this.idle.filter((e) => e.client !== client);
+    };
+    const timer = setTimeout(() => {
+      drop();
       void safeLogout(client);
     }, IDLE_CLOSE_MS);
+    const discard = () => {
+      if (!this.idle.some((e) => e.client === client)) return; // leased meanwhile: its user sees the error
+      drop();
+      safeClose(client);
+    };
+    const keepalive = setInterval(() => {
+      if (!client.usable) discard();
+      else client.noop().catch(discard);
+    }, KEEPALIVE_MS);
     timer.unref();
-    this.idle.push({ client, timer });
+    keepalive.unref();
+    this.idle.push({ client, timer, keepalive });
   }
 
   private serveWaiterWithNewConnection() {
@@ -145,6 +164,7 @@ export class ImapPool {
     await Promise.all(
       idle.map(async (e) => {
         clearTimeout(e.timer);
+        clearInterval(e.keepalive);
         await safeLogout(e.client);
       }),
     );

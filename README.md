@@ -67,7 +67,7 @@ Most providers require an **app password** for IMAP/SMTP (Gmail, Outlook with MF
 npm run dev:mail      # local IMAP/SMTP sandbox with sample mail
 ```
 
-Link `alex@aura.test` (IMAP `127.0.0.1:1143`, SMTP `127.0.0.1:2525`) and/or `sam@aura.test` (IMAP `1144`, SMTP `2526`) with password `testpass`, choosing **Other IMAP/SMTP** and turning SSL/TLS **off**. Inject a new email to see live notifications:
+Link `alex@aura.test` (IMAP `127.0.0.1:1143`, SMTP `127.0.0.1:2525`) and/or `sam@aura.test` (IMAP `1144`, SMTP `2526`) with password `testpass`, choosing **Other IMAP/SMTP** and setting Security to **STARTTLS** for both servers (the sandbox has no TLS). This works with `npm run dev`; a production build blocks private addresses such as `127.0.0.1` unless `AURAMAIL_ALLOW_PRIVATE_HOSTS=1` is set. Inject a new email to see live notifications:
 
 ```bash
 curl -X POST 'http://127.0.0.1:2580/inject?to=alex'

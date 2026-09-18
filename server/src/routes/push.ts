@@ -48,7 +48,7 @@ pushRouter.post(
       title: 'AuraMail',
       body: 'Push notifications are working. New mail will appear like this.',
       tag: 'auramail-test',
-      data: { url: '/mail/unified/inbox', event: null },
+      data: { url: '/mail/unified/inbox', event: null, whileOpen: true, chime: false },
     });
     res.json({ ok: sent > 0, sent });
   }),

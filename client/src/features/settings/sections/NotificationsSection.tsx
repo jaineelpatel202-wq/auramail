@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { BellRing, CalendarDays, Eye, Inbox, MonitorSmartphone, Send, Volume2 } from 'lucide-react';
+import { AppWindow, BellRing, CalendarDays, Eye, Inbox, MonitorSmartphone, Send, Volume2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge, Button } from '@/components/ui';
 import { errorMessage } from '@/lib/api';
@@ -114,6 +114,14 @@ export function NotificationsSection(_: SectionProps) {
         <SettingsCard>
           <ToggleRow icon={<Inbox className="size-[18px] text-fg-2" />} label="Inbox only" description="Skip mail sorted into other folders by your filters." checked={n.inboxOnly} disabled={off} onChange={(v) => save({ notifications: { inboxOnly: v } })} />
           <ToggleRow icon={<Eye className="size-[18px] text-fg-2" />} label="Show message preview" description="Include the sender and subject in the alert. Turn off on shared screens." checked={n.showPreview} disabled={off} onChange={(v) => save({ notifications: { showPreview: v } })} />
+          <ToggleRow
+            icon={<AppWindow className="size-[18px] text-fg-2" />}
+            label="Show alerts while AuraMail is open"
+            description="Also show the system notification (Notification Center on a Mac) when you’re already looking at AuraMail. Off: only the in-app pop-up appears."
+            checked={n.showWhileOpen}
+            disabled={off}
+            onChange={(v) => save({ notifications: { showWhileOpen: v } })}
+          />
           <ToggleRow icon={<Volume2 className="size-[18px] text-fg-2" />} label="Play a sound" description="A soft chime when new mail arrives while AuraMail is open." checked={n.sound} disabled={off} onChange={(v) => save({ notifications: { sound: v } })} />
           <ToggleRow
             icon={<CalendarDays className="size-[18px] text-fg-2" />}

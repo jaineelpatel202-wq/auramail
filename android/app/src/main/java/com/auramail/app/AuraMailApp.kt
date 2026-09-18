@@ -1,0 +1,25 @@
+package com.auramail.app
+
+import android.app.Application
+import com.auramail.app.data.Api
+import com.auramail.app.data.Realtime
+
+class AuraMailApp : Application() {
+    lateinit var api: Api
+        private set
+    lateinit var realtime: Realtime
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        api = Api(this)
+        realtime = Realtime(api)
+        wipeLocalCaches()
+    }
+
+    /** Remove anything a previous session left behind (opened attachments, WebView cache). */
+    fun wipeLocalCaches() {
+        runCatching { cacheDir.listFiles()?.forEach { it.deleteRecursively() } }
+        runCatching { codeCacheDir.listFiles()?.filter { it.name.contains("WebView", true) }?.forEach { it.deleteRecursively() } }
+    }
+}

@@ -57,6 +57,10 @@ export interface ComposerInit {
   viewAttachment?: { messageId: string; attachmentId: string };
   /** Prefill body with an AI draft immediately */
   aiInstruction?: string;
+  /** "Continue editing" a draft stored on the mail server: it is removed from Drafts once this message is sent */
+  replacesMessageId?: string;
+  /** Files already attached to that server draft (re-attached from the stored message) */
+  attachments?: { messageId: string; attachmentId: string; filename: string; size: number; contentType: string }[];
 }
 
 export interface ComposerWindow {

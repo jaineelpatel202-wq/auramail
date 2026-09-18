@@ -1,0 +1,120 @@
+package com.auramail.app.ui.common
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.auramail.app.data.Address
+import com.auramail.app.ui.theme.accent
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import kotlin.math.abs
+
+private val avatarPalette = listOf("blue", "violet", "emerald", "orange", "rose", "teal", "indigo", "amber", "cyan", "pink")
+
+fun initials(a: Address): String {
+    val source = a.name.ifBlank { a.address.substringBefore('@') }
+    val parts = source.split(' ', '.', '_', '-').filter { it.isNotBlank() }
+    return when {
+        parts.size >= 2 -> "${parts[0][0]}${parts[1][0]}"
+        parts.size == 1 -> parts[0].take(2)
+        else -> "?"
+    }.uppercase()
+}
+
+@Composable
+fun Avatar(address: Address, size: Dp = 40.dp) {
+    val color = accent(avatarPalette[abs(address.address.lowercase().hashCode()) % avatarPalette.size])
+    Box(
+        Modifier.size(size).clip(CircleShape).background(color),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(initials(address), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = (size.value * 0.38f).sp)
+    }
+}
+
+@Composable
+fun LabelChip(name: String, color: String) {
+    val c = accent(color)
+    Text(
+        name,
+        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(c.copy(alpha = 0.16f)).padding(horizontal = 7.dp, vertical = 2.dp),
+        color = MaterialTheme.colorScheme.onSurface,
+        style = MaterialTheme.typography.labelMedium,
+        maxLines = 1,
+    )
+}
+
+fun shortDate(millis: Long): String {
+    if (millis <= 0) return ""
+    val now = Calendar.getInstance()
+    val then = Calendar.getInstance().apply { timeInMillis = millis }
+    val pattern = when {
+        now.get(Calendar.YEAR) == then.get(Calendar.YEAR) && now.get(Calendar.DAY_OF_YEAR) == then.get(Calendar.DAY_OF_YEAR) -> "h:mm a"
+        now.timeInMillis - millis < 6 * 86_400_000L && millis < now.timeInMillis -> "EEE"
+        now.get(Calendar.YEAR) == then.get(Calendar.YEAR) -> "MMM d"
+        else -> "MMM d, yyyy"
+    }
+    return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(millis))
+}
+
+fun longDate(millis: Long): String = SimpleDateFormat("EEE, MMM d, yyyy 'at' h:mm a", Locale.getDefault()).format(Date(millis))
+
+fun fileSize(bytes: Long): String = when {
+    bytes < 1024 -> "$bytes B"
+    bytes < 1024 * 1024 -> "${bytes / 1024} KB"
+    else -> String.format(Locale.US, "%.1f MB", bytes / 1024.0 / 1024.0)
+}
+
+fun escapeHtml(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+
+/** "Ana <ana@x.com>, bob@y.com" → addresses. Invalid tokens are returned separately so the UI can flag them. */
+fun parseAddresses(input: String): Pair<List<Address>, List<String>> {
+    val ok = mutableListOf<Address>()
+    val bad = mutableListOf<String>()
+    val email = Regex("^[^\\s@<>]+@[^\\s@<>]+\\.[^\\s@<>]+$")
+    for (raw in input.split(',', ';', '\n').map { it.trim() }.filter { it.isNotEmpty() }) {
+        val m = Regex("^\"?([^\"<]*)\"?\\s*<([^>]+)>$").find(raw)
+        val (name, addr) = if (m != null) m.groupValues[1].trim() to m.groupValues[2].trim() else "" to raw
+        if (email.matches(addr)) ok += Address(name, addr) else bad += raw
+    }
+    return ok to bad
+}
+
+@Composable
+fun CenteredLoading() {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+}
+
+@Composable
+fun ErrorState(message: String, onRetry: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().padding(32.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(message, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurface)
+        Button(onClick = onRetry) { Text("Try again") }
+    }
+}
