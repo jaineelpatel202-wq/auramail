@@ -221,7 +221,8 @@ private fun ThreadBody(vm: MainViewModel, d: ThreadDetail, modifier: Modifier) {
         }
         d.messages.forEachIndexed { i, m ->
             val isLast = i == d.messages.lastIndex
-            val open = expanded[m.id] ?: (isLast || !m.seen)
+            // Each open message is a WebView; open the latest plus unread ones among the last three to keep this light.
+            val open = expanded[m.id] ?: (isLast || (!m.seen && i >= d.messages.size - 3))
             MessageCard(vm, m, open) { expanded[m.id] = !open }
             Spacer(Modifier.height(10.dp))
         }

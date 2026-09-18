@@ -11,7 +11,12 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import com.auramail.app.data.Api
@@ -42,7 +47,15 @@ fun prepareBody(api: Api, m: MessageDetail): Pair<String, Boolean> {
 
 private fun linkify(s: String) = Regex("(https?://[^\\s<]+)").replace(s) { "<a href=\"${it.value}\">${it.value}</a>" }
 
-private fun wrap(body: String) = """
+/** Dark re-colouring used when Settings → Reading → Message body is "Adaptive" and the app is in dark mode. */
+private const val ADAPTIVE_DARK = """
+  html,body{background:#16181f!important;color:#e8eaef!important;}
+  body *:not(img):not(svg):not(video){background-color:transparent!important;color:#e8eaef!important;border-color:#3a3f4b!important;}
+  a, a *{color:#8cc0ff!important;}
+  blockquote{border-left-color:#4b5160!important;color:#c4c8d2!important;}
+"""
+
+private fun wrap(body: String, dark: Boolean = false) = """
 <!doctype html><html><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
@@ -53,6 +66,7 @@ private fun wrap(body: String) = """
   pre{white-space:pre-wrap;}
   a{color:#1f5ad6;}
   blockquote{margin:8px 0 8px 4px;padding-left:12px;border-left:3px solid #cfd5df;color:#363b47;}
+  ${if (dark) ADAPTIVE_DARK else ""}
 </style></head><body>$body</body></html>
 """.trimIndent()
 
@@ -68,8 +82,12 @@ fun EmailWebView(
     allowRemote: Boolean,
     onMailto: (Uri) -> Unit,
     modifier: Modifier = Modifier,
+    dark: Boolean = false,
 ) {
     val holder = remember { arrayOfNulls<WebView>(1) }
+    // WebView can't wrap its content inside a Compose scroll container, so measure it once loaded and size explicitly.
+    var contentHeight by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
     DisposableEffect(Unit) {
         onDispose {
             holder[0]?.apply {
@@ -80,13 +98,13 @@ fun EmailWebView(
         }
     }
     AndroidView(
-        modifier = modifier,
+        modifier = modifier.height(with(density) { maxOf(contentHeight, 48).toDp() }),
         factory = { ctx ->
             WebView(ctx).apply {
                 holder[0] = this
                 layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 isVerticalScrollBarEnabled = false
-                setBackgroundColor(android.graphics.Color.WHITE)
+                setBackgroundColor(if (dark) android.graphics.Color.rgb(22, 24, 31) else android.graphics.Color.WHITE)
                 settings.apply {
                     javaScriptEnabled = false
                     cacheMode = WebSettings.LOAD_NO_CACHE
@@ -121,6 +139,15 @@ fun EmailWebView(
                     return null
                 }
 
+                override fun onPageFinished(view: WebView, url: String?) {
+                    val measure = Runnable {
+                        val px = (view.contentHeight * view.resources.displayMetrics.density).toInt()
+                        if (px > 0 && px != contentHeight) contentHeight = px
+                    }
+                    // Re-measure as images arrive.
+                    for (delay in longArrayOf(0, 300, 1000, 2500)) view.postDelayed(measure, delay)
+                }
+
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     val uri = request.url
                     if (uri.scheme.equals("mailto", true)) onMailto(uri)
@@ -128,7 +155,7 @@ fun EmailWebView(
                     return true
                 }
             }
-            val doc = wrap(html)
+            val doc = wrap(html, dark)
             val key = "${doc.hashCode()}-$allowRemote"
             if (web.tag != key) {
                 web.tag = key

@@ -21,6 +21,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.Response
 import okio.BufferedSink
 import okio.source
@@ -54,6 +55,9 @@ class Api(context: Context) {
 
     val hasSession: Boolean get() = token != null
 
+    /** The raw session token, used only to hand the session to the in-app integrations browser. */
+    val sessionToken: String? get() = token
+
     private val _unauthorized = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     /** Emits when the server rejects the session (expired / revoked). */
     val unauthorized = _unauthorized.asSharedFlow()
@@ -64,6 +68,12 @@ class Api(context: Context) {
         .readTimeout(90, TimeUnit.SECONDS)
         .writeTimeout(120, TimeUnit.SECONDS)
         .addInterceptor { chain ->
+            // Unit/screenshot tests answer requests in-process; always null in the app.
+            testResponder?.invoke(chain.request())?.let { (code, body) ->
+                return@addInterceptor Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1)
+                    .code(code).message(if (code in 200..299) "OK" else "Error")
+                    .body(body.toResponseBody(JSON)).build()
+            }
             val req = chain.request()
             val b = req.newBuilder()
                 .header("X-AuraMail", "1")
@@ -124,7 +134,7 @@ class Api(context: Context) {
 
     /* ───────────── Generic request helpers ───────────── */
 
-    suspend fun execute(request: Request): String = withContext(Dispatchers.IO) {
+    suspend fun execute(request: Request): String = withContext(io) {
         http.newCall(request).execute().use { res ->
             val body = res.body?.string().orEmpty()
             if (!res.isSuccessful) {
@@ -139,7 +149,7 @@ class Api(context: Context) {
         }
     }
 
-    suspend fun bytes(url: String): Pair<ByteArray, String?> = withContext(Dispatchers.IO) {
+    suspend fun bytes(url: String): Pair<ByteArray, String?> = withContext(io) {
         http.newCall(Request.Builder().url(url).build()).execute().use { res ->
             if (!res.isSuccessful) throw ApiException(res.code, "Download failed (${res.code})")
             (res.body?.bytes() ?: ByteArray(0)) to res.header("Content-Type")
@@ -156,6 +166,12 @@ class Api(context: Context) {
 
     suspend inline fun <reified T> post(path: String): T =
         AppJson.decodeFromString(execute(Request.Builder().url(url(path)).post("{}".toRequestBody(JSON)).build()))
+
+    suspend inline fun <reified T> delete(path: String): T =
+        AppJson.decodeFromString(execute(Request.Builder().url(url(path)).delete().build()))
+
+    /** GET returning the raw response body (e.g. an armored public key). */
+    suspend fun text(path: String): String = execute(Request.Builder().url(url(path)).get().build())
 
     /* ───────────── Endpoints ───────────── */
 
@@ -211,5 +227,13 @@ class Api(context: Context) {
     companion object {
         const val SESSION_COOKIE = "am_session"
         val JSON = "application/json; charset=utf-8".toMediaType()
+
+        /** Test hook: answer a request with (status, JSON body) instead of the network. Never set in the app. */
+        @Volatile
+        var testResponder: ((Request) -> Pair<Int, String>?)? = null
+
+        /** Dispatcher for blocking network calls; tests swap in an immediate one. */
+        @Volatile
+        var io: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO
     }
 }

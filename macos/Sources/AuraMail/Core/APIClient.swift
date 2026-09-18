@@ -1,0 +1,236 @@
+import Foundation
+
+struct APIError: LocalizedError {
+    let status: Int
+    let message: String
+    var errorDescription: String? { message }
+}
+
+/// Stores the session token — the only thing the app keeps on disk — in an owner-only (0600) file
+/// under Application Support. Mail, folders and settings are never written anywhere.
+enum TokenStore {
+    private static var file: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("AuraMail", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        return dir.appendingPathComponent("session")
+    }
+
+    static func read() -> String? {
+        guard let s = try? String(contentsOf: file, encoding: .utf8) else { return nil }
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? nil : t
+    }
+
+    static func write(_ value: String?) {
+        guard let value else { try? FileManager.default.removeItem(at: file); return }
+        FileManager.default.createFile(atPath: file.path, contents: Data(value.utf8), attributes: [.posixPermissions: 0o600])
+    }
+}
+
+/// Client for the AuraMail REST API. Uses an ephemeral URLSession: no HTTP cache, no cookie jar, nothing on disk.
+final class APIClient: @unchecked Sendable {
+    static let defaultServer = "https://khaki-panther-852719.hostingersite.com"
+    static let sessionCookie = "am_session"
+
+    private(set) var serverURL: String
+    private var token: String?
+    var hasSession: Bool { token != nil }
+    /// The current session token (used only to hand the session to an in-app OAuth browser sheet).
+    var sessionToken: String? { token }
+    var onUnauthorized: (() -> Void)?
+
+    let session: URLSession
+    let streamSession: URLSession
+
+    let decoder = JSONDecoder()
+    let encoder = JSONEncoder()
+
+    init() {
+        serverURL = UserDefaults.standard.string(forKey: "server") ?? APIClient.defaultServer
+        token = TokenStore.read()
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.urlCache = nil
+        cfg.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        cfg.httpShouldSetCookies = false
+        cfg.httpCookieAcceptPolicy = .never
+        cfg.timeoutIntervalForRequest = 90
+        session = URLSession(configuration: cfg)
+        let s = URLSessionConfiguration.ephemeral
+        s.urlCache = nil
+        s.httpShouldSetCookies = false
+        s.timeoutIntervalForRequest = .infinity
+        s.timeoutIntervalForResource = .infinity
+        streamSession = URLSession(configuration: s)
+    }
+
+    /// Normalises and saves the server address. Returns an error message when invalid.
+    func setServer(_ raw: String) -> String? {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        while s.hasSuffix("/") { s.removeLast() }
+        if s.isEmpty { return "Enter the server address" }
+        if !s.hasPrefix("http://") && !s.hasPrefix("https://") { s = "https://" + s }
+        guard let u = URL(string: s), u.host != nil else { return "That doesn't look like a web address" }
+        if u.scheme == "http", !["localhost", "127.0.0.1"].contains(u.host ?? "") { return "Use an https:// address" }
+        if s != serverURL { clearSession() }
+        serverURL = s
+        UserDefaults.standard.set(s, forKey: "server")
+        return nil
+    }
+
+    func clearSession() {
+        token = nil
+        TokenStore.write(nil)
+    }
+
+    var serverHost: String? { URL(string: serverURL)?.host }
+
+    func url(_ path: String, _ query: [String: String?] = [:]) -> URL {
+        var c = URLComponents(string: serverURL + "/api" + path)!
+        let items = query.compactMap { k, v in v.flatMap { $0.isEmpty ? nil : URLQueryItem(name: k, value: $0) } }
+        if !items.isEmpty { c.queryItems = items.sorted { $0.name < $1.name } }
+        return c.url!
+    }
+
+    func attachmentURL(_ messageId: String, _ attachmentId: String, disposition: String = "inline") -> URL {
+        url("/attachments/\(enc(messageId))/\(enc(attachmentId))", ["disposition": disposition])
+    }
+
+    private func enc(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? s }
+
+    func authorize(_ req: inout URLRequest) {
+        req.setValue("1", forHTTPHeaderField: "X-AuraMail")
+        req.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        if let token, req.url?.host == serverHost { req.setValue("\(APIClient.sessionCookie)=\(token)", forHTTPHeaderField: "Cookie") }
+    }
+
+    private func capture(_ res: HTTPURLResponse) {
+        guard let url = res.url else { return }
+        let headers = res.allHeaderFields as? [String: String] ?? [:]
+        for c in HTTPCookie.cookies(withResponseHeaderFields: headers, for: url) where c.name == APIClient.sessionCookie {
+            let expired = c.value.isEmpty || (c.expiresDate.map { $0 < Date() } ?? false)
+            token = expired ? nil : c.value
+            TokenStore.write(token)
+        }
+    }
+
+    /* ───────────── Core ───────────── */
+
+    @discardableResult
+    func raw(_ method: String, _ url: URL, body: Data? = nil, contentType: String = "application/json") async throws -> Data {
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let body { req.httpBody = body; req.setValue(contentType, forHTTPHeaderField: "Content-Type") }
+        authorize(&req)
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else { throw APIError(status: 0, message: "No response") }
+        capture(http)
+        guard (200..<300).contains(http.statusCode) else {
+            if http.statusCode == 401, !url.path.hasSuffix("/auth/login") {
+                clearSession()
+                await MainActor.run { onUnauthorized?() }
+            }
+            let msg = (try? decoder.decode(ApiErrorBody.self, from: data))?.error
+            throw APIError(status: http.statusCode, message: msg?.isEmpty == false ? msg! : "Server error (\(http.statusCode))")
+        }
+        return data
+    }
+
+    func get<T: Decodable>(_ path: String, _ query: [String: String?] = [:]) async throws -> T {
+        try decoder.decode(T.self, from: try await raw("GET", url(path, query)))
+    }
+
+    func send<T: Decodable, B: Encodable>(_ method: String, _ path: String, _ body: B) async throws -> T {
+        try decoder.decode(T.self, from: try await raw(method, url(path), body: try encoder.encode(body)))
+    }
+
+    /// JSON request with a loosely-typed body (dictionaries/arrays, NSNull for null). Returns the decoded response.
+    func call<T: Decodable>(_ method: String, _ path: String, json: Any? = nil) async throws -> T {
+        try decoder.decode(T.self, from: try await callRaw(method, path, json: json))
+    }
+
+    /// Same as `call` but ignores the response body.
+    func perform(_ method: String, _ path: String, json: Any? = nil) async throws {
+        _ = try await callRaw(method, path, json: json)
+    }
+
+    @discardableResult
+    func callRaw(_ method: String, _ path: String, json: Any? = nil) async throws -> Data {
+        let body: Data? = try json.map { try JSONSerialization.data(withJSONObject: $0) } ?? (method == "GET" || method == "DELETE" ? nil : Data("{}".utf8))
+        return try await raw(method, url(path), body: body)
+    }
+
+    /// Percent-encodes one path segment.
+    func seg(_ s: String) -> String { enc(s) }
+
+    /* ───────────── Endpoints ───────────── */
+
+    func authState() async throws -> AuthState { try await get("/auth/state") }
+    func login(email: String, password: String) async throws -> User {
+        let r: UserEnvelope = try await send("POST", "/auth/login", ["email": email, "password": password])
+        return r.user
+    }
+    func logout() async {
+        _ = try? await raw("POST", url("/auth/logout"), body: Data("{}".utf8))
+        clearSession()
+    }
+    func settings() async throws -> UserSettings { try await get("/settings") }
+    func updateSettings(_ patch: [String: Any]) async throws -> UserSettings { try await call("PUT", "/settings", json: patch) }
+    func accounts() async throws -> [Account] { try await get("/accounts") }
+    func folders() async throws -> [Folder] { try await get("/folders") }
+    func labels() async throws -> [MailLabel] { try await get("/labels") }
+    func signatures() async throws -> [Signature] { try await get("/signatures") }
+    func threads(_ q: [String: String?]) async throws -> Page<ThreadSummary> { try await get("/messages", q) }
+    func thread(_ id: String) async throws -> ThreadDetail { try await get("/threads/\(enc(id))") }
+    func search(_ q: [String: String?]) async throws -> SearchResponse { try await get("/search", q) }
+    func act(_ r: ActionRequest) async throws { _ = try await raw("POST", url("/messages/actions"), body: try encoder.encode(r)) }
+    func sendMail(_ r: SendRequest) async throws -> SendResponse { try await send("POST", "/send", r) }
+    func cancelSend(_ id: String) async throws -> CancelSendResponse {
+        try decoder.decode(CancelSendResponse.self, from: try await raw("POST", url("/send/\(enc(id))/cancel"), body: Data("{}".utf8)))
+    }
+    func deleteUpload(_ id: String) async { _ = try? await raw("DELETE", url("/uploads/\(enc(id))")) }
+
+    func bytes(_ url: URL) async throws -> (Data, String?) {
+        var req = URLRequest(url: url)
+        authorize(&req)
+        let (data, response) = try await session.data(for: req)
+        let http = response as? HTTPURLResponse
+        guard let http, (200..<300).contains(http.statusCode) else { throw APIError(status: http?.statusCode ?? 0, message: "Download failed") }
+        return (data, http.value(forHTTPHeaderField: "Content-Type"))
+    }
+
+    /// Streams the file straight from disk to the server (multipart field "file").
+    func upload(fileURL: URL) async throws -> UploadedFile {
+        let boundary = "AuraMail-\(UUID().uuidString)"
+        let name = fileURL.lastPathComponent.replacingOccurrences(of: "\"", with: "")
+        var body = Data()
+        body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(name)\"\r\nContent-Type: application/octet-stream\r\n\r\n".utf8))
+        body.append(try Data(contentsOf: fileURL, options: .mappedIfSafe))
+        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+        let data = try await raw("POST", url("/uploads"), body: body, contentType: "multipart/form-data; boundary=\(boundary)")
+        return try decoder.decode(UploadedFile.self, from: data)
+    }
+
+    /// Server-sent events from GET /api/events. Ends when the connection drops.
+    func events() -> AsyncThrowingStream<RealtimeEvent, Error> {
+        AsyncThrowingStream { cont in
+            let task = Task {
+                var req = URLRequest(url: url("/events"))
+                req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+                authorize(&req)
+                do {
+                    let (bytes, response) = try await streamSession.bytes(for: req)
+                    guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw APIError(status: 0, message: "stream refused") }
+                    for try await line in bytes.lines where line.hasPrefix("data:") {
+                        let json = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                        if let e = try? decoder.decode(RealtimeEvent.self, from: Data(json.utf8)) { cont.yield(e) }
+                    }
+                    cont.finish()
+                } catch {
+                    cont.finish(throwing: error)
+                }
+            }
+            cont.onTermination = { _ in task.cancel() }
+        }
+    }
+}

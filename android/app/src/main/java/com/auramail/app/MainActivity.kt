@@ -3,43 +3,44 @@ package com.auramail.app
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import com.auramail.app.data.Appearance
 import com.auramail.app.ui.MainViewModel
 import com.auramail.app.ui.Phase
 import com.auramail.app.ui.Route
-import com.auramail.app.ui.attachments.AttachmentScreen
-import com.auramail.app.ui.common.CenteredLoading
-import com.auramail.app.ui.common.ErrorState
-import com.auramail.app.ui.compose.ComposeScreen
+import com.auramail.app.ui.design.AuraBackdrop
+import com.auramail.app.ui.design.CenteredLoading
+import com.auramail.app.ui.design.ErrorState
 import com.auramail.app.ui.login.LoginScreen
-import com.auramail.app.ui.mail.MailboxScreen
-import com.auramail.app.ui.mail.ThreadScreen
+import com.auramail.app.ui.login.SetupScreen
 import com.auramail.app.ui.mail.mailtoDraft
-import com.auramail.app.ui.search.SearchScreen
-import com.auramail.app.ui.settings.SettingsScreen
+import com.auramail.app.ui.shell.AppShell
+import com.auramail.app.ui.theme.Aura
 import com.auramail.app.ui.theme.AuraTheme
 
 class MainActivity : ComponentActivity() {
@@ -59,9 +60,9 @@ class MainActivity : ComponentActivity() {
         ProcessLifecycleOwner.get().lifecycle.addObserver(foreground)
         handleIntent(intent)
         setContent {
-            AuraTheme(mode = vm.settings.appearance.mode, accentName = vm.settings.appearance.accent) {
-                AppRoot(vm)
-            }
+            // Before sign-in the server settings aren't known yet: use the default (light, aurora) look.
+            val appearance = if (vm.phase == Phase.SignedIn) vm.settings.appearance else Appearance()
+            AuraTheme(appearance) { AppRoot(vm) }
         }
     }
 
@@ -82,7 +83,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun AppRoot(vm: MainViewModel) {
+fun AppRoot(vm: MainViewModel) {
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(Unit) {
         vm.messages.collect { msg ->
@@ -90,39 +91,44 @@ private fun AppRoot(vm: MainViewModel) {
             val result = snackbar.showSnackbar(
                 msg.text,
                 actionLabel = msg.actionLabel,
-                withDismissAction = msg.actionLabel == null,
+                withDismissAction = false,
                 duration = if (msg.actionLabel != null) SnackbarDuration.Long else SnackbarDuration.Short,
             )
             if (result == SnackbarResult.ActionPerformed) msg.action?.invoke()
         }
     }
 
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Box(Modifier.fillMaxSize()) {
+        AuraBackdrop()
         when (vm.phase) {
-            Phase.Loading -> if (vm.bootError != null) ErrorState("Can't reach your AuraMail server.\n${vm.bootError}") { vm.boot() } else CenteredLoading()
-            Phase.SignedOut -> LoginScreen(vm)
-            Phase.SignedIn -> {
-                BackHandler(enabled = vm.backStack.size > 1) { vm.back() }
-                val depth = vm.backStack.size
-                AnimatedContent(
-                    targetState = vm.current to depth,
-                    transitionSpec = {
-                        val forward = targetState.second >= initialState.second
-                        if (forward) (slideInHorizontally { it / 4 } + fadeIn()) togetherWith fadeOut()
-                        else fadeIn() togetherWith (slideOutHorizontally { it / 4 } + fadeOut())
-                    },
-                    label = "nav",
-                ) { (route, _) ->
-                    when (route) {
-                        Route.Mail -> MailboxScreen(vm, snackbar)
-                        is Route.Thread -> ThreadScreen(vm, route, snackbar)
-                        is Route.Compose -> ComposeScreen(vm, route.draft, snackbar)
-                        Route.Search -> SearchScreen(vm)
-                        Route.Settings -> SettingsScreen(vm)
-                        is Route.Attachment -> AttachmentScreen(vm, route)
-                    }
+            Phase.Loading -> if (vm.bootError != null) {
+                Box(Modifier.fillMaxSize().statusBarsPadding(), contentAlignment = Alignment.Center) {
+                    ErrorState("Can't reach your AuraMail server.\n${vm.bootError}") { vm.boot() }
                 }
+            } else {
+                CenteredLoading()
             }
+            Phase.Setup -> SetupScreen(vm)
+            Phase.SignedOut -> LoginScreen(vm)
+            Phase.SignedIn -> AppShell(vm)
         }
+        AuraSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(start = 12.dp, end = 12.dp, bottom = 84.dp))
+    }
+}
+
+/** Toasts: a dark glass pill in light mode, a light one in dark mode — always high contrast. */
+@Composable
+fun AuraSnackbarHost(state: SnackbarHostState, modifier: Modifier = Modifier) {
+    val c = Aura.colors
+    SnackbarHost(state, modifier) { data ->
+        Snackbar(
+            shape = RoundedCornerShape(16.dp),
+            containerColor = if (c.dark) Color(0xFFF1F3F7) else Color(0xF01A1C24),
+            contentColor = if (c.dark) Color(0xFF0A0C10) else Color(0xFFF6F7F9),
+            actionContentColor = if (c.dark) c.accent else Color(0xFF8CC0FF),
+            action = data.visuals.actionLabel?.let { label ->
+                { androidx.compose.material3.TextButton(onClick = { data.performAction() }) { Text(label) } }
+            },
+        ) { Text(data.visuals.message) }
     }
 }

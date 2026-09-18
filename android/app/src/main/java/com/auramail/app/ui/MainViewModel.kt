@@ -24,7 +24,26 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
+import com.auramail.app.data.AppJson
+import com.auramail.app.data.FavoriteItem
+import com.auramail.app.data.setup
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+
+/** Deep-merges a settings patch into the current settings JSON (objects merge, everything else replaces). */
+fun deepMerge(base: JsonObject, patch: JsonObject): JsonObject {
+    val out = base.toMutableMap()
+    for ((k, v) in patch) {
+        val b = out[k]
+        out[k] = if (b is JsonObject && v is JsonObject) deepMerge(b, v) else v
+    }
+    return JsonObject(out)
+}
 
 /** What the message list is showing. Mirrors the `view` parameter of GET /api/messages. */
 sealed interface Mailbox {
@@ -58,16 +77,41 @@ data class ComposeDraft(
     val rawHtml: String? = null,
 )
 
+/** Top-level areas of the app (drawer destinations). Mail and Settings are built; the rest arrive in a later update. */
+enum class AppArea(val title: String, val blurb: String) {
+    Mail("Mail", "All your inboxes in one place."),
+    Ask("Ask AI", "Ask questions about your email and get answers with the messages they came from."),
+    Dashboard("Dashboard", "Your week in mail: who writes to you, when, and how it compares with last week."),
+    Contacts("Contacts", "Everyone you email with, grouped by domain, with notes and favourites."),
+    Notifications("Notifications", "New-mail alerts, calendar suggestions and delivery problems in one list."),
+    Status("Status", "Live connection health for every linked account: IMAP, SMTP and sync progress."),
+    Settings("Settings", "Accounts, appearance, filters, signatures and everything else."),
+}
+
+/** Settings sections (one file each under ui/settings). */
+enum class SettingsId { Profile, Accounts, Signatures, Filters, Labels, Favorites, Reading, Sending, Sync, Appearance, Notifications, Ai, Spam, Integrations, Security, Users, Data }
+
 sealed interface Route {
     data object Mail : Route
     data class Thread(val threadId: String, val subject: String) : Route
     data class Compose(val draft: ComposeDraft) : Route
     data object Search : Route
-    data object Settings : Route
     data class Attachment(val messageId: String, val meta: AttachmentMeta) : Route
+    /** Placeholder for areas that are not built yet (Ask AI, Dashboard, Contacts, Notifications, Status). */
+    data class Area(val area: AppArea) : Route
+    data object Settings : Route
+    data class Section(val id: SettingsId) : Route
+    data class AccountDetail(val accountId: String) : Route
+    data object AccountWizard : Route
+    data class FilterEditor(val filter: com.auramail.app.data.MailFilter?, val seedAccountId: String? = null) : Route
+    data class SignatureEditor(val signature: Signature?, val accountId: String? = null) : Route
+    data class IntegrationConnect(val provider: String) : Route
 }
 
-enum class Phase { Loading, SignedOut, SignedIn }
+/** Routes that show the navigation drawer button instead of Back. */
+val Route.isTopLevel: Boolean get() = this == Route.Mail || this is Route.Area || this == Route.Settings
+
+enum class Phase { Loading, Setup, SignedOut, SignedIn }
 
 data class UiMessage(val text: String, val actionLabel: String? = null, val action: (() -> Unit)? = null)
 
@@ -121,29 +165,44 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     init {
         viewModelScope.launch { api.unauthorized.collect { if (phase == Phase.SignedIn) signedOut("Your session ended. Please sign in again.") } }
         viewModelScope.launch { realtime.events.collect { onRealtime(it) } }
-        boot()
+        if (autoBoot) boot()
     }
 
     fun boot() {
         phase = Phase.Loading
         bootError = null
         viewModelScope.launch {
-            if (!api.hasSession) {
-                phase = Phase.SignedOut
-                return@launch
-            }
             try {
                 val state = api.authState()
-                if (state.user == null) {
-                    api.clearSession()
-                    phase = Phase.SignedOut
-                } else {
-                    enter(state.user)
+                when {
+                    state.setupRequired -> phase = Phase.Setup
+                    state.user == null -> {
+                        api.clearSession()
+                        phase = Phase.SignedOut
+                    }
+                    else -> enter(state.user)
                 }
             } catch (e: Exception) {
-                bootError = e.message ?: "Can't reach the server"
+                // Without a session there is nothing to wait for: show sign-in (it reports connection problems itself).
+                if (!api.hasSession) phase = Phase.SignedOut else bootError = e.message ?: "Can't reach the server"
             }
         }
+    }
+
+    /** Called by the sign-in screen after the server address changes: a brand-new server needs its first admin. */
+    suspend fun checkSetupRequired(): Boolean {
+        val state = api.authState()
+        if (state.setupRequired) phase = Phase.Setup
+        return state.setupRequired
+    }
+
+    suspend fun completeSetup(name: String, email: String, password: String) {
+        val u = api.setup(name, email, password)
+        enter(u)
+    }
+
+    fun showSignIn() {
+        phase = Phase.SignedOut
     }
 
     suspend fun login(email: String, password: String) {
@@ -151,7 +210,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         enter(u)
     }
 
-    private suspend fun enter(u: User) {
+    private fun enter(u: User) {
         user = u
         backStack.clear()
         backStack.add(Route.Mail)
@@ -318,12 +377,73 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Saves a deep-partial settings patch (PUT /api/settings). The change is applied locally first so the app
+     * re-themes instantly; if the server refuses it, the previous settings come back and the reason is shown.
+     */
     fun updateSetting(patch: JsonElement) {
+        val before = settings
+        runCatching {
+            val merged = deepMerge(AppJson.encodeToJsonElement(UserSettings.serializer(), before).jsonObject, patch.jsonObject)
+            settings = AppJson.decodeFromJsonElement(UserSettings.serializer(), merged)
+        }
         viewModelScope.launch {
             try {
                 settings = api.updateSettings(patch)
             } catch (e: Exception) {
+                settings = before
                 toast(e.message ?: "Couldn't save setting")
+            }
+        }
+    }
+
+    /** `patch("appearance") { put("mode", "dark") }` */
+    fun patch(section: String, build: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit) =
+        updateSetting(buildJsonObject { putJsonObject(section, build) })
+
+    val isAdmin: Boolean get() = user?.role == "admin"
+
+    fun setUser(u: User) {
+        user = u
+    }
+
+    /* ───────────── Sidebar favourites (settings.sidebar.favorites) ───────────── */
+
+    val favorites: List<FavoriteItem> get() = settings.sidebar.favorites
+
+    fun isFavorite(item: FavoriteItem) = favorites.any { it.key == item.key }
+
+    fun saveFavorites(next: List<FavoriteItem>) {
+        updateSetting(buildJsonObject {
+            putJsonObject("sidebar") { put("favorites", AppJson.encodeToJsonElement(ListSerializer(FavoriteItem.serializer()), next)) }
+        })
+    }
+
+    fun toggleFavorite(item: FavoriteItem) =
+        saveFavorites(if (isFavorite(item)) favorites.filterNot { it.key == item.key } else favorites + item)
+
+    fun reloadAccounts() = viewModelScope.launch { runCatching { api.accounts() }.onSuccess { accounts = it.sortedBy { a -> a.sortOrder } } }
+    fun reloadFolders() = viewModelScope.launch { runCatching { api.folders() }.onSuccess { folders = it } }
+    fun reloadLabels() = viewModelScope.launch { runCatching { api.labels() }.onSuccess { labels = it } }
+    fun reloadSignatures() = viewModelScope.launch { runCatching { api.signatures() }.onSuccess { signatures = it } }
+
+    fun setAccountsLocal(list: List<Account>) {
+        accounts = list.sortedBy { it.sortOrder }
+    }
+
+    fun setLabelsLocal(list: List<Label>) {
+        labels = list.sortedBy { it.sortOrder }
+    }
+
+    /** Runs a server call, showing its error as a toast. */
+    fun launch(errorPrefix: String? = null, block: suspend () -> Unit) {
+        viewModelScope.launch {
+            try {
+                block()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                toast(listOfNotNull(errorPrefix, e.message).joinToString(": ").ifBlank { "That didn't work" })
             }
         }
     }
@@ -376,6 +496,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun navigate(route: Route) {
         backStack.add(route)
+    }
+
+    /** Opens a top-level area. Back from any area returns to Mail. */
+    fun openArea(route: Route) {
+        backStack.clear()
+        backStack.add(Route.Mail)
+        if (route != Route.Mail) backStack.add(route)
+    }
+
+    /** Pops back to (and including) the first route matching [predicate], e.g. after saving an editor. */
+    fun backTo(predicate: (Route) -> Boolean) {
+        while (backStack.size > 1 && !predicate(backStack.last())) backStack.removeAt(backStack.lastIndex)
     }
 
     fun back(): Boolean {
@@ -433,7 +565,38 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         realtime.stop()
     }
 
+    /** Screenshot/unit tests only: put the app in a signed-in state with fake data, without any network. */
+    internal fun seedForTest(
+        user: User,
+        settings: UserSettings = UserSettings(),
+        accounts: List<Account> = emptyList(),
+        folders: List<Folder> = emptyList(),
+        labels: List<Label> = emptyList(),
+        signatures: List<Signature> = emptyList(),
+        threads: List<ThreadSummary> = emptyList(),
+        route: Route = Route.Mail,
+        phase: Phase = Phase.SignedIn,
+    ) {
+        this.user = user
+        this.settings = settings
+        this.accounts = accounts
+        this.folders = folders
+        this.labels = labels
+        this.signatures = signatures
+        this.threads = threads
+        this.total = threads.size
+        this.listLoading = false
+        this.phase = phase
+        backStack.clear()
+        backStack.add(Route.Mail)
+        if (route != Route.Mail) backStack.add(route)
+    }
+
     companion object {
+        /** Tests turn this off so constructing the ViewModel never touches the network. */
+        @Volatile
+        var autoBoot = true
+
         val UNIFIED = listOf(
             "inbox" to "Inbox",
             "unread" to "Unread",

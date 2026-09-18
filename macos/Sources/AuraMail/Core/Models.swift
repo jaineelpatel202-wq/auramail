@@ -1,0 +1,341 @@
+import Foundation
+
+// Mirrors shared/types.ts (only what the app uses). Everything lives in memory only.
+
+struct User: Codable, Equatable, Identifiable, Hashable {
+    let id: String
+    var name: String
+    var email: String
+    var role: String?
+    var disabled: Bool?
+    var createdAt: Double?
+    var lastLoginAt: Double?
+    var isAdmin: Bool { role == "admin" }
+}
+
+struct AuthState: Codable { let setupRequired: Bool; let user: User? }
+struct UserEnvelope: Codable { let user: User }
+struct ApiErrorBody: Codable { let error: String? }
+struct OkResponse: Codable { let ok: Bool? }
+
+enum FavoriteItem: Codable, Hashable {
+    case mailbox(String)
+    case folder(String)
+    case label(String)
+
+    private enum K: String, CodingKey { case kind, mailbox, folderId, labelId }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        switch try c.decode(String.self, forKey: .kind) {
+        case "folder": self = .folder(try c.decode(String.self, forKey: .folderId))
+        case "label": self = .label(try c.decode(String.self, forKey: .labelId))
+        default: self = .mailbox(try c.decode(String.self, forKey: .mailbox))
+        }
+    }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: K.self)
+        switch self {
+        case .mailbox(let m): try c.encode("mailbox", forKey: .kind); try c.encode(m, forKey: .mailbox)
+        case .folder(let f): try c.encode("folder", forKey: .kind); try c.encode(f, forKey: .folderId)
+        case .label(let l): try c.encode("label", forKey: .kind); try c.encode(l, forKey: .labelId)
+        }
+    }
+    var json: [String: String] {
+        switch self {
+        case .mailbox(let m): return ["kind": "mailbox", "mailbox": m]
+        case .folder(let f): return ["kind": "folder", "folderId": f]
+        case .label(let l): return ["kind": "label", "labelId": l]
+        }
+    }
+    static let defaults: [FavoriteItem] = ["inbox", "flagged", "drafts", "sent", "junk", "archive", "trash"].map { .mailbox($0) }
+}
+
+/// Full mirror of shared UserSettings. The server always returns every field (defaults merged in).
+struct UserSettings: Codable, Equatable {
+    struct Appearance: Codable, Equatable {
+        var mode = "light"
+        var accent = "blue"
+        var backdrop = "aurora"
+        var glass = "standard"
+        var density = "comfortable"
+        var fontSize = "medium"
+        var reduceMotion = false
+        var emailBodyTheme = "paper"
+    }
+    struct Reading: Codable, Equatable {
+        var markAsReadOnOpen = false
+        var markAsReadDelaySeconds = 0
+        var conversationView = true
+        var showFollowUpTags = true
+        var blockRemoteImages = false
+        var openMode = "split"
+    }
+    struct Sidebar: Codable, Equatable { var favorites = FavoriteItem.defaults }
+    struct Sending: Codable, Equatable {
+        var undoSendSeconds = 10
+        var defaultAccountId: String?
+        var defaultReply = "reply"
+        var encryptByDefault = false
+    }
+    struct Notifications: Codable, Equatable {
+        var enabled = true
+        var push = true
+        var sound = false
+        var inboxOnly = true
+        var showPreview = true
+        var showWhileOpen = true
+        var calendarSuggestions = true
+    }
+    struct AI: Codable, Equatable {
+        var provider = "local"
+        var ollamaUrl = "http://127.0.0.1:11434"
+        var ollamaModel = "llama3.2:3b"
+        var compatibleUrl = "http://127.0.0.1:1234/v1"
+        var compatibleModel = ""
+        var compatibleApiKey = ""
+        var tone = "professional"
+        var learnFromSent = true
+        var smartSuggestions = true
+        var writingAssist = true
+        var cacheResponses = true
+        var includeAttachments = true
+    }
+    struct Spam: Codable, Equatable { var enabled = true; var sensitivity = "medium"; var moveToJunk = true }
+    struct Sync: Codable, Equatable { var initialDays = 90; var pollMinutes = 5 }
+
+    var appearance = Appearance()
+    var reading = Reading()
+    var sidebar = Sidebar()
+    var sending = Sending()
+    var notifications = Notifications()
+    var ai = AI()
+    var spam = Spam()
+    var sync = Sync()
+
+    static let fallback = UserSettings()
+}
+
+struct ServerEndpoint: Codable, Hashable {
+    var host: String
+    var port: Int
+    var secure: Bool
+    var user: String
+}
+
+struct Account: Codable, Identifiable, Hashable {
+    let id: String
+    var email: String
+    var displayName: String
+    var color: String
+    var provider: String?
+    var syncEnabled: Bool?
+    var syncDays: Int?
+    var sortOrder: Int?
+    var saveCopyToSent: String?
+    var imap: ServerEndpoint?
+    var smtp: ServerEndpoint?
+    var createdAt: Double?
+    var lastSyncAt: Double?
+    var title: String { displayName.isEmpty ? email : displayName }
+    var label: String { displayName.isEmpty ? email : "\(displayName) — \(email)" }
+}
+
+struct ProviderPreset: Codable, Identifiable, Hashable {
+    struct Endpoint: Codable, Hashable { var host: String; var port: Int; var secure: Bool }
+    let id: String
+    var name: String
+    var imap: Endpoint
+    var smtp: Endpoint
+    var note: String?
+}
+
+struct ConnectionTestResult: Codable {
+    struct Imap: Codable { var ok: Bool; var error: String?; var latencyMs: Int?; var folderCount: Int? }
+    struct Smtp: Codable { var ok: Bool; var error: String?; var latencyMs: Int? }
+    var imap: Imap
+    var smtp: Smtp
+}
+
+struct AccountStatus: Codable, Identifiable {
+    struct Imap: Codable { var state: String; var host: String?; var lastConnectedAt: Double?; var lastError: String?; var latencyMs: Int?; var idleSupported: Bool?; var lastEventAt: Double? }
+    struct Smtp: Codable { var state: String; var host: String?; var lastCheckedAt: Double?; var lastError: String?; var latencyMs: Int? }
+    struct Progress: Codable { var done: Int; var total: Int; var folder: String }
+    struct SyncInfo: Codable { var lastSyncAt: Double?; var nextSyncAt: Double?; var inProgress: Bool; var progress: Progress?; var messagesStored: Int?; var folderCount: Int? }
+    var accountId: String
+    var email: String?
+    var imap: Imap
+    var smtp: Smtp
+    var sync: SyncInfo
+    var id: String { accountId }
+}
+
+struct Folder: Codable, Identifiable, Hashable {
+    let id: String
+    let accountId: String
+    var name: String
+    var path: String
+    var delimiter: String?
+    var parentId: String?
+    var depth: Int
+    var specialUse: String?
+    var unreadCount: Int
+    var totalCount: Int
+    var selectable: Bool
+}
+
+struct MailLabel: Codable, Identifiable, Hashable {
+    let id: String
+    var name: String
+    var color: String
+    var sortOrder: Int?
+    var unreadCount: Int
+}
+
+struct Address: Codable, Hashable {
+    var name: String
+    var address: String
+    var display: String { name.isEmpty ? address : name }
+    var full: String { name.isEmpty ? address : "\(name) <\(address)>" }
+}
+
+struct AttachmentMeta: Codable, Hashable, Identifiable {
+    let id: String
+    var filename: String
+    var contentType: String
+    var size: Int
+    var contentId: String?
+    var inline: Bool
+}
+
+struct MessageSummary: Codable, Identifiable, Hashable {
+    let id: String
+    let accountId: String
+    let folderId: String
+    let threadId: String
+    var subject: String
+    var from: Address
+    var to: [Address]
+    var snippet: String
+    var date: Double
+    var seen: Bool
+    var flagged: Bool
+    var isOutgoing: Bool
+    var hasAttachments: Bool
+    var labelIds: [String]?
+}
+
+struct Security: Codable, Hashable { var pgp: String; var signatureValid: Bool?; var signedBy: String? }
+
+struct MessageDetail: Codable, Identifiable, Hashable {
+    let id: String
+    let accountId: String
+    let folderId: String
+    let threadId: String
+    var subject: String
+    var from: Address
+    var to: [Address]
+    var cc: [Address]
+    var bcc: [Address]
+    var replyTo: [Address]
+    var snippet: String
+    var date: Double
+    var seen: Bool
+    var flagged: Bool
+    var isOutgoing: Bool
+    var attachments: [AttachmentMeta]
+    var labelIds: [String]?
+    var html: String?
+    var text: String?
+    var security: Security?
+}
+
+struct ThreadSummary: Codable, Identifiable, Hashable {
+    var id: String { threadId }
+    let threadId: String
+    var latest: MessageSummary
+    var messageCount: Int
+    var unreadCount: Int
+    var hasAttachments: Bool
+    var flagged: Bool
+    var participants: [Address]
+    var isFollowUp: Bool
+    var lastDate: Double
+    var labelIds: [String]?
+}
+
+struct ThreadDetail: Codable { let threadId: String; var subject: String; var messages: [MessageDetail] }
+
+struct Page<T: Codable>: Codable { var items: [T]; var nextCursor: String?; var total: Int? }
+
+struct SearchResponse: Codable { var items: [MessageSummary]; var total: Int; var nextCursor: String? }
+
+struct ActionRequest: Encodable {
+    var action: String
+    var threadIds: [String]?
+    var messageIds: [String]?
+    var folderId: String?
+    var labelId: String?
+}
+
+enum AttachmentRef: Codable, Hashable {
+    case upload(uploadId: String)
+    case forward(messageId: String, attachmentId: String)
+
+    private enum K: String, CodingKey { case kind, uploadId, messageId, attachmentId }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: K.self)
+        switch self {
+        case .upload(let id):
+            try c.encode("upload", forKey: .kind); try c.encode(id, forKey: .uploadId)
+        case .forward(let m, let a):
+            try c.encode("forward", forKey: .kind); try c.encode(m, forKey: .messageId); try c.encode(a, forKey: .attachmentId)
+        }
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        if try c.decode(String.self, forKey: .kind) == "upload" {
+            self = .upload(uploadId: try c.decode(String.self, forKey: .uploadId))
+        } else {
+            self = .forward(messageId: try c.decode(String.self, forKey: .messageId), attachmentId: try c.decode(String.self, forKey: .attachmentId))
+        }
+    }
+}
+
+struct SendRequest: Codable {
+    var accountId: String
+    var to: [Address]
+    var cc: [Address]
+    var bcc: [Address]
+    var subject: String
+    var html: String
+    var text: String?
+    var mode: String
+    var relatedMessageId: String?
+    var attachments: [AttachmentRef]
+}
+
+struct SendResponse: Codable { let outboxId: String; let undoSeconds: Int }
+struct CancelSendResponse: Codable { let ok: Bool; let request: SendRequest?; let reason: String? }
+struct UploadedFile: Codable { let id: String; let filename: String; let size: Int }
+
+struct Signature: Codable, Identifiable, Hashable {
+    let id: String
+    var accountId: String?
+    var name: String
+    var html: String
+    var isDefaultNew: Bool
+    var isDefaultReply: Bool
+}
+
+struct NewMailPreview: Codable { let messageId: String; let threadId: String; let from: Address; let subject: String }
+
+struct RealtimeEvent: Decodable {
+    let type: String
+    let messages: [NewMailPreview]?
+    let settings: UserSettings?
+    let status: AccountStatus?
+    let accountId: String?
+    let done: Int?
+    let total: Int?
+    let folder: String?
+}

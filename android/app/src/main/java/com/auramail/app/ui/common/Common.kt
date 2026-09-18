@@ -1,29 +1,26 @@
 package com.auramail.app.ui.common
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.auramail.app.data.Address
+import com.auramail.app.ui.theme.Aura
 import com.auramail.app.ui.theme.accent
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -47,24 +44,48 @@ fun initials(a: Address): String {
 fun Avatar(address: Address, size: Dp = 40.dp) {
     val color = accent(avatarPalette[abs(address.address.lowercase().hashCode()) % avatarPalette.size])
     Box(
-        Modifier.size(size).clip(CircleShape).background(color),
+        Modifier.size(size).clip(CircleShape).background(
+            Brush.linearGradient(listOf(lerp(color, Color.White, 0.18f), lerp(color, Color.Black, 0.12f))),
+        ),
         contentAlignment = Alignment.Center,
     ) {
         Text(initials(address), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = (size.value * 0.38f).sp)
     }
 }
 
+/** Label chip coloured like the web (mid-tone swatch mixed into readable light/dark text). */
 @Composable
 fun LabelChip(name: String, color: String) {
     val c = accent(color)
+    val dark = Aura.colors.dark
     Text(
         name,
-        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(c.copy(alpha = 0.16f)).padding(horizontal = 7.dp, vertical = 2.dp),
-        color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(c.copy(alpha = if (dark) 0.28f else 0.14f)).padding(horizontal = 7.dp, vertical = 2.dp),
+        color = if (dark) lerp(c, Color.White, 0.6f) else lerp(c, Color.Black, 0.28f),
         style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.SemiBold,
         maxLines = 1,
     )
 }
+
+/** "just now", "5 min ago", "3 days ago"… */
+fun timeAgo(millis: Long?): String {
+    if (millis == null || millis <= 0) return "never"
+    val d = System.currentTimeMillis() - millis
+    val future = d < 0
+    val a = abs(d) / 1000
+    val text = when {
+        a < 45 -> return "just now"
+        a < 3600 -> "${(a / 60).coerceAtLeast(1)} min"
+        a < 86_400 -> "${a / 3600} h"
+        a < 86_400 * 30 -> "${a / 86_400} day${if (a / 86_400 == 1L) "" else "s"}"
+        a < 86_400 * 365 -> "${a / (86_400 * 30)} mo"
+        else -> "${a / (86_400 * 365)} yr"
+    }
+    return if (future) "in $text" else "$text ago"
+}
+
+fun fullDate(millis: Long): String = SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(millis))
 
 fun shortDate(millis: Long): String {
     if (millis <= 0) return ""
@@ -100,21 +121,4 @@ fun parseAddresses(input: String): Pair<List<Address>, List<String>> {
         if (email.matches(addr)) ok += Address(name, addr) else bad += raw
     }
     return ok to bad
-}
-
-@Composable
-fun CenteredLoading() {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-}
-
-@Composable
-fun ErrorState(message: String, onRetry: () -> Unit) {
-    Column(
-        Modifier.fillMaxSize().padding(32.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(message, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurface)
-        Button(onClick = onRetry) { Text("Try again") }
-    }
 }

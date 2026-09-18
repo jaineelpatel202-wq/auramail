@@ -45,6 +45,13 @@ A self-hosted, multi-user, **AI-assisted unified inbox** for any IMAP/SMTP mailb
 - Light theme by default, dark mode, 11 accent colors, 5 animated backdrops, adjustable glass intensity, density and font size.
 - High-contrast text tokens in both themes; email bodies render on a readable "paper" sheet.
 
+## Native apps
+
+- **Android** ([android/](android/README.md)): Kotlin + Jetpack Compose. `cd android && ./gradlew assembleRelease`
+- **Mac** ([macos/](macos/README.md)): SwiftUI, macOS 14+. `cd macos && scripts/build-app.sh`
+
+Both apps render everything live from your AuraMail server and keep nothing on the device except the sign-in token.
+
 ## Requirements
 
 - Node.js 22.13+ (uses the built-in `node:sqlite`)

@@ -14,7 +14,12 @@ data class User(
     val name: String = "",
     val email: String = "",
     val role: String = "user",
-)
+    val disabled: Boolean = false,
+    val createdAt: Long = 0,
+    val lastLoginAt: Long? = null,
+) {
+    val isAdmin: Boolean get() = role == "admin"
+}
 
 @Serializable
 data class AuthState(val setupRequired: Boolean = false, val user: User? = null)
@@ -25,32 +30,110 @@ data class UserEnvelope(val user: User)
 @Serializable
 data class LoginRequest(val email: String, val password: String)
 
+/* Settings — defaults mirror DEFAULT_SETTINGS in server/src/services/settings.ts. */
+
 @Serializable
 data class Appearance(
     val mode: String = "light",
     val accent: String = "blue",
+    val backdrop: String = "aurora",
+    val glass: String = "standard",
+    val density: String = "comfortable",
+    val fontSize: String = "medium",
+    val reduceMotion: Boolean = false,
+    val emailBodyTheme: String = "paper",
 )
 
 @Serializable
 data class Reading(
     val markAsReadOnOpen: Boolean = false,
     val markAsReadDelaySeconds: Int = 0,
-    val blockRemoteImages: Boolean = true,
+    val conversationView: Boolean = true,
+    val showFollowUpTags: Boolean = true,
+    val blockRemoteImages: Boolean = false,
+    val openMode: String = "split",
 )
+
+/** { kind: 'mailbox', mailbox } | { kind: 'folder', folderId } | { kind: 'label', labelId } */
+@Serializable
+data class FavoriteItem(
+    val kind: String,
+    val mailbox: String? = null,
+    val folderId: String? = null,
+    val labelId: String? = null,
+) {
+    val key: String get() = when (kind) {
+        "mailbox" -> "m:$mailbox"
+        "folder" -> "f:$folderId"
+        else -> "l:$labelId"
+    }
+
+    companion object {
+        fun mailbox(box: String) = FavoriteItem("mailbox", mailbox = box)
+        fun folder(id: String) = FavoriteItem("folder", folderId = id)
+        fun label(id: String) = FavoriteItem("label", labelId = id)
+        val DEFAULTS = listOf("inbox", "flagged", "drafts", "sent", "junk", "archive", "trash").map { mailbox(it) }
+    }
+}
+
+@Serializable
+data class Sidebar(val favorites: List<FavoriteItem> = FavoriteItem.DEFAULTS)
 
 @Serializable
 data class Sending(
-    val undoSendSeconds: Int = 5,
+    val undoSendSeconds: Int = 10,
     val defaultAccountId: String? = null,
     val defaultReply: String = "reply",
+    val encryptByDefault: Boolean = false,
 )
+
+@Serializable
+data class NotificationPrefs(
+    val enabled: Boolean = true,
+    val push: Boolean = true,
+    val sound: Boolean = false,
+    val inboxOnly: Boolean = true,
+    val showPreview: Boolean = true,
+    val showWhileOpen: Boolean = true,
+    val calendarSuggestions: Boolean = true,
+)
+
+@Serializable
+data class AiPrefs(
+    val provider: String = "local",
+    val ollamaUrl: String = "http://127.0.0.1:11434",
+    val ollamaModel: String = "llama3.2:3b",
+    val compatibleUrl: String = "http://127.0.0.1:1234/v1",
+    val compatibleModel: String = "",
+    val compatibleApiKey: String = "",
+    val tone: String = "professional",
+    val learnFromSent: Boolean = true,
+    val smartSuggestions: Boolean = true,
+    val writingAssist: Boolean = true,
+    val cacheResponses: Boolean = true,
+    val includeAttachments: Boolean = true,
+)
+
+@Serializable
+data class SpamPrefs(val enabled: Boolean = true, val sensitivity: String = "medium", val moveToJunk: Boolean = true)
+
+@Serializable
+data class SyncPrefs(val initialDays: Int = 90, val pollMinutes: Int = 5)
 
 @Serializable
 data class UserSettings(
     val appearance: Appearance = Appearance(),
     val reading: Reading = Reading(),
+    val sidebar: Sidebar = Sidebar(),
     val sending: Sending = Sending(),
+    val notifications: NotificationPrefs = NotificationPrefs(),
+    val ai: AiPrefs = AiPrefs(),
+    val spam: SpamPrefs = SpamPrefs(),
+    val sync: SyncPrefs = SyncPrefs(),
 )
+
+@Serializable
+data class ServerEndpoint(val host: String = "", val port: Int = 993, val secure: Boolean = true, val user: String = "")
 
 @Serializable
 data class Account(
@@ -59,8 +142,17 @@ data class Account(
     val displayName: String = "",
     val color: String = "#3B82F6",
     val provider: String = "",
+    val syncEnabled: Boolean = true,
+    val syncDays: Int = 90,
     val sortOrder: Int = 0,
-)
+    val saveCopyToSent: String = "auto",
+    val imap: ServerEndpoint = ServerEndpoint(),
+    val smtp: ServerEndpoint = ServerEndpoint(port = 465),
+    val createdAt: Long = 0,
+    val lastSyncAt: Long? = null,
+) {
+    val title: String get() = displayName.ifBlank { email }
+}
 
 @Serializable
 data class Folder(
@@ -68,6 +160,7 @@ data class Folder(
     val accountId: String,
     val name: String,
     val path: String = "",
+    val delimiter: String = "/",
     val parentId: String? = null,
     val depth: Int = 0,
     val specialUse: String? = null,
