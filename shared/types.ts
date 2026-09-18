@@ -637,18 +637,24 @@ export interface GemmaModelInfo {
   sizeMB: number;
   ramMB: number;
   installed: boolean;
-  /** false when this server doesn't have the memory to ever load it */
+  /** false when this server doesn't have the memory to ever load it (or it's unavailable here) */
   fits: boolean;
+  /** why this model can't be used on this server at all (e.g. no build for its OS) */
+  unavailable?: string;
   download?: { state: 'downloading' | 'verifying' | 'done' | 'error'; received: number; total: number; error?: string };
 }
 
 export interface GemmaStatus {
-  /** node-llama-cpp / transformers.js are installed on this server */
+  /** 'llama' = llama.cpp; 'onnx' = ONNX Runtime, used where llama.cpp's binaries can't load (glibc < 2.34) */
+  backend?: 'llama' | 'onnx';
+  /** the chat backend's package / transformers.js are installed on this server */
   runtimeInstalled: { chat: boolean; embed: boolean };
   models: GemmaModelInfo[];
   running: boolean;
   loaded: string[];
   totalMemoryMB: number;
+  /** true on CloudLinux when the plan's memory limit is assumed (set AURAMAIL_MEMORY_MB to the real value) */
+  memoryAssumed?: boolean;
   lastError?: string;
   cooldownMinutes: number;
 }

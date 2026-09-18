@@ -49,6 +49,8 @@ export function cleanModelText(raw: string): string {
   t = t.replace(/^\s*(email|reply|draft|body):\s*\n?/i, '');
   t = t.replace(/\n+\s*(---+|___+)\s*\n[\s\S]*$/, '');
   t = t.replace(/\[(your name|name|signature)\]/gi, '').trim();
+  // Small models sometimes sign as the assistant ("You are AuraMail…" in the system prompt)
+  t = t.replace(/\n\s*(AuraMail|AuraAI)\s*\.?\s*$/i, '').trim();
   return t.replace(/\n{3,}/g, '\n\n').trim();
 }
 

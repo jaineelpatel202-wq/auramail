@@ -77,9 +77,19 @@ prompts ever leave the server.
    and *EmbeddingGemma 300M* (208 MB). Progress shows in the page; files land in `~/auramail-data/models` and survive redeploys.
 3. Pick the Gemma engine. Each user can also turn AuraAI's memory, lessons and meaning-based matching on or off.
 
+**Which runtime runs Gemma.** Hostinger's shared/cloud servers run CloudLinux 8 (glibc 2.28), where llama.cpp's
+prebuilt binaries can't load (they need glibc 2.34). AuraMail detects this and runs Gemma on ONNX Runtime instead — the
+Settings page says which. On ONNX, Gemma 4 E2B isn't available; use Gemma 3 1B. Downloading from the Settings page
+fetches the right files for the runtime in use (`~/auramail-data/models/gemma-3-1b-onnx`). A `.gguf` file you downloaded
+before for this server isn't used there and can be deleted.
+
+**Memory limit.** CloudLinux caps each hosting account (Cloud Startup ≈ 3 GB) in a way Node can't see — it reports the
+whole machine's RAM. AuraMail assumes 3 GB on CloudLinux; if your plan has more, add the environment variable
+`AURAMAIL_MEMORY_MB` (e.g. `6144`) in hPanel.
+
 What to expect on **Cloud Startup (~3 GB RAM)**: Gemma 3 1B + EmbeddingGemma need ~1.7 GB while loaded, so they fit next
 to the mail server. The first AI request after the app wakes up takes longer (about 5–15 s, depending on the CPU) while the model loads;
-after that drafts take a few seconds. Gemma 4 E2B needs more memory than this plan has and is disabled automatically.
+after that a draft takes roughly 20–60 s on ONNX Runtime with a busy shared CPU (a few seconds with llama.cpp). Gemma 4 E2B needs more memory than this plan has and is disabled automatically.
 If the host kills the model process for memory, AuraMail keeps running, answers with the built-in engine, and retries
 later (after two crashes in 10 minutes it pauses Gemma for 30 minutes).
 

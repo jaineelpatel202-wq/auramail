@@ -104,6 +104,8 @@ Copy `.env.example` to `.env`. Key settings:
 | `AURAMAIL_MASTER_KEY` | Optional 32-byte base64 master key (otherwise generated in the data dir) |
 | `AURAMAIL_ALLOW_PRIVATE_HOSTS` | `1` lets production connect to mail servers on private/LAN addresses (blocked by default to prevent SSRF; always allowed in development) |
 | `AURAMAIL_MODELS_DIR` | Where Gemma / EmbeddingGemma are stored (default `<data dir>/models`) |
+| `AURAMAIL_MEMORY_MB` | Memory your hosting plan allows, when the host hides it (CloudLinux defaults to 3072) |
+| `AURAMAIL_GEMMA_BACKEND` | Force `llama` (llama.cpp) or `onnx` (ONNX Runtime); auto-detected by default |
 | `AURAMAIL_DISABLE_BREACH_CHECK` | `1` skips the Have I Been Pwned breached-password check (e.g. on servers without outbound internet) |
 | `GOOGLE_CLIENT_ID/SECRET`, `MICROSOFT_CLIENT_ID/SECRET/TENANT` | Optional OAuth clients (can also be set by an admin in Settings) |
 

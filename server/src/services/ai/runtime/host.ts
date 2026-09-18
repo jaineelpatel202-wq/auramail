@@ -10,10 +10,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ChatTurn } from '../providers/types';
 import type { WorkerRequest, WorkerResponse } from './protocol';
-import { availableMemoryMB, EMBED_MODEL, totalMemoryMB, isInstalled, MODELS, modelDir, type ChatModelId } from './models';
+import { availableMemoryMB, EMBED_MODEL, totalMemoryMB, isInstalled, MODELS, modelDir, specFor, type ChatModelId, type ModelId } from './models';
 
 const IDLE_MS = 10 * 60_000;
-const GENERATE_TIMEOUT_MS = 180_000;
+/** ONNX on a shared CPU can take a minute or two for a long draft */
+const GENERATE_TIMEOUT_MS = 240_000;
 const EMBED_TIMEOUT_MS = 120_000;
 const CRASH_WINDOW_MS = 10 * 60_000;
 const COOLDOWN_MS = 30 * 60_000;
@@ -192,7 +193,9 @@ function guardMemory(key: string, ramMB: number) {
   if (totalMemoryMB() < ramMB + 700) throw new RuntimeUnavailable(`This server has too little memory for ${key} (needs ~${ramMB} MB)`);
   // Only Linux reports reclaimable memory reliably (MemAvailable / cgroup); macOS counts its caches as used.
   if (process.platform !== 'linux') return;
-  const avail = availableMemoryMB();
+  // Models already resident in the worker count against the account limit too
+  const inWorker = [...loaded].reduce((n, id) => n + (specFor(id as ModelId)?.ramMB ?? 0), 0);
+  const avail = availableMemoryMB() - inWorker;
   if (avail < ramMB + 250) {
     throw new RuntimeUnavailable(`Not enough free memory to load ${key} (needs ~${ramMB} MB, ${avail} MB free)`);
   }
@@ -209,12 +212,14 @@ export interface GenerateArgs {
 }
 
 export async function generateWith(modelId: ChatModelId, args: GenerateArgs): Promise<string> {
-  if (!isInstalled(modelId)) throw new RuntimeUnavailable(`${MODELS[modelId].label} isn't downloaded yet`);
-  guardMemory(modelId, MODELS[modelId].ramMB);
-  const spec = MODELS[modelId];
-  const modelPath = path.join(modelDir(modelId), spec.files[0].path);
+  const spec = specFor(modelId);
+  if (!spec) throw new RuntimeUnavailable(`${MODELS[modelId].label} isn't available on this server`);
+  if (!isInstalled(modelId)) throw new RuntimeUnavailable(`${spec.label} isn't downloaded yet`);
+  guardMemory(modelId, spec.ramMB);
+  const backend = spec.backend ?? 'llama';
+  const modelPath = backend === 'llama' ? path.join(modelDir(modelId), spec.files[0].path) : modelDir(modelId);
   const { signal, ...rest } = args;
-  const out = await call<string>({ op: 'generate', modelPath, threads: threadCount(), ...rest }, GENERATE_TIMEOUT_MS, signal);
+  const out = await call<string>({ op: 'generate', backend, modelPath, threads: threadCount(), ...rest }, GENERATE_TIMEOUT_MS, signal);
   loaded.add(modelId);
   return out;
 }

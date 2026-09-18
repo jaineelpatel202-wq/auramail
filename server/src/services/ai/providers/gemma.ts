@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import type { AIProvider, GenerateOptions } from './types';
 import { ProviderError } from './types';
 import { generateWith, runtimeStatus } from '../runtime/host';
-import { fitsMachine, isInstalled, MODELS, type ChatModelId } from '../runtime/models';
+import { chatBackend, fitsMachine, isInstalled, MODELS, specFor, type ChatModelId } from '../runtime/models';
 
 const require = createRequire(import.meta.url);
 const resolvable = new Map<string, boolean>();
@@ -27,8 +27,14 @@ export function runtimeInstalled(pkg: 'node-llama-cpp' | '@huggingface/transform
 }
 
 /** Why Gemma can't answer right now, or null when it can. */
+/** Is the package the chat backend needs on this machine installed? */
+export function chatRuntimeInstalled(): boolean {
+  return runtimeInstalled(chatBackend() === 'llama' ? 'node-llama-cpp' : '@huggingface/transformers');
+}
+
 export function gemmaUnavailableReason(model: ChatModelId): string | null {
-  if (!runtimeInstalled('node-llama-cpp')) return 'the Gemma runtime (node-llama-cpp) is not installed on this server';
+  if (!chatRuntimeInstalled()) return `the Gemma runtime (${chatBackend() === 'llama' ? 'node-llama-cpp' : '@huggingface/transformers'}) is not installed on this server`;
+  if (!specFor(model)) return `${MODELS[model].label} isn't available on this server — pick Gemma 3 1B`;
   if (!fitsMachine(model)) return `${MODELS[model].label} needs more memory than this server has`;
   if (!isInstalled(model)) return `${MODELS[model].label} hasn't been downloaded yet`;
   const rt = runtimeStatus();

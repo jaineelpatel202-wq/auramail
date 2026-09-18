@@ -5,6 +5,8 @@ export type WorkerRequest =
   | {
       id: string;
       op: 'generate';
+      backend: 'llama' | 'onnx';
+      /** GGUF file (llama) or model folder (onnx) */
       modelPath: string;
       threads: number;
       system: string;

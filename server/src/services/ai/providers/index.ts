@@ -9,8 +9,8 @@ import type { AIProvider, GenerateOptions } from './types';
 import { chooseModel, createOllamaProvider, probeOllama } from './ollama';
 import { createCompatibleProvider, probeCompatible } from './openaiCompatible';
 import { localProvider } from './local';
-import { createGemmaProvider, gemmaUnavailableReason, runtimeInstalled } from './gemma';
-import { allDownloads, CHAT_MODELS, EMBED_MODEL, fitsMachine, isInstalled, MODELS, totalMemoryMB } from '../runtime/models';
+import { chatRuntimeInstalled, createGemmaProvider, gemmaUnavailableReason, runtimeInstalled } from './gemma';
+import { allDownloads, CHAT_MODELS, chatBackend, EMBED_MODEL, fitsMachine, isInstalled, memoryLimitAssumed, MODELS, specFor, totalMemoryMB } from '../runtime/models';
 import { runtimeStatus } from '../runtime/host';
 import { auraStats } from '../aura/memory';
 import type { GemmaStatus } from '@shared/types';
@@ -110,9 +110,11 @@ export function gemmaStatus(): GemmaStatus {
   const rt = runtimeStatus();
   const downloads = new Map(allDownloads().map((d) => [d.model, d]));
   return {
-    runtimeInstalled: { chat: runtimeInstalled('node-llama-cpp'), embed: runtimeInstalled('@huggingface/transformers') },
+    backend: chatBackend(),
+    runtimeInstalled: { chat: chatRuntimeInstalled(), embed: runtimeInstalled('@huggingface/transformers') },
     models: [...CHAT_MODELS, EMBED_MODEL].map((id) => {
-      const spec = MODELS[id];
+      const spec = specFor(id) ?? MODELS[id];
+      const available = !!specFor(id);
       const d = downloads.get(id);
       return {
         id,
@@ -122,12 +124,14 @@ export function gemmaStatus(): GemmaStatus {
         ramMB: spec.ramMB,
         installed: isInstalled(id),
         fits: fitsMachine(id),
+        ...(available ? {} : { unavailable: 'Not available for this server’s operating system' }),
         ...(d ? { download: { state: d.state, received: d.received, total: d.total, ...(d.error ? { error: d.error } : {}) } } : {}),
       };
     }),
     running: rt.running,
     loaded: rt.loaded,
     totalMemoryMB: totalMemoryMB(),
+    memoryAssumed: memoryLimitAssumed(),
     ...(rt.lastError ? { lastError: rt.lastError } : {}),
     cooldownMinutes: rt.cooldownMinutes,
   };

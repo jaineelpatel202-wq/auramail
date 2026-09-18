@@ -212,3 +212,28 @@ test('model host: IPC round trip, vector truncation, and crash isolation', async
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('hosts that cannot load llama.cpp (glibc < 2.34, e.g. CloudLinux 8) run Gemma on ONNX; memory limits can be set', async () => {
+  const { chatBackend, fitsMachine, specFor, totalMemoryMB } = await import('../src/services/ai/runtime/models');
+  const prev = { b: process.env.AURAMAIL_GEMMA_BACKEND, m: process.env.AURAMAIL_MEMORY_MB };
+  try {
+    process.env.AURAMAIL_GEMMA_BACKEND = 'onnx';
+    assert.equal(chatBackend(), 'onnx');
+    assert.equal(specFor('gemma3-1b')?.dir, 'gemma-3-1b-onnx');
+    assert.equal(specFor('gemma4-e2b'), null, 'no ONNX build of Gemma 4 E2B → unavailable');
+    assert.equal(specFor('embeddinggemma-300m')?.dir, 'embeddinggemma-300m');
+    for (const f of specFor('gemma3-1b')!.files) assert.match(f.url, /^https:\/\/huggingface\.co\/onnx-community\/gemma-3-1b-it-ONNX\/resolve\/[0-9a-f]{40}\//);
+
+    // A 3 GB plan (Hostinger Cloud Startup) fits Gemma 3 1B + EmbeddingGemma, not Gemma 4 E2B
+    process.env.AURAMAIL_MEMORY_MB = '3072';
+    assert.equal(totalMemoryMB(), 3072);
+    assert.equal(fitsMachine('gemma3-1b'), true);
+    process.env.AURAMAIL_GEMMA_BACKEND = 'llama';
+    assert.equal(fitsMachine('gemma4-e2b'), false);
+  } finally {
+    if (prev.b === undefined) delete process.env.AURAMAIL_GEMMA_BACKEND;
+    else process.env.AURAMAIL_GEMMA_BACKEND = prev.b;
+    if (prev.m === undefined) delete process.env.AURAMAIL_MEMORY_MB;
+    else process.env.AURAMAIL_MEMORY_MB = prev.m;
+  }
+});

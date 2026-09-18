@@ -39,7 +39,7 @@ export function GemmaPanel({ ai, status, isAdmin, saveAI }: { ai: UserSettings['
     return (
       <div className="border-t border-separator px-4 py-4">
         <Callout tone="warning" title="Gemma runtime isn’t installed">
-          The optional <span className="font-medium text-fg">node-llama-cpp</span> package failed to install on this server. Redeploy, or check the build log for install errors.
+          The optional <span className="font-medium text-fg">{g.backend === 'onnx' ? '@huggingface/transformers' : 'node-llama-cpp'}</span> package failed to install on this server. Redeploy, or check the build log for install errors.
         </Callout>
       </div>
     );
@@ -54,11 +54,14 @@ export function GemmaPanel({ ai, status, isAdmin, saveAI }: { ai: UserSettings['
             {chat.map((m) => (
               <option key={m.id} value={m.id} disabled={!m.fits}>
                 {m.label} — {mb(m.sizeMB)}
-                {m.fits ? '' : ' (needs more memory)'}
+                {m.unavailable ? ' (not available on this server)' : m.fits ? '' : ' (needs more memory)'}
               </option>
             ))}
           </Select>
-          <span className="text-[0.8125rem] text-fg-2">This server can use {mb(g.totalMemoryMB)} of memory.</span>
+          <span className="text-[0.8125rem] text-fg-2">
+            This server can use {mb(g.totalMemoryMB)} of memory{g.memoryAssumed ? ' (assumed for this hosting plan — set AURAMAIL_MEMORY_MB to change it)' : ''}. Runs on{' '}
+            {g.backend === 'onnx' ? 'ONNX Runtime' : 'llama.cpp'}.
+          </span>
         </label>
         <div className="flex flex-col gap-1.5">
           <span className="text-[0.8125rem] font-medium text-fg">Status</span>

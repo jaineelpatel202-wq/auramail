@@ -20,10 +20,14 @@ interface ModelFile {
   sha256: string;
 }
 
+/** llama.cpp (GGUF) where its prebuilt binaries load; ONNX Runtime elsewhere (e.g. CloudLinux/RHEL 8, glibc 2.28) */
+export type ChatBackend = 'llama' | 'onnx';
+
 export interface ModelSpec {
   id: ModelId;
   label: string;
   kind: 'chat' | 'embed';
+  backend?: ChatBackend;
   dir: string;
   files: ModelFile[];
   /** Resident memory while loaded (weights + runtime + a 4k context), used by the memory guard */
@@ -38,6 +42,7 @@ export const MODELS: Record<ModelId, ModelSpec> = {
     id: 'gemma3-1b',
     label: 'Gemma 3 1B',
     kind: 'chat',
+    backend: 'llama',
     dir: 'gemma-3-1b',
     ramMB: 1200,
     files: [
@@ -53,6 +58,7 @@ export const MODELS: Record<ModelId, ModelSpec> = {
     id: 'gemma4-e2b',
     label: 'Gemma 4 E2B',
     kind: 'chat',
+    backend: 'llama',
     dir: 'gemma-4-e2b',
     ramMB: 3900,
     files: [
@@ -82,6 +88,51 @@ export const MODELS: Record<ModelId, ModelSpec> = {
   },
 };
 
+const GEMMA3_ONNX = `${HF}/onnx-community/gemma-3-1b-it-ONNX/resolve/a58439f40017d3b99c7d378ff525e54e0ba08ebf`;
+
+/** The same models exported to ONNX, for hosts where llama.cpp's binaries can't load. */
+const ONNX_VARIANTS: Partial<Record<ChatModelId, ModelSpec>> = {
+  'gemma3-1b': {
+    id: 'gemma3-1b',
+    label: 'Gemma 3 1B',
+    kind: 'chat',
+    backend: 'onnx',
+    dir: 'gemma-3-1b-onnx',
+    ramMB: 1500,
+    files: [
+      { path: 'config.json', url: `${GEMMA3_ONNX}/config.json`, size: 1975, sha256: '91e864295e06e3069a26e89dc5d7e506d32153b23a29bf283e8e3a46fc546806' },
+      { path: 'generation_config.json', url: `${GEMMA3_ONNX}/generation_config.json`, size: 244, sha256: '2ff57fef908e4da8accc2e369d2c848785e6f2f8c5d1ed102bd9cb9aa70f7aaa' },
+      { path: 'tokenizer.json', url: `${GEMMA3_ONNX}/tokenizer.json`, size: 20_323_013, sha256: '55da1312bdf1d7d8fe8d9d1b3eed04086261149e6034e0ac3f8c633b67f5aac8' },
+      { path: 'tokenizer_config.json', url: `${GEMMA3_ONNX}/tokenizer_config.json`, size: 2327, sha256: '362055c2b4c69af56db94be4f1297bc6d2936a8f4ab9c0173b5bedd502280507' },
+      { path: 'special_tokens_map.json', url: `${GEMMA3_ONNX}/special_tokens_map.json`, size: 662, sha256: '2f7b0adf4fb469770bb1490e3e35df87b1dc578246c5e7e6fc76ecf33213a397' },
+      { path: 'chat_template.jinja', url: `${GEMMA3_ONNX}/chat_template.jinja`, size: 1532, sha256: '7de1c58e208eda46e9c7f86397df37ec49883aeece39fb961e0a6b24088dd3c4' },
+      { path: 'onnx/model_q4.onnx', url: `${GEMMA3_ONNX}/onnx/model_q4.onnx`, size: 347_363, sha256: '69686023e5892376e38fcbcdd0c77af432c55b3bcd03aee6d561bd1f04507da0' },
+      { path: 'onnx/model_q4.onnx_data', url: `${GEMMA3_ONNX}/onnx/model_q4.onnx_data`, size: 859_106_816, sha256: 'c2370070be257a98d50e17d81be13e18304c39e7e6d9d1416f8f883681d2a17b' },
+    ],
+  },
+};
+
+/**
+ * node-llama-cpp's prebuilt Linux binaries need glibc ≥ 2.34 and GLIBCXX_3.4.30 (GCC 12). Older distributions such as
+ * CloudLinux/RHEL/Alma 8 (glibc 2.28) can't load them, so Gemma runs on ONNX Runtime there instead.
+ */
+export function chatBackend(): ChatBackend {
+  const forced = process.env.AURAMAIL_GEMMA_BACKEND;
+  if (forced === 'llama' || forced === 'onnx') return forced;
+  if (process.platform === 'darwin' || process.platform === 'win32') return 'llama';
+  if (process.platform !== 'linux') return 'onnx';
+  const header = (process.report?.getReport() as { header?: { glibcVersionRuntime?: string } } | undefined)?.header;
+  const [major, minor] = (header?.glibcVersionRuntime ?? '0.0').split('.').map(Number);
+  return major > 2 || (major === 2 && minor >= 34) ? 'llama' : 'onnx';
+}
+
+/** The files a model id resolves to on this machine (chat models pick the backend's variant). */
+export function specFor(id: ModelId): ModelSpec | null {
+  const base = MODELS[id];
+  if (base.kind !== 'chat' || chatBackend() === 'llama') return base;
+  return ONNX_VARIANTS[id as ChatModelId] ?? null;
+}
+
 export const CHAT_MODELS: ChatModelId[] = ['gemma3-1b', 'gemma4-e2b'];
 export const EMBED_MODEL: ModelId = 'embeddinggemma-300m';
 
@@ -90,7 +141,7 @@ export function modelsDir(): string {
 }
 
 export function modelDir(id: ModelId): string {
-  return path.join(modelsDir(), MODELS[id].dir);
+  return path.join(modelsDir(), (specFor(id) ?? MODELS[id]).dir);
 }
 
 export function isChatModel(id: unknown): id is ChatModelId {
@@ -99,7 +150,8 @@ export function isChatModel(id: unknown): id is ChatModelId {
 
 /** Installed = every file present with the expected size (hashes are verified once, when downloading). */
 export function isInstalled(id: ModelId): boolean {
-  const spec = MODELS[id];
+  const spec = specFor(id);
+  if (!spec) return false;
   return spec.files.every((f) => {
     try {
       return fs.statSync(path.join(modelDir(id), f.path)).size === f.size;
@@ -109,22 +161,46 @@ export function isInstalled(id: ModelId): boolean {
   });
 }
 
-/** Memory the process may still use: cgroup-aware when Node exposes it. */
-export function availableMemoryMB(): number {
-  const avail = typeof process.availableMemory === 'function' ? process.availableMemory() : 0;
-  return Math.round((avail > 0 ? avail : os.freemem()) / 1_048_576);
+/**
+ * Memory this account may use. Shared hosts often cap it below the physical RAM in a way Node can't see: CloudLinux
+ * (Hostinger web/cloud hosting) enforces per-account LVE limits, so os.totalmem() reports the whole machine (e.g. 251 GB)
+ * while the plan allows ~3 GB. Order: AURAMAIL_MEMORY_MB → cgroup limit → CloudLinux default → physical RAM.
+ */
+export function totalMemoryMB(): number {
+  const override = Number(process.env.AURAMAIL_MEMORY_MB);
+  if (Number.isFinite(override) && override > 0) return Math.round(override);
+  const total = os.totalmem();
+  const limit = typeof process.constrainedMemory === 'function' ? process.constrainedMemory() : 0;
+  if (limit > 0 && limit < total) return Math.round(limit / 1_048_576);
+  if (isCloudLinux()) return CLOUDLINUX_DEFAULT_MB;
+  return Math.round(total / 1_048_576);
 }
 
-/** Total memory this server may use (cgroup limit when constrained, else physical RAM). */
-export function totalMemoryMB(): number {
-  const limit = typeof process.constrainedMemory === 'function' ? process.constrainedMemory() : 0;
-  const total = os.totalmem();
-  return Math.round((limit > 0 && limit < total ? limit : total) / 1_048_576);
+/** Assumed plan memory on CloudLinux when AURAMAIL_MEMORY_MB isn't set (Hostinger Cloud Startup) */
+const CLOUDLINUX_DEFAULT_MB = 3072;
+
+export function isCloudLinux(): boolean {
+  if (process.platform !== 'linux') return false;
+  return /\.lve\./.test(os.release()) || fs.existsSync('/proc/lve');
+}
+
+/** True when totalMemoryMB() is a guess rather than a measured limit */
+export function memoryLimitAssumed(): boolean {
+  return !(Number(process.env.AURAMAIL_MEMORY_MB) > 0) && isCloudLinux() && !(typeof process.constrainedMemory === 'function' && process.constrainedMemory() > 0 && process.constrainedMemory() < os.totalmem());
+}
+
+/** Memory the process may still use right now: the lower of what the OS reports and what's left of the account limit. */
+export function availableMemoryMB(): number {
+  const avail = typeof process.availableMemory === 'function' ? process.availableMemory() : 0;
+  const osFree = Math.round((avail > 0 ? avail : os.freemem()) / 1_048_576);
+  const leftInLimit = totalMemoryMB() - Math.round(process.memoryUsage().rss / 1_048_576);
+  return Math.min(osFree, leftInLimit);
 }
 
 /** Can this machine ever hold the model? (Not whether there's room right now — see availableMemoryMB.) */
 export function fitsMachine(id: ModelId): boolean {
-  return totalMemoryMB() >= MODELS[id].ramMB + MODELS[EMBED_MODEL].ramMB + 700;
+  const spec = specFor(id);
+  return !!spec && totalMemoryMB() >= spec.ramMB + MODELS[EMBED_MODEL].ramMB + 700;
 }
 
 /* ───────────── Downloader ───────────── */
@@ -152,7 +228,8 @@ export function allDownloads(): DownloadState[] {
 export function downloadModel(id: ModelId, fetchImpl: typeof fetch = fetch): Promise<void> {
   const existing = running.get(id);
   if (existing) return existing;
-  const spec = MODELS[id];
+  const spec = specFor(id);
+  if (!spec) return Promise.reject(new Error(`${MODELS[id].label} isn't available for this server`));
   const total = spec.files.reduce((n, f) => n + f.size, 0);
   const st: DownloadState = { model: id, state: 'downloading', received: 0, total };
   downloads.set(id, st);
