@@ -94,8 +94,9 @@ export function AccountsSection({ params }: SectionProps) {
         </div>
       )}
 
-      <Callout icon={<Lock />} title="Your passwords stay on this server">
-        Account passwords are encrypted with AES-256-GCM and are never sent back to the browser. Where your provider supports it, use an app password instead of your main password.
+      <Callout icon={<Lock />} title="Your credentials stay on this server">
+        Sign in with Google or Microsoft and AuraMail never sees a password at all — it keeps an access token instead. Passwords for other mailboxes are encrypted with AES-256-GCM and are never sent back to
+        the browser.
       </Callout>
 
       <AccountWizard open={wizardOpen} onClose={() => setWizardOpen(false)} />

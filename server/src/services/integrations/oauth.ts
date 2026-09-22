@@ -31,6 +31,27 @@ export const GOOGLE_SCOPES = [
 ];
 export const MICROSOFT_SCOPES = ['offline_access', 'User.Read', 'Calendars.ReadWrite', 'Files.ReadWrite'];
 
+/**
+ * Mailbox sign-in scopes (IMAP/SMTP over XOAUTH2). Kept apart from the calendar/cloud scopes above so a mailbox's
+ * tokens are independent of the account-wide integration — and so each linked mailbox has its own consent.
+ * Google's https://mail.google.com/ is a *restricted* scope: the instance's own OAuth client must request it.
+ */
+export const GOOGLE_MAIL_SCOPES = ['openid', 'email', 'https://mail.google.com/'];
+export const MICROSOFT_MAIL_SCOPES = [
+  'offline_access',
+  'openid',
+  'email',
+  'https://outlook.office.com/IMAP.AccessAsUser.All',
+  'https://outlook.office.com/SMTP.Send',
+];
+
+export type OAuthIntent = 'integration' | 'mailbox';
+
+export function scopesFor(provider: OAuthProvider, intent: OAuthIntent): string[] {
+  if (intent === 'mailbox') return provider === 'google' ? GOOGLE_MAIL_SCOPES : MICROSOFT_MAIL_SCOPES;
+  return provider === 'google' ? GOOGLE_SCOPES : MICROSOFT_SCOPES;
+}
+
 const STATE_TTL_MS = 10 * 60_000;
 const b64url = (buf: Buffer) => buf.toString('base64url');
 
@@ -70,19 +91,31 @@ interface StatePayload {
   p: OAuthProvider;
   n: string;
   e: number;
+  /** what the consent is for; absent = 'integration' (states issued before mailbox sign-in existed) */
+  k?: OAuthIntent;
 }
 
 const usedNonces = new Map<string, number>();
 
-export function createState(userId: string, provider: OAuthProvider): { state: string; verifier: string } {
-  const payload: StatePayload = { u: userId, p: provider, n: b64url(crypto.randomBytes(16)), e: Date.now() + STATE_TTL_MS };
+export function createState(userId: string, provider: OAuthProvider, intent: OAuthIntent = 'integration'): { state: string; verifier: string } {
+  const payload: StatePayload = { u: userId, p: provider, n: b64url(crypto.randomBytes(16)), e: Date.now() + STATE_TTL_MS, k: intent };
   const body = b64url(Buffer.from(JSON.stringify(payload)));
   const sig = b64url(hmac(`state|${body}`));
   return { state: `${body}.${sig}`, verifier: b64url(hmac(`pkce|${body}`)) };
 }
 
+/** The intent a state was created for, without verifying it (the callback needs to know which flow to run). */
+export function stateIntent(state: string): OAuthIntent {
+  try {
+    const payload = JSON.parse(Buffer.from((state.split('.')[0] ?? ''), 'base64url').toString('utf8')) as StatePayload;
+    return payload.k === 'mailbox' ? 'mailbox' : 'integration';
+  } catch {
+    return 'integration';
+  }
+}
+
 /** Verify signature, expiry, provider, owner and single use. Returns the PKCE verifier bound to this state. */
-export function verifyState(state: string, userId: string, provider: OAuthProvider): string {
+export function verifyState(state: string, userId: string, provider: OAuthProvider, intent: OAuthIntent = 'integration'): string {
   const [body, sig] = state.split('.');
   if (!body || !sig) throw new HttpError(400, 'Invalid OAuth state');
   const expected = hmac(`state|${body}`);
@@ -96,6 +129,7 @@ export function verifyState(state: string, userId: string, provider: OAuthProvid
   }
   const ts = Date.now();
   if (payload.p !== provider) throw new HttpError(400, 'OAuth state does not match this provider');
+  if ((payload.k ?? 'integration') !== intent) throw new HttpError(400, 'OAuth state does not match this sign-in');
   if (typeof payload.e !== 'number' || payload.e < ts) throw new HttpError(400, 'The sign-in link expired. Please try connecting again.');
   if (payload.u !== userId) throw new HttpError(403, 'This authorization was started by a different AuraMail user');
   for (const [n, exp] of usedNonces) if (exp < ts) usedNonces.delete(n);
@@ -104,15 +138,15 @@ export function verifyState(state: string, userId: string, provider: OAuthProvid
   return b64url(hmac(`pkce|${body}`));
 }
 
-export function buildConsentUrl(userId: string, provider: OAuthProvider): string {
+export function buildConsentUrl(userId: string, provider: OAuthProvider, intent: OAuthIntent = 'integration'): string {
   const cfg = requireClientConfig(provider);
-  const { state, verifier } = createState(userId, provider);
+  const { state, verifier } = createState(userId, provider, intent);
   const challenge = b64url(crypto.createHash('sha256').update(verifier).digest());
   const params = new URLSearchParams({
     client_id: cfg.clientId,
     redirect_uri: redirectUri(provider),
     response_type: 'code',
-    scope: (provider === 'google' ? GOOGLE_SCOPES : MICROSOFT_SCOPES).join(' '),
+    scope: scopesFor(provider, intent).join(' '),
     state,
     code_challenge: challenge,
     code_challenge_method: 'S256',
@@ -120,7 +154,8 @@ export function buildConsentUrl(userId: string, provider: OAuthProvider): string
   if (provider === 'google') {
     params.set('access_type', 'offline');
     params.set('prompt', 'consent');
-    params.set('include_granted_scopes', 'true');
+    // Mailbox consent stays self-contained: no scopes carried over from the calendar/cloud connection
+    if (intent === 'integration') params.set('include_granted_scopes', 'true');
   } else {
     params.set('response_mode', 'query');
     params.set('prompt', 'select_account');
@@ -139,7 +174,7 @@ interface TokenResponse {
   token_type?: string;
 }
 
-class OAuthTokenError extends Error {
+export class OAuthTokenError extends Error {
   constructor(public code: string, message: string) {
     super(message);
   }
@@ -157,6 +192,72 @@ async function tokenRequest(provider: OAuthProvider, cfg: OAuthClientConfig, par
     throw new OAuthTokenError(json.error ?? `http_${res.status}`, json.error_description?.split('\r\n')[0] || json.error || `Token request failed (${res.status})`);
   }
   return json as TokenResponse;
+}
+
+export interface OAuthGrant {
+  accessToken: string;
+  refreshToken?: string;
+  expiresAt?: number;
+  scopes: string[];
+  email?: string;
+}
+
+/** Exchange a mailbox authorization code. Tokens are returned, not stored: they live with the account. */
+export async function exchangeMailboxCode(provider: OAuthProvider, code: string, verifier: string): Promise<OAuthGrant> {
+  const cfg = requireClientConfig(provider);
+  const scopes = scopesFor(provider, 'mailbox');
+  let token: TokenResponse;
+  try {
+    token = await tokenRequest(provider, cfg, {
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: redirectUri(provider),
+      code_verifier: verifier,
+      ...(provider === 'microsoft' ? { scope: scopes.join(' ') } : {}),
+    });
+  } catch (err) {
+    throw new HttpError(400, `${PROVIDER_LABEL[provider]} sign-in failed: ${(err as Error).message}`);
+  }
+  return {
+    accessToken: token.access_token,
+    refreshToken: token.refresh_token,
+    expiresAt: token.expires_in ? Date.now() + token.expires_in * 1000 : undefined,
+    scopes: (token.scope ?? scopes.join(' ')).split(/\s+/).filter(Boolean),
+    email: emailFromIdToken(token.id_token) ?? (await fetchAccountEmail(provider, token.access_token)),
+  };
+}
+
+/** Refresh a mailbox access token. Throws OAuthTokenError('invalid_grant') when the user must sign in again. */
+export async function refreshMailboxToken(provider: OAuthProvider, refreshToken: string): Promise<OAuthGrant> {
+  const cfg = requireClientConfig(provider);
+  const scopes = scopesFor(provider, 'mailbox');
+  const token = await tokenRequest(provider, cfg, {
+    grant_type: 'refresh_token',
+    refresh_token: refreshToken,
+    ...(provider === 'microsoft' ? { scope: scopes.join(' ') } : {}),
+  });
+  return {
+    accessToken: token.access_token,
+    refreshToken: token.refresh_token ?? refreshToken,
+    expiresAt: token.expires_in ? Date.now() + token.expires_in * 1000 : undefined,
+    scopes: (token.scope ?? scopes.join(' ')).split(/\s+/).filter(Boolean),
+  };
+}
+
+/** The signed-in address, read from the id_token (no extra request). Signature isn't checked: it came from the token endpoint over TLS. */
+export function emailFromIdToken(idToken: string | undefined): string | undefined {
+  if (!idToken) return undefined;
+  try {
+    const claims = JSON.parse(Buffer.from(idToken.split('.')[1] ?? '', 'base64url').toString('utf8')) as {
+      email?: string;
+      preferred_username?: string;
+      upn?: string;
+    };
+    const email = claims.email ?? claims.preferred_username ?? claims.upn;
+    return email && /^[^\s@]+@[^\s@]+$/.test(email) ? email : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 async function fetchAccountEmail(provider: OAuthProvider, accessToken: string): Promise<string | undefined> {

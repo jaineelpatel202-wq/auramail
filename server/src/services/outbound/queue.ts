@@ -18,6 +18,7 @@ import { ComposeError, buildMessage, makeMessageId, type OutboxPayload } from '.
 import { getUploadMeta } from './uploads';
 import { deleteDraft } from './drafts';
 import { getTransport, isTransientError } from './transport';
+import { isAuthFailure, markNeedsReconnect } from '../mail/oauthAuth';
 
 interface OutboxRow {
   id: string;
@@ -272,10 +273,14 @@ async function processItem(id: string) {
   }
 
   try {
-    await (await getTransport(account)).sendMail({ envelope, raw });
+    await (await getTransport(userId, account)).sendMail({ envelope, raw });
   } catch (err) {
     const message = smtpErrorMessage(err);
     const attempts = row.attempts;
+    // A revoked Google/Microsoft sign-in shows up here as an SMTP auth failure: flag it so the UI offers Reconnect
+    if (isAuthFailure(err) && markNeedsReconnect(userId, account, message)) {
+      return markFailed(row, `${account.email} needs to be reconnected — open Settings → Linked accounts and sign in again.`, subject);
+    }
     if (isTransientError(err) && attempts < MAX_ATTEMPTS) {
       const delay = BACKOFF_MS[Math.min(attempts - 1, BACKOFF_MS.length - 1)];
       db.prepare("UPDATE outbox SET status = 'queued', send_at = ?, error_enc = ?, updated_at = ? WHERE id = ? AND status = 'sending'").run(

@@ -12,6 +12,7 @@ import { AutosaveInput, ROW_SEPARATOR, SettingRow, spring } from './kit';
 import { trackSave } from './saveStatus';
 import { ColorPicker, ConnectionChecks, EndpointFields, PROVIDER_NAMES, SAVE_TO_SENT, StatusPill, SYNC_WINDOWS, describeStatus, lastSyncText, useDebouncedCallback, type EndpointDraft } from './accountUi';
 import { FolderTree } from './FolderTree';
+import { ReconnectButton } from './MailboxSignIn';
 
 type Tab = 'general' | 'servers' | 'folders';
 
@@ -65,6 +66,7 @@ export const AccountCard = forwardRef<HTMLDivElement, AccountCardProps>(function
               <Badge tone="neutral" className="hidden sm:inline-flex">
                 {PROVIDER_NAMES[account.provider] ?? account.provider}
               </Badge>
+              {account.needsReconnect && <Badge tone="warning">Needs reconnect</Badge>}
             </span>
             <span className="block truncate text-[0.8125rem] text-fg-2">
               {account.email}
@@ -76,6 +78,11 @@ export const AccountCard = forwardRef<HTMLDivElement, AccountCardProps>(function
           </span>
           <ChevronDown className={cn('size-4 shrink-0 text-fg-3 transition-transform duration-200', expanded && 'rotate-180')} />
         </button>
+        {account.needsReconnect && (
+          <span className="hidden sm:inline-flex">
+            <ReconnectButton account={account} />
+          </span>
+        )}
         <div className="flex items-center gap-2 border-l border-separator pl-3">
           <label htmlFor={switchId} className="sr-only">
             Sync {account.email}
@@ -315,6 +322,34 @@ function ServersTab({ account, update }: { account: Account; update: (body: Acco
     setResult(null);
     setTestError(null);
   };
+
+  if (account.oauthProvider) {
+    const label = account.oauthProvider === 'google' ? 'Google' : 'Microsoft';
+    return (
+      <div className="flex flex-col gap-4 px-4 pt-4 pb-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[12px] border border-separator bg-fill px-4 py-3">
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-fg">Signed in with {label}</p>
+            <p className="mt-0.5 text-[0.8125rem] text-fg-2">
+              {account.needsReconnect
+                ? `${label} ended this session. Sign in again to resume syncing and sending.`
+                : `AuraMail holds an access token for ${account.email} — there is no password to manage.`}
+            </p>
+            <p className="mt-1 text-xs text-fg-3">
+              IMAP {account.imap.host}:{account.imap.port} · SMTP {account.smtp.host}:{account.smtp.port}
+            </p>
+          </div>
+          <ReconnectButton account={account} size="md" />
+        </div>
+        {(testing || result || testError) && <ConnectionChecks running={testing} result={result} error={testError} hosts={{ imap: imap.host, smtp: smtp.host }} />}
+        <div>
+          <Button size="sm" icon={<PlugZap className="size-3.5" />} loading={testing} onClick={test}>
+            Test connection
+          </Button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-5 px-4 pt-4 pb-4">

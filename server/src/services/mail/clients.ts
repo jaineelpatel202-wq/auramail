@@ -7,7 +7,8 @@ import type { ConnectionTestResult, ServerEndpoint } from '@shared/types';
 import { resolvePublicHost } from '../../lib/netguard';
 import { friendlyError, withTimeout } from './util';
 
-export type EndpointWithPassword = ServerEndpoint & { password: string };
+/** Password auth, or (for mailboxes signed in with Google/Microsoft) an OAuth access token used over XOAUTH2. */
+export type EndpointWithPassword = ServerEndpoint & { password: string; accessToken?: string };
 /** An endpoint whose host was resolved and vetted: connect to `host` (an address), verify TLS against `servername`. */
 export type PinnedEndpoint = EndpointWithPassword & { servername?: string };
 
@@ -25,7 +26,7 @@ export function createImapClient(ep: PinnedEndpoint, extra: Partial<ImapFlowOpti
     ...(ep.servername ? { servername: ep.servername } : {}),
     port: ep.port,
     secure: ep.secure,
-    auth: { user: ep.user, pass: ep.password },
+    auth: ep.accessToken ? { user: ep.user, accessToken: ep.accessToken } : { user: ep.user, pass: ep.password },
     logger: false,
     clientInfo: { name: 'AuraMail', version: '1.0' },
     connectionTimeout: CONNECT_TIMEOUT_MS,
@@ -73,7 +74,7 @@ export function createSmtpTransport(ep: PinnedEndpoint, timeoutMs = 15_000) {
     host: ep.host,
     port: ep.port,
     secure: ep.secure,
-    auth: { user: ep.user, pass: ep.password },
+    auth: ep.accessToken ? { type: 'OAuth2' as const, user: ep.user, accessToken: ep.accessToken } : { user: ep.user, pass: ep.password },
     ...(ep.servername ? { tls: { servername: ep.servername } } : {}),
     connectionTimeout: timeoutMs,
     greetingTimeout: Math.min(timeoutMs, 10_000),

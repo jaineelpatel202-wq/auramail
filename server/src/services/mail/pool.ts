@@ -2,6 +2,7 @@
  * OWNER: Agent A — small per-account pool of exclusive IMAP worker connections.
  */
 import type { ImapFlow } from 'imapflow';
+import { credentialsFor, isAuthFailure, markNeedsReconnect } from './oauthAuth';
 import { HttpError } from '../../lib/http';
 import { getAccountWithSecret } from '../accounts';
 import { connectImap, createImapClient, pinEndpoint, safeClose, safeLogout } from './clients';
@@ -63,12 +64,15 @@ export class ImapPool {
   private async open(): Promise<ImapFlow> {
     const account = getAccountWithSecret(this.userId, this.accountId);
     if (!account) throw new HttpError(404, 'Account not found');
-    const ep = account.secret.imap;
+    const ep = await credentialsFor(this.userId, account, 'imap');
     let client: ImapFlow;
     try {
       client = createImapClient(await pinEndpoint(ep), { disableAutoIdle: true });
       await connectImap(client);
     } catch (err) {
+      if (isAuthFailure(err) && markNeedsReconnect(this.userId, account, friendlyError(err, ep, 'imap'))) {
+        throw new HttpError(400, `${account.email} needs to be reconnected — open Settings → Linked accounts and sign in again.`);
+      }
       throw new HttpError(502, `Could not connect to ${account.email}: ${friendlyError(err, ep, 'imap')}`);
     }
     return client;

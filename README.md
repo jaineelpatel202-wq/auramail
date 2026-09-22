@@ -111,6 +111,21 @@ Copy `.env.example` to `.env`. Key settings:
 
 > **Back up the master key** (`server/data/master.key` or your env var). Without it the encrypted data cannot be recovered.
 
+### Mailbox sign-in with Google / Microsoft (no app password)
+
+Gmail, Microsoft 365 and **NHSmail** no longer accept passwords for mail apps. Add those mailboxes with
+**Settings → Linked accounts → Add account → Continue with Google / Microsoft**: a popup signs you in at the provider
+and AuraMail stores an access token (encrypted, per mailbox) instead of a password. IMAP and SMTP then authenticate
+with XOAUTH2, and tokens refresh by themselves; if the provider revokes access the mailbox shows **Needs reconnect**.
+
+An administrator registers the OAuth app once, under **Settings → Calendar & cloud**, which lists the redirect URI and
+the exact scopes:
+
+| Provider | Scopes for mailbox sign-in | Notes |
+|---|---|---|
+| Google | `https://mail.google.com/`, `openid`, `email` | A *restricted* scope: use your own Google Cloud project. Publish the app — in **Testing** mode Google drops access after 7 days. |
+| Microsoft | `IMAP.AccessAsUser.All`, `SMTP.Send` (Office 365 Exchange Online, delegated), `offline_access`, `openid`, `email` | Work tenants such as **NHSmail** must approve the app before anyone can sign in. Check your organisation's policy first. |
+
 ### Private AI (optional)
 
 **Gemma on this server** (no extra software): Settings → Private AI → *Gemma — private, on this server*, then (as admin)

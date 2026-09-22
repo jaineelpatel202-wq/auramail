@@ -4,10 +4,11 @@ import type { AccountInput, AccountPatch } from '@shared/types';
 import { uid } from '../auth/sessions';
 import { deleteBlob } from '../crypto/blobs';
 import { db } from '../db';
-import { parse, route } from '../lib/http';
+import { HttpError, parse, route } from '../lib/http';
 import { publish } from '../realtime/hub';
 import { assertMailHostsAllowed, createAccount, deleteAccount, listAccounts, mergeEndpoint, PROVIDER_PRESETS, requireAccount, updateAccount } from '../services/accounts';
 import { requestSync, testConnection } from '../services/mail/engine';
+import { buildConsentUrl } from '../services/integrations';
 import { blobIdFor } from '../services/mail/rows';
 
 /** OWNER: Agent A (mail engine) — accounts CRUD, provider presets, connection tests, manual sync. */
@@ -73,6 +74,34 @@ accountsRouter.get(
   '/',
   route((req, res) => {
     res.json(listAccounts(uid(req)));
+  }),
+);
+
+/* ───────────── Sign in with Google / Microsoft (no password) ───────────── */
+
+const oauthProvider = z.enum(['google', 'microsoft']);
+
+/**
+ * Start a mailbox sign-in. The client opens the returned URL in a popup; the provider sends the user back to the
+ * shared OAuth callback, which links the mailbox (see routes/integrations.ts).
+ */
+accountsRouter.post(
+  '/oauth/start',
+  route((req, res) => {
+    const { provider } = parse(z.object({ provider: oauthProvider }), req.body);
+    res.json({ url: buildConsentUrl(uid(req), provider, 'mailbox') });
+  }),
+);
+
+/** Sign in again for an existing OAuth mailbox whose token was revoked or expired. */
+accountsRouter.post(
+  '/:id/reconnect',
+  route((req, res) => {
+    const userId = uid(req);
+    const account = requireAccount(userId, String(req.params.id));
+    const provider = account.secret.oauth?.provider;
+    if (!provider) throw new HttpError(400, 'This mailbox signs in with a password, not with Google or Microsoft');
+    res.json({ url: buildConsentUrl(userId, provider, 'mailbox'), email: account.email });
   }),
 );
 

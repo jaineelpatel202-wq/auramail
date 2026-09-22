@@ -5,6 +5,9 @@ import { requireAdmin, uid } from '../auth/sessions';
 import {
   buildConsentUrl,
   completeAuthorization,
+  exchangeMailboxCode,
+  stateIntent,
+  scopesFor,
   connectDropbox,
   deleteOAuthClientConfig,
   disconnectIntegration,
@@ -17,6 +20,7 @@ import {
   verifyState,
   type OAuthProvider,
 } from '../services/integrations';
+import { linkOAuthMailbox } from '../services/accounts';
 
 /** OWNER: Agent D (platform). Google / Microsoft OAuth, Dropbox token, integration state. */
 export const integrationsRouter = Router();
@@ -32,6 +36,14 @@ integrationsRouter.get(
 function finish(res: Response, provider: OAuthProvider, error?: string) {
   const params = new URLSearchParams({ integration: provider, status: error ? 'error' : 'connected' });
   if (error) params.set('message', error.slice(0, 300));
+  res.redirect(302, `/mail?${params.toString()}`);
+}
+
+/** Same, for the "sign in to a mailbox" flow (the client shows this in Settings → Linked accounts). */
+function finishMailbox(res: Response, provider: OAuthProvider, result: { email?: string; relinked?: boolean; error?: string }) {
+  const params = new URLSearchParams({ mailbox: provider, status: result.error ? 'error' : result.relinked ? 'reconnected' : 'connected' });
+  if (result.error) params.set('message', result.error.slice(0, 300));
+  if (result.email) params.set('email', result.email);
   res.redirect(302, `/mail?${params.toString()}`);
 }
 
@@ -74,6 +86,8 @@ for (const provider of ['google', 'microsoft'] as const) {
         ...(provider === 'microsoft' ? { tenant: cfg?.tenant ?? 'common' } : {}),
         redirectUri: redirectUri(provider),
         scopes: provider === 'google' ? GOOGLE_SCOPES : MICROSOFT_SCOPES,
+        // Also register these: they are what "Continue with Google/Microsoft" asks for when linking a mailbox
+        mailScopes: scopesFor(provider, 'mailbox'),
       });
     }),
   );
@@ -111,13 +125,37 @@ for (const provider of ['google', 'microsoft'] as const) {
       try {
         if (str(q.error)) {
           const reason = str(q.error) === 'access_denied' ? 'Access was not granted' : str(q.error_description) || str(q.error);
+          const mailbox = str(q.state) ? stateIntent(str(q.state)) === 'mailbox' : false;
           // Still validate state so a forged request can't make us show arbitrary text for another flow.
-          if (str(q.state)) verifyState(str(q.state), uid(req), provider);
-          return finish(res, provider, reason);
+          if (str(q.state)) verifyState(str(q.state), uid(req), provider, mailbox ? 'mailbox' : 'integration');
+          return mailbox ? finishMailbox(res, provider, { error: reason }) : finish(res, provider, reason);
         }
         const code = str(q.code);
         const state = str(q.state);
         if (!code || !state) throw new HttpError(400, 'Missing authorization code');
+        // A mailbox sign-in uses the same redirect URI; the signed state says which flow this is.
+        if (stateIntent(state) === 'mailbox') {
+          const userId = uid(req);
+          const verifier = verifyState(state, userId, provider, 'mailbox');
+          try {
+            const grant = await exchangeMailboxCode(provider, code, verifier);
+            if (!grant.email) throw new HttpError(400, `${provider === 'google' ? 'Google' : 'Microsoft'} did not return the mailbox address`);
+            if (!grant.refreshToken) {
+              throw new HttpError(
+                400,
+                'No refresh token was returned, so AuraMail could not stay signed in. Remove AuraMail from your account’s third-party access and try again.',
+              );
+            }
+            const { account, relinked } = linkOAuthMailbox(userId, {
+              email: grant.email,
+              provider,
+              oauth: { provider, refreshToken: grant.refreshToken, accessToken: grant.accessToken, expiresAt: grant.expiresAt, scopes: grant.scopes, connectedAt: Date.now() },
+            });
+            return finishMailbox(res, provider, { email: account.email, relinked });
+          } catch (err) {
+            return finishMailbox(res, provider, { error: err instanceof HttpError ? err.message : 'Sign-in failed' });
+          }
+        }
         const verifier = verifyState(state, uid(req), provider);
         await completeAuthorization(uid(req), provider, code, verifier);
         finish(res, provider);

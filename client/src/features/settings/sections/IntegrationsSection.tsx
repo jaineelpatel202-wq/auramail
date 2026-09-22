@@ -20,31 +20,35 @@ interface OAuthConfig {
   clientId?: string;
   redirectUri?: string;
   scopes?: string[];
+  /** scopes used by "Continue with Google/Microsoft" when linking a mailbox */
+  mailScopes?: string[];
   tenant?: string;
 }
 
 const OAUTH_META: Record<OAuthProvider, { name: string; tagline: string; console: string; consoleUrl: string; steps: string[] }> = {
   google: {
     name: 'Google',
-    tagline: 'Google Calendar events and Google Drive files',
+    tagline: 'Mailbox sign-in, Google Calendar events and Google Drive files',
     console: 'Google Cloud Console',
     consoleUrl: 'https://console.cloud.google.com/apis/credentials',
     steps: [
-      'Create a project in Google Cloud Console and enable the Google Calendar API and Google Drive API.',
-      'Configure the OAuth consent screen (External or Internal).',
+      'Create a project in Google Cloud Console and enable the Gmail API (mailbox sign-in), Google Calendar API and Google Drive API.',
+      'Configure the OAuth consent screen and add every scope listed below, including https://mail.google.com/ for mailbox sign-in.',
       'Create an OAuth client ID of type “Web application”.',
       'Add the redirect URI below as an authorized redirect URI, then paste the client ID and secret here.',
+      'Publish the app (Testing mode makes Google drop mailbox access after 7 days, so mailboxes need reconnecting weekly).',
     ],
   },
   microsoft: {
     name: 'Microsoft',
-    tagline: 'Outlook calendar events and OneDrive files',
+    tagline: 'Mailbox sign-in (Microsoft 365, NHSmail), Outlook calendar and OneDrive files',
     console: 'Microsoft Entra admin center',
     consoleUrl: 'https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade',
     steps: [
       'In Microsoft Entra, open App registrations → New registration.',
       'Choose “Web” as the platform and add the redirect URI below.',
-      'Under API permissions add Calendars.ReadWrite, Files.ReadWrite and offline_access (Microsoft Graph, delegated).',
+      'Under API permissions add Calendars.ReadWrite, Files.ReadWrite and offline_access (Microsoft Graph, delegated), plus IMAP.AccessAsUser.All and SMTP.Send (Office 365 Exchange Online, delegated) for mailbox sign-in.',
+      'Work or NHSmail accounts: an administrator of that tenant has to approve the app before anyone can sign in.',
       'Create a client secret under Certificates & secrets, then paste the Application (client) ID and secret here.',
     ],
   },
@@ -221,6 +225,7 @@ function OAuthCard({ provider, state, isAdmin }: { provider: OAuthProvider; stat
 function friendlyScope(scope: string) {
   if (scope.includes('calendar')) return 'Calendar';
   if (scope.includes('drive')) return 'Drive files';
+  if (scope === 'https://mail.google.com/' || scope.includes('IMAP') || scope.includes('SMTP')) return 'Mailbox (IMAP/SMTP)';
   if (scope.includes('email') || scope === 'openid') return 'Email address';
   return scope.replace(/^https?:\/\/[^/]+\/(auth\/)?/, '');
 }
@@ -287,6 +292,11 @@ function OAuthConfigForm({ provider, existing, onSaved }: { provider: OAuthProvi
       <Field label="Authorized redirect URI" hint="Register this exact address with your OAuth app.">
         <CopyField value={redirectUri} />
       </Field>
+      {!!config.data?.mailScopes?.length && (
+        <Field label="Scopes for mailbox sign-in" hint="Needed so people can add a mailbox with “Continue with Google/Microsoft”.">
+          <CopyField value={config.data.mailScopes.join(' ')} />
+        </Field>
+      )}
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label={provider === 'microsoft' ? 'Application (client) ID' : 'Client ID'} htmlFor={ids.id}>
           <Input id={ids.id} value={clientId} onChange={(e) => setClientId(e.target.value)} placeholder={config.data?.clientId ?? (provider === 'google' ? '1234-abc.apps.googleusercontent.com' : '00000000-0000-0000-0000-000000000000')} spellCheck={false} autoComplete="off" />

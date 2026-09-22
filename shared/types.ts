@@ -140,6 +140,19 @@ export interface ServerEndpointInput extends ServerEndpoint {
 
 export type SaveToSentMode = 'auto' | 'always' | 'never';
 
+/** A mailbox signed in with Google/Microsoft instead of a password (IMAP & SMTP over XOAUTH2) */
+export interface MailboxOAuth {
+  provider: 'google' | 'microsoft';
+  refreshToken?: string;
+  accessToken?: string;
+  expiresAt?: Millis;
+  scopes: string[];
+  connectedAt: Millis;
+  /** the grant was revoked or expired: the user must sign in again */
+  needsReconnect?: boolean;
+  lastError?: string;
+}
+
 export interface Account {
   id: ID;
   email: string;
@@ -149,6 +162,10 @@ export interface Account {
   syncEnabled: boolean;
   syncDays: number;
   sortOrder: number;
+  /** set when the mailbox is signed in with Google/Microsoft rather than a password */
+  oauthProvider?: 'google' | 'microsoft';
+  /** the OAuth grant expired or was revoked — offer a Reconnect button */
+  needsReconnect?: boolean;
   saveCopyToSent: SaveToSentMode;
   imap: ServerEndpoint;
   smtp: ServerEndpoint;

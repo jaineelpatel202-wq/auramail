@@ -15,6 +15,8 @@ import { getLive, updateLive } from './status';
 import { applyPushedFlags, syncAccount } from './sync';
 import { SyncAbortedError } from './rows';
 import { friendlyError } from './util';
+import { credentialsFor } from './oauthAuth';
+import { HttpError } from '../../lib/http';
 
 const LATENCY_INTERVAL_MS = 60_000;
 const SMTP_INTERVAL_MS = 10 * 60_000;
@@ -85,15 +87,17 @@ export class AccountRuntime {
     if (this.stopped) return;
     const account = getAccountWithSecret(this.userId, this.accountId);
     if (!account) return;
-    const ep = account.secret.imap;
     updateLive(this.userId, this.accountId, { watcherState: 'connecting' });
+    let ep: Awaited<ReturnType<typeof credentialsFor>>;
     let pinned: PinnedEndpoint;
     try {
+      ep = await credentialsFor(this.userId, account, 'imap');
       pinned = await pinEndpoint(ep);
     } catch (err) {
-      updateLive(this.userId, this.accountId, { watcherState: 'error', lastError: friendlyError(err, ep, 'imap') });
-      // A blocked host won't fix itself: back off like an authentication failure.
-      this.scheduleReconnect(err instanceof BlockedHostError);
+      const message = err instanceof HttpError ? err.message : friendlyError(err, account.secret.imap, 'imap');
+      updateLive(this.userId, this.accountId, { watcherState: 'error', lastError: message });
+      // A blocked host or a revoked sign-in won't fix itself: back off like an authentication failure.
+      this.scheduleReconnect(err instanceof BlockedHostError || err instanceof HttpError);
       return;
     }
     if (this.stopped) return;
@@ -215,7 +219,7 @@ export class AccountRuntime {
       const account = getAccountWithSecret(this.userId, this.accountId);
       if (!account) return;
       updateLive(this.userId, this.accountId, { smtpState: 'checking' });
-      const res = await verifySmtp(account.secret.smtp);
+      const res = await verifySmtp(await credentialsFor(this.userId, account, 'smtp').catch(() => account.secret.smtp));
       updateLive(this.userId, this.accountId, {
         smtpState: res.ok ? 'ok' : 'error',
         smtpLastCheckedAt: Date.now(),

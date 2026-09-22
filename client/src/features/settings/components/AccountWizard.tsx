@@ -11,6 +11,7 @@ import { cn, isValidEmail } from '@/lib/utils';
 import { usePresets, useStatuses } from '../data';
 import { ACCOUNT_COLORS, ColorPicker, ConnectionChecks, EndpointFields, ProviderLogo, SYNC_WINDOWS, describeStatus, type EndpointDraft } from './accountUi';
 import { LoadError, PasswordInput } from './kit';
+import { MailboxSignInButtons } from './MailboxSignIn';
 
 type Step = 'provider' | 'details' | 'test' | 'done';
 
@@ -171,7 +172,19 @@ export function AccountWizard({ open, onClose }: { open: boolean; onClose: () =>
               transition={{ type: 'spring', bounce: 0, duration: 0.3 }}
               className="pb-4"
             >
-              {step === 'provider' && <ProviderStep onChoose={choosePreset} />}
+              {step === 'provider' && (
+                <ProviderStep
+                  onChoose={choosePreset}
+                  onSignedIn={async (email) => {
+                    const fresh = await qc.fetchQuery<Account[]>({ queryKey: qk.accounts });
+                    const linked = fresh.find((a) => a.email.toLowerCase() === email.toLowerCase());
+                    if (linked) {
+                      setCreated(linked);
+                      setStep('done');
+                    }
+                  }}
+                />
+              )}
               {step === 'details' && preset && <DetailsStep preset={preset} form={form} setForm={setForm} advanced={advanced} setAdvanced={setAdvanced} onSubmit={runTest} />}
               {step === 'test' && (
                 <div className="flex flex-col gap-4 pt-2">
@@ -285,11 +298,23 @@ function detailsValid(f: WizardForm) {
 
 /* ───────── Step 1: providers ───────── */
 
-function ProviderStep({ onChoose }: { onChoose: (p: ProviderPreset) => void }) {
+function ProviderStep({ onChoose, onSignedIn }: { onChoose: (p: ProviderPreset) => void; onSignedIn: (email: string) => void | Promise<void> }) {
   const { data, isLoading, error, refetch } = usePresets();
   if (error) return <LoadError error={error} onRetry={refetch} what="email providers" />;
   return (
-    <div className="grid grid-cols-2 gap-3 pt-2 sm:grid-cols-4">
+    <div className="flex flex-col gap-5 pt-2">
+      <div className="flex flex-col gap-2.5">
+        <MailboxSignInButtons onSignedIn={onSignedIn} />
+        <p className="text-[0.8125rem] text-fg-2">
+          Gmail, Microsoft 365 and NHSmail no longer accept passwords for mail apps — sign in and AuraMail is granted access without ever seeing your password.
+        </p>
+      </div>
+      <div className="flex items-center gap-3">
+        <span className="h-px flex-1 bg-separator" />
+        <span className="text-[0.75rem] font-medium text-fg-2">or set up with a password</span>
+        <span className="h-px flex-1 bg-separator" />
+      </div>
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
       {isLoading
         ? Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className="h-[112px] rounded-[16px]" />)
         : data?.map((p, i) => (
@@ -308,6 +333,7 @@ function ProviderStep({ onChoose }: { onChoose: (p: ProviderPreset) => void }) {
               <span className="line-clamp-2 text-[0.8125rem] leading-tight font-medium text-fg">{p.name}</span>
             </motion.button>
           ))}
+    </div>
     </div>
   );
 }

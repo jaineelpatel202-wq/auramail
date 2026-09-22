@@ -2,6 +2,7 @@
  * OWNER: Agent B. Pooled SMTP transports, one per account (rebuilt when credentials/servers change).
  */
 import crypto from 'node:crypto';
+import { credentialsFor } from '../mail/oauthAuth';
 import nodemailer from 'nodemailer';
 import { bus } from '../../lib/bus';
 import { resolvePublicHost } from '../../lib/netguard';
@@ -18,15 +19,17 @@ interface PoolEntry {
 const pools = new Map<string, PoolEntry>();
 const IDLE_CLOSE_MS = 5 * 60_000;
 
-function fingerprintOf(account: AccountWithSecret, address: string): string {
+function fingerprintOf(account: AccountWithSecret, address: string, secret: string): string {
   const s = account.secret.smtp;
-  return crypto.createHash('sha256').update(JSON.stringify([s.host, address, s.port, s.secure, s.user, s.password])).digest('hex');
+  return crypto.createHash('sha256').update(JSON.stringify([s.host, address, s.port, s.secure, s.user, secret])).digest('hex');
 }
 
 /** Connects to the vetted address of the SMTP host (private addresses refused in production — see lib/netguard). */
-export async function getTransport(account: AccountWithSecret): Promise<Transporter> {
+export async function getTransport(userId: string, account: AccountWithSecret): Promise<Transporter> {
   const { address } = await resolvePublicHost(account.secret.smtp.host);
-  const fp = fingerprintOf(account, address);
+  const creds = await credentialsFor(userId, account, 'smtp');
+  // A refreshed OAuth token must replace the pooled transport, so it is part of the fingerprint
+  const fp = fingerprintOf(account, address, creds.accessToken ?? creds.password);
   const existing = pools.get(account.id);
   if (existing && existing.fingerprint === fp) {
     existing.lastUsed = Date.now();
@@ -39,7 +42,7 @@ export async function getTransport(account: AccountWithSecret): Promise<Transpor
     host: address,
     port: s.port,
     secure: s.secure,
-    auth: s.user ? { user: s.user, pass: s.password } : undefined,
+    auth: creds.accessToken ? { type: 'OAuth2' as const, user: s.user, accessToken: creds.accessToken } : s.user ? { user: s.user, pass: s.password } : undefined,
     maxConnections: 2,
     maxMessages: 100,
     connectionTimeout: 20_000,

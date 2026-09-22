@@ -5,7 +5,21 @@ import { deleteIntegration, getIntegration, getOAuthClientConfig, saveIntegratio
 import { revokeTokens } from './oauth';
 
 export * from './store';
-export { buildConsentUrl, verifyState, completeAuthorization, redirectUri, GOOGLE_SCOPES, MICROSOFT_SCOPES } from './oauth';
+export {
+  buildConsentUrl,
+  verifyState,
+  stateIntent,
+  completeAuthorization,
+  exchangeMailboxCode,
+  refreshMailboxToken,
+  redirectUri,
+  GOOGLE_SCOPES,
+  MICROSOFT_SCOPES,
+  GOOGLE_MAIL_SCOPES,
+  MICROSOFT_MAIL_SCOPES,
+  scopesFor,
+  type OAuthIntent,
+} from './oauth';
 export { createCalendarEvent, buildIcs, icsFilename, googleTemplateUrl, outlookTemplateUrl, type CalendarProvider } from './calendar';
 export { listCloudFiles, saveAttachmentToCloud, attachFromCloud, type CloudProvider } from './cloud';
 

@@ -1,4 +1,4 @@
-import type { Account, AccountInput, AccountPatch, ProviderPreset, SaveToSentMode, ServerEndpoint } from '@shared/types';
+import type { Account, AccountInput, AccountPatch, MailboxOAuth, ProviderPreset, SaveToSentMode, ServerEndpoint } from '@shared/types';
 import { db } from '../db';
 import { blindHash, decryptJson, encryptJson } from '../crypto/cipher';
 import { newId } from '../lib/ids';
@@ -14,6 +14,8 @@ export interface AccountSecret {
   saveCopyToSent: SaveToSentMode;
   imap: ServerEndpoint & { password: string };
   smtp: ServerEndpoint & { password: string };
+  /** present when the mailbox is signed in with Google/Microsoft (then the passwords above are empty) */
+  oauth?: MailboxOAuth;
 }
 
 export interface AccountWithSecret extends Account {
@@ -45,6 +47,7 @@ function toAccount(row: AccountRow, secret: AccountSecret): Account {
     color: row.color,
     provider: secret.provider,
     syncEnabled: !!row.sync_enabled,
+    ...(secret.oauth ? { oauthProvider: secret.oauth.provider, ...(secret.oauth.needsReconnect ? { needsReconnect: true } : {}) } : {}),
     syncDays: row.sync_days,
     sortOrder: row.sort_order,
     saveCopyToSent: secret.saveCopyToSent,
@@ -99,21 +102,25 @@ export function listSyncTargets(): { userId: string; accountId: string }[] {
     .map((r) => ({ userId: r.user_id, accountId: r.id }));
 }
 
-export function createAccount(userId: string, input: AccountInput): Account {
+/** Input for a mailbox created by signing in with Google/Microsoft (no passwords). */
+export type CreateAccountInput = AccountInput & { oauth?: MailboxOAuth };
+
+export function createAccount(userId: string, input: CreateAccountInput): Account {
   const email = input.email.trim();
   const emailHash = blindHash(userId, email.toLowerCase(), 'account');
   if (db.prepare('SELECT 1 FROM accounts WHERE user_id = ? AND email_hash = ?').get(userId, emailHash)) {
     throw new HttpError(409, 'This email account is already linked');
   }
-  if (!input.imap.password || !input.smtp.password) throw new HttpError(400, 'IMAP and SMTP passwords are required');
+  if (!input.oauth && (!input.imap.password || !input.smtp.password)) throw new HttpError(400, 'IMAP and SMTP passwords are required');
   const count = (db.prepare('SELECT COUNT(*) AS n FROM accounts WHERE user_id = ?').get(userId) as { n: number }).n;
   const secret: AccountSecret = {
     email,
     displayName: input.displayName.trim() || email,
     provider: input.provider ?? 'custom',
     saveCopyToSent: input.saveCopyToSent ?? 'auto',
-    imap: { host: input.imap.host.trim(), port: input.imap.port, secure: input.imap.secure, user: input.imap.user.trim(), password: input.imap.password },
-    smtp: { host: input.smtp.host.trim(), port: input.smtp.port, secure: input.smtp.secure, user: input.smtp.user.trim(), password: input.smtp.password },
+    imap: { host: input.imap.host.trim(), port: input.imap.port, secure: input.imap.secure, user: input.imap.user.trim(), password: input.imap.password ?? '' },
+    smtp: { host: input.smtp.host.trim(), port: input.smtp.port, secure: input.smtp.secure, user: input.smtp.user.trim(), password: input.smtp.password ?? '' },
+    ...(input.oauth ? { oauth: input.oauth } : {}),
   };
   const id = newId();
   const ts = Date.now();
@@ -225,7 +232,14 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     name: 'Outlook / Microsoft 365',
     imap: { host: 'outlook.office365.com', port: 993, secure: true },
     smtp: { host: 'smtp.office365.com', port: 587, secure: false },
-    note: 'IMAP must be enabled for the mailbox. Accounts with MFA need an app password.',
+    note: 'IMAP must be enabled for the mailbox. Microsoft has switched off passwords for IMAP/SMTP — use "Continue with Microsoft".',
+  },
+  {
+    id: 'nhsmail',
+    name: 'NHSmail (nhs.net)',
+    imap: { host: 'outlook.office365.com', port: 993, secure: true },
+    smtp: { host: 'smtp.office365.com', port: 587, secure: false },
+    note: 'NHSmail runs on Microsoft 365 and has no app passwords: use "Continue with Microsoft". Your NHSmail administrators may need to approve AuraMail first.',
   },
   {
     id: 'yahoo',
@@ -267,3 +281,42 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     smtp: { host: '', port: 465, secure: true },
   },
 ];
+
+/* ───────────── Mailboxes signed in with Google / Microsoft ───────────── */
+
+/** Update just the OAuth tokens of a mailbox (called on refresh, revoke and reconnect). */
+export function saveMailboxOAuth(userId: string, accountId: string, oauth: MailboxOAuth) {
+  const current = requireAccount(userId, accountId);
+  const secret: AccountSecret = { ...current.secret, oauth };
+  db.prepare('UPDATE accounts SET data_enc = ?, updated_at = ? WHERE id = ? AND user_id = ?').run(encryptJson(userId, secret), Date.now(), accountId, userId);
+}
+
+/**
+ * Link (or re-link) a mailbox from a completed OAuth sign-in. Re-signing in to an address that is already linked
+ * refreshes its tokens instead of creating a duplicate — that is also how the "Reconnect" button works.
+ */
+export function linkOAuthMailbox(
+  userId: string,
+  input: { email: string; provider: 'google' | 'microsoft'; oauth: MailboxOAuth; displayName?: string },
+): { account: Account; relinked: boolean } {
+  const email = input.email.trim();
+  const preset = PROVIDER_PRESETS.find((p) => p.id === (input.provider === 'google' ? 'gmail' : /@nhs\.net$/i.test(email) ? 'nhsmail' : 'outlook'))!;
+  const existing = db.prepare<[string, string], { id: string }>('SELECT id FROM accounts WHERE user_id = ? AND email_hash = ?').get(userId, blindHash(userId, email.toLowerCase(), 'account'));
+  if (existing) {
+    const current = requireAccount(userId, existing.id);
+    const previous = current.secret.oauth;
+    // Google only returns a refresh token on the first consent — keep the old one when it doesn't send a new one
+    saveMailboxOAuth(userId, existing.id, { ...input.oauth, refreshToken: input.oauth.refreshToken ?? previous?.refreshToken });
+    return { account: getAccount(userId, existing.id)!, relinked: true };
+  }
+  const account = createAccount(userId, {
+    email,
+    displayName: input.displayName?.trim() || email,
+    provider: preset.id,
+    saveCopyToSent: input.provider === 'google' ? 'never' : 'auto',
+    imap: { ...preset.imap, user: email },
+    smtp: { ...preset.smtp, user: email },
+    oauth: input.oauth,
+  });
+  return { account, relinked: false };
+}
