@@ -111,23 +111,44 @@ class MailboxSignIn internal constructor(private val vm: MainViewModel, private 
             try {
                 val after = vm.api.accounts()
                 vm.setAccountsLocal(after)
-                val added = after.firstOrNull { a -> p.before.none { it.id == a.id } }
-                val target = p.accountId?.let { id -> after.firstOrNull { it.id == id } }
-                val was = p.accountId?.let { id -> p.before.firstOrNull { it.id == id } }
-                when {
-                    added != null -> {
-                        vm.toast("${added.email} added")
-                        onLinked(added)
+                when (val outcome = mailboxSignInOutcome(p.before, after, p.accountId)) {
+                    is SignInOutcome.Linked -> {
+                        vm.toast("${outcome.account.email} added")
+                        onLinked(outcome.account)
                     }
-                    target != null && was?.needsReconnect == true && !target.needsReconnect -> vm.toast("${target.email} reconnected")
-                    target != null && was?.needsReconnect != true && !target.needsReconnect -> vm.toast("${target.email} is connected")
-                    else -> vm.toastAction("Nothing changed — the sign-in didn’t finish.", "Retry") { start(context, p.provider, p.accountId) }
+                    is SignInOutcome.Reconnected -> vm.toast("${outcome.account.email} reconnected")
+                    SignInOutcome.Unchanged -> vm.toastAction("Nothing changed — the sign-in didn’t finish.", "Retry") { start(context, p.provider, p.accountId) }
                 }
             } finally {
                 busy = null
             }
         }
     }
+}
+
+/** What re-reading the account list after the browser closed actually proved. */
+internal sealed interface SignInOutcome {
+    data class Linked(val account: Account) : SignInOutcome
+    data class Reconnected(val account: Account) : SignInOutcome
+
+    /** The account list is exactly as it was: the user backed out, or the provider refused. */
+    data object Unchanged : SignInOutcome
+}
+
+/**
+ * Decides what happened, from the account list before the browser opened and the one read after it closed.
+ *
+ * A mailbox that was already healthy still reports a fresh sign-in, because the server bumps `oauthConnectedAt` on
+ * every link and relink. Servers that don't send it fall back to "the mailbox stopped needing a reconnect"; when
+ * neither is true nothing is claimed and the caller offers Retry.
+ */
+internal fun mailboxSignInOutcome(before: List<Account>, after: List<Account>, accountId: String?): SignInOutcome {
+    after.firstOrNull { a -> before.none { it.id == a.id } }?.let { return SignInOutcome.Linked(it) }
+    val target = accountId?.let { id -> after.firstOrNull { it.id == id } } ?: return SignInOutcome.Unchanged
+    val was = before.firstOrNull { it.id == target.id }
+    val signedInAgain = target.oauthConnectedAt != null && (was?.oauthConnectedAt == null || target.oauthConnectedAt > was.oauthConnectedAt)
+    val stoppedNeedingReconnect = was?.needsReconnect == true && !target.needsReconnect
+    return if (signedInAgain || stoppedNeedingReconnect) SignInOutcome.Reconnected(target) else SignInOutcome.Unchanged
 }
 
 /** Opens [url] in a Custom Tab, falling back to any browser. Returns false when the phone has none. */

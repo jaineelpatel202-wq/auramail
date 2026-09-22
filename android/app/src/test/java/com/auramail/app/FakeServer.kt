@@ -246,14 +246,14 @@ object FakeServer {
     /** A mailbox linked with "Continue with Google" — no password, so the UI offers Reconnect instead. */
     val googleAccount = Account(
         "a3", "j.patel@nhs.net", "NHSmail", "#30d158", "outlook", sortOrder = 2,
-        oauthProvider = "microsoft",
+        oauthProvider = "microsoft", oauthConnectedAt = now - 9 * 24 * H,
         imap = ServerEndpoint("outlook.office365.com", 993, true, "j.patel@nhs.net"),
         smtp = ServerEndpoint("smtp.office365.com", 587, false, "j.patel@nhs.net"),
         lastSyncAt = now - 120_000,
     )
     val revokedAccount = Account(
         "a4", "jaineel@gmail.com", "Personal", "#0a84ff", "gmail", sortOrder = 3,
-        oauthProvider = "google", needsReconnect = true,
+        oauthProvider = "google", needsReconnect = true, oauthConnectedAt = now - 120 * 24 * H,
         imap = ServerEndpoint("imap.gmail.com", 993, true, "jaineel@gmail.com"),
         smtp = ServerEndpoint("smtp.gmail.com", 465, true, "jaineel@gmail.com"),
         lastSyncAt = now - 30 * H,

@@ -16,6 +16,8 @@ import com.auramail.app.ui.meetings.MeetingScreen
 import com.auramail.app.ui.settings.AccountDetailScreen
 import com.auramail.app.ui.settings.AccountWizardScreen
 import com.auramail.app.ui.settings.SettingsSectionScreen
+import com.auramail.app.ui.settings.SignInOutcome
+import com.auramail.app.ui.settings.mailboxSignInOutcome
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -67,6 +69,31 @@ open class MeetingsAndMailboxSignInTest : ScreenshotBase() {
         compose.onNodeWithText("Continue with Google").assertExists()
         compose.onNodeWithText("Continue with Microsoft").assertExists()
         compose.onNodeWithText("or set up with a password").assertExists()
+    }
+
+    /**
+     * Android can't read the provider's redirect, so a sign-in is confirmed by re-reading the account list. A mailbox
+     * that was already healthy is proved by `oauthConnectedAt` moving forward.
+     */
+    @Test fun reconnectIsConfirmedByTheServer() {
+        val healthy = FakeServer.googleAccount
+        val before = listOf(healthy)
+
+        // Re-signing in to a working mailbox: nothing else changes, only the timestamp.
+        assertEquals(
+            SignInOutcome.Reconnected(healthy.copy(oauthConnectedAt = healthy.oauthConnectedAt!! + 60_000)),
+            mailboxSignInOutcome(before, listOf(healthy.copy(oauthConnectedAt = healthy.oauthConnectedAt!! + 60_000)), healthy.id),
+        )
+        // Backing out of the browser changes nothing at all — say so and offer Retry.
+        assertEquals(SignInOutcome.Unchanged, mailboxSignInOutcome(before, before, healthy.id))
+        // A revoked grant that is fixed still counts, even on a server that doesn't report the timestamp.
+        val revoked = FakeServer.revokedAccount.copy(oauthConnectedAt = null)
+        assertEquals(
+            SignInOutcome.Reconnected(revoked.copy(needsReconnect = false)),
+            mailboxSignInOutcome(listOf(revoked), listOf(revoked.copy(needsReconnect = false)), revoked.id),
+        )
+        // A brand-new mailbox is a link, not a reconnect.
+        assertEquals(SignInOutcome.Linked(healthy), mailboxSignInOutcome(emptyList(), before, null))
     }
 
     /* ───────── Feature 2: meetings ───────── */
