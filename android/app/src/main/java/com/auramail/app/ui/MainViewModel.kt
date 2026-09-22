@@ -106,6 +106,8 @@ sealed interface Route {
     data object Mail : Route
     data class Thread(val threadId: String, val subject: String) : Route
     data class Compose(val draft: ComposeDraft) : Route
+    /** "New meeting": emails a calendar invitation (POST /calendar/meetings). */
+    data class NewMeeting(val attendees: String = "") : Route
     data class Search(val query: String = "") : Route
     data class Attachment(val messageId: String, val meta: AttachmentMeta) : Route
     data object Dashboard : Route

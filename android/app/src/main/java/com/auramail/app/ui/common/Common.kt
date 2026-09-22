@@ -110,15 +110,30 @@ fun fileSize(bytes: Long): String = when {
 
 fun escapeHtml(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 
-/** "Ana <ana@x.com>, bob@y.com" → addresses. Invalid tokens are returned separately so the UI can flag them. */
-fun parseAddresses(input: String): Pair<List<Address>, List<String>> {
+private val EMAIL_TOKEN = Regex("^[^\\s@<>\",;]+@[^\\s@<>\",;]+\\.[^\\s@<>\",;]+$")
+private val ANGLE_ADDRESS = Regex("^\"?([^\"<]*)\"?\\s*<([^>]+)>$")
+
+/**
+ * "Ana <ana@x.com>, bob@y.com" → addresses. Invalid tokens are returned separately so the UI can flag them.
+ *
+ * With [splitSpaces] a piece that isn't `Name <a@b.com>` is split on whitespace as well, so a whole pasted list —
+ * commas, semicolons, new lines, tabs or plain spaces — becomes chips. This matches the server's own attendee parser
+ * (server/src/services/calendar/meetings.ts) so the meeting screen chips exactly what the server would accept.
+ */
+fun parseAddresses(input: String, splitSpaces: Boolean = false): Pair<List<Address>, List<String>> {
     val ok = mutableListOf<Address>()
     val bad = mutableListOf<String>()
-    val email = Regex("^[^\\s@<>]+@[^\\s@<>]+\\.[^\\s@<>]+$")
-    for (raw in input.split(',', ';', '\n').map { it.trim() }.filter { it.isNotEmpty() }) {
-        val m = Regex("^\"?([^\"<]*)\"?\\s*<([^>]+)>$").find(raw)
-        val (name, addr) = if (m != null) m.groupValues[1].trim() to m.groupValues[2].trim() else "" to raw
-        if (email.matches(addr)) ok += Address(name, addr) else bad += raw
+    fun add(raw: String, name: String, addr: String) {
+        val clean = addr.trim().removePrefix("mailto:").removePrefix("MAILTO:").trim('<', '>', '"', '\'')
+        if (EMAIL_TOKEN.matches(clean)) ok += Address(name.trim().trim('"', '\''), clean) else bad += raw
+    }
+    for (piece in input.split(',', ';', '\n', '\r', '\t').map { it.trim() }.filter { it.isNotEmpty() }) {
+        val m = ANGLE_ADDRESS.find(piece)
+        when {
+            m != null -> add(piece, m.groupValues[1], m.groupValues[2])
+            splitSpaces -> piece.split(' ').map { it.trim() }.filter { it.isNotEmpty() }.forEach { add(it, "", it) }
+            else -> add(piece, "", piece)
+        }
     }
     return ok to bad
 }

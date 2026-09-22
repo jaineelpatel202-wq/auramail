@@ -154,6 +154,12 @@ data class Account(
     val syncEnabled: Boolean = true,
     val syncDays: Int = 90,
     val sortOrder: Int = 0,
+    /** Set when the mailbox is signed in with Google/Microsoft instead of a password ("google" / "microsoft"). */
+    val oauthProvider: String? = null,
+    /** The OAuth grant expired or was revoked — offer a Reconnect button. */
+    val needsReconnect: Boolean = false,
+    /** When this mailbox was last signed in; refreshed on every link *and* relink, so a fresh sign-in is detectable. */
+    val oauthConnectedAt: Long? = null,
     val saveCopyToSent: String = "auto",
     val imap: ServerEndpoint = ServerEndpoint(),
     val smtp: ServerEndpoint = ServerEndpoint(port = 465),
@@ -161,6 +167,13 @@ data class Account(
     val lastSyncAt: Long? = null,
 ) {
     val title: String get() = displayName.ifBlank { email }
+
+    /** "Google" / "Microsoft", or null for a password mailbox. */
+    val oauthLabel: String? get() = when (oauthProvider) {
+        "google" -> "Google"
+        "microsoft" -> "Microsoft"
+        else -> null
+    }
 }
 
 @Serializable

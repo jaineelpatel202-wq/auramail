@@ -30,6 +30,7 @@ struct MainView: View {
             .animation(t.spring, value: model.area)
         }
         .sheet(item: $model.compose) { draft in ComposeView(draft: draft) }
+        .sheet(item: $model.meeting) { req in MeetingSheet(initialAttendees: req.attendees) }
         .overlay(alignment: .bottom) { ToastBubble(toast: model.toast) { model.toast = nil } }
         .background(WindowChrome(hideTitle: true))
     }
@@ -52,6 +53,7 @@ struct AppSidebar: View {
             // Traffic lights float over this strip.
             HStack(spacing: 8) {
                 Spacer()
+                IconButton(symbol: "calendar.badge.plus", help: "New meeting (⇧⌘N)", tint: t.accentText, size: 30) { model.meeting = MeetingRequest() }
                 IconButton(symbol: "square.and.pencil", help: "New email (⌘N)", tint: t.accentText, size: 30) { model.compose = ComposeDraft() }
             }
             .padding(.horizontal, 10).frame(height: 44)

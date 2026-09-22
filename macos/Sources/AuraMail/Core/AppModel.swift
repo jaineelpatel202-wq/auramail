@@ -19,6 +19,12 @@ enum Mailbox: Hashable {
     }
 }
 
+/// "New meeting" sheet, optionally pre-filled with attendees.
+struct MeetingRequest: Identifiable {
+    let id = UUID()
+    var attendees: [Address] = []
+}
+
 struct ComposeDraft: Identifiable, Hashable {
     let id = UUID()
     var mode = "new"
@@ -171,6 +177,8 @@ final class AppModel {
     var labelPickerOpen = false
 
     var compose: ComposeDraft?
+    /// Open "New meeting" (invite people by email) — presented next to the composer.
+    var meeting: MeetingRequest?
     var toast: Toast?
     /// Toasts raised from the Settings window are shown there instead of in the mail window.
     var settingsToast: Toast?

@@ -136,7 +136,17 @@ struct AccountWizard: View {
     /* ───────── Steps ───────── */
 
     private var providerStep: some View {
-        Group {
+        VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 10) {
+                MailboxSignInButtons { email in signedIn(email) }
+                Text("Gmail, Microsoft 365 and NHSmail no longer accept passwords for mail apps — sign in and AuraMail is granted access without ever seeing your password.")
+                    .auraFont(12.5).foregroundStyle(.ink2).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 12) {
+                Rectangle().fill(Color.hairline).frame(height: 1)
+                Text("or set up with a password").auraFont(11.5, .medium).foregroundStyle(.ink2).fixedSize()
+                Rectangle().fill(Color.hairline).frame(height: 1)
+            }
             if let presetsError {
                 ErrorState(title: "Couldn’t load email providers", message: presetsError) {
                     Task { do { presets = try await model.api.presets(); self.presetsError = nil } catch { self.presetsError = error.localizedDescription } }
@@ -147,9 +157,9 @@ struct AccountWizard: View {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4), spacing: 12) {
                     ForEach(presets) { p in ProviderTile(preset: p) { choose(p) } }
                 }
-                .padding(.top, 6)
             }
         }
+        .padding(.top, 6)
     }
 
     private var detailsStep: some View {
@@ -280,6 +290,15 @@ struct AccountWizard: View {
     }
 
     /* ───────── Logic ───────── */
+
+    /// A mailbox was linked with Google/Microsoft — skip the password steps and show the sync progress.
+    private func signedIn(_ email: String) {
+        guard let linked = model.accounts.first(where: { $0.email.lowercased() == email.lowercased() }) else { return }
+        created = linked
+        step = .done
+        model.reloadFolders()
+        model.reloadStatuses()
+    }
 
     private func choose(_ p: ProviderPreset) {
         preset = p

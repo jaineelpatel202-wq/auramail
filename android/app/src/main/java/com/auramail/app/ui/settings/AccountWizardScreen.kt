@@ -105,6 +105,13 @@ fun AccountWizardScreen(vm: MainViewModel) {
     var saveError by remember { mutableStateOf<String?>(null) }
     var created by remember { mutableStateOf<Account?>(null) }
     val presets = rememberLoaded { vm.api.presets() }
+    // A mailbox linked with Google/Microsoft skips the password steps entirely and lands on the final screen.
+    val signIn = rememberMailboxSignIn(vm) { account ->
+        preset = null
+        created = account
+        step = "done"
+        vm.reloadFolders()
+    }
 
     fun payload(): AccountInput {
         val user = form.email.trim()
@@ -178,6 +185,10 @@ fun AccountWizardScreen(vm: MainViewModel) {
         if (step != "done") StepDots(index)
         when (step) {
             "provider" -> LoadedContent(presets, "email providers") { list ->
+                // No password: Gmail / Microsoft 365 / NHSmail are linked by signing in (web: ProviderStep).
+                MailboxSignInButtons(signIn)
+                Text(MAILBOX_SIGN_IN_BLURB, Modifier.padding(horizontal = 6.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = c.text2)
+                OrPasswordDivider(Modifier.padding(bottom = 12.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     list.chunked(2).forEach { pair ->
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

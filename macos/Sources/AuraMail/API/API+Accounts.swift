@@ -1,5 +1,13 @@
 import Foundation
 
+/// Outcome of a "Continue with Google / Microsoft" round-trip, worked out by re-reading the account list
+/// after the browser comes back (the app can't observe the server's /mail?mailbox=… redirect).
+struct MailboxSignInResult {
+    /// "connected" (a mailbox was linked) | "reconnected" (a broken one works again)
+    let status: String
+    let email: String?
+}
+
 // Linked accounts, connection tests, sync, live status and IMAP folder management
 // (server/src/routes/accounts.ts, folders.ts, status.ts).
 extension APIClient {
@@ -12,6 +20,29 @@ extension APIClient {
     func updateAccount(_ id: String, _ patch: [String: Any]) async throws -> Account { try await call("PATCH", "/accounts/\(seg(id))", json: patch) }
     func deleteAccount(_ id: String) async throws { try await perform("DELETE", "/accounts/\(seg(id))") }
     func syncAccount(_ id: String) async throws { try await perform("POST", "/accounts/\(seg(id))/sync") }
+
+    /* ───────── Sign in to a mailbox with Google / Microsoft (no password) ───────── */
+
+    /// Consent URL for linking a new mailbox (POST /accounts/oauth/start).
+    func mailboxSignInURL(provider: String) async throws -> URL {
+        struct R: Decodable { let url: String }
+        let r: R = try await call("POST", "/accounts/oauth/start", json: ["provider": provider])
+        return try consentURL(r.url)
+    }
+
+    /// Consent URL for signing in again to an existing OAuth mailbox (POST /accounts/:id/reconnect).
+    func mailboxReconnectURL(accountId: String) async throws -> URL {
+        struct R: Decodable { let url: String }
+        let r: R = try await call("POST", "/accounts/\(seg(accountId))/reconnect")
+        return try consentURL(r.url)
+    }
+
+    private func consentURL(_ raw: String) throws -> URL {
+        guard let u = URL(string: raw), u.scheme?.lowercased() == "https" else {
+            throw APIError(status: 0, message: "The server returned an invalid sign-in address")
+        }
+        return u
+    }
 
     func createFolder(accountId: String, name: String, parentId: String?) async throws -> Folder {
         var body: [String: Any] = ["accountId": accountId, "name": name]

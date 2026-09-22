@@ -1,0 +1,277 @@
+package com.auramail.app.ui.settings
+
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.auramail.app.data.Account
+import com.auramail.app.data.startMailboxReconnect
+import com.auramail.app.data.startMailboxSignIn
+import com.auramail.app.ui.MainViewModel
+import com.auramail.app.ui.design.AuraButton
+import com.auramail.app.ui.design.ButtonKind
+import com.auramail.app.ui.design.GlassCard
+import com.auramail.app.ui.design.pressable
+import com.auramail.app.ui.theme.Aura
+
+/*
+ * "Continue with Google / Microsoft" — links a mailbox without a password (Gmail, Microsoft 365, NHSmail).
+ * Mirrors client/src/lib/mailboxSignIn.ts and client/src/features/settings/components/MailboxSignIn.tsx.
+ *
+ * The web client opens a popup and reads the result from the redirect. Android can't: the server sends the browser to
+ * <PUBLIC_URL>/mail?mailbox=… , an ordinary web page this app has no claim on. So the consent page opens in a Custom
+ * Tab (providers reject embedded WebViews) and, when the user comes back, the app simply re-reads GET /api/accounts
+ * and reports what actually changed — offering Retry when nothing did.
+ */
+
+const val MAILBOX_SIGN_IN_BLURB =
+    "Gmail, Microsoft 365 and NHSmail no longer accept passwords for mail apps — sign in and AuraMail is granted access without ever seeing your password."
+
+fun mailboxProviderLabel(provider: String) = if (provider == "google") "Google" else "Microsoft"
+
+private fun providerLogoId(provider: String) = if (provider == "google") "gmail" else "outlook"
+
+/** Drives one mailbox sign-in at a time and reconciles the result when the browser hands control back. */
+@Stable
+class MailboxSignIn internal constructor(private val vm: MainViewModel, private val onLinked: (Account) -> Unit = {}) {
+    private data class Pending(val provider: String, val accountId: String?, val before: List<Account>)
+
+    /** "google" / "microsoft" while that button is working; null when idle. */
+    var busy by mutableStateOf<String?>(null)
+        private set
+
+    private var pending by mutableStateOf<Pending?>(null)
+
+    val running: Boolean get() = busy != null
+
+    /** [accountId] set = sign in again for an existing OAuth mailbox (`POST /accounts/{id}/reconnect`). */
+    fun start(context: Context, provider: String, accountId: String? = null) {
+        if (busy != null) return
+        busy = provider
+        vm.launch("Couldn’t sign in to ${mailboxProviderLabel(provider)}") {
+            try {
+                val before = runCatching { vm.api.accounts() }.getOrDefault(vm.accounts)
+                val start = if (accountId != null) vm.api.startMailboxReconnect(accountId) else vm.api.startMailboxSignIn(provider)
+                pending = Pending(provider, accountId, before)
+                if (!openInBrowser(context, start.url)) {
+                    pending = null
+                    busy = null
+                    vm.toast("No browser on this phone can open the sign-in page.")
+                }
+            } catch (e: Exception) {
+                pending = null
+                busy = null
+                throw e
+            }
+        }
+    }
+
+    /** Called when the app is resumed after the Custom Tab closes. */
+    internal fun onResumed(context: Context) {
+        val p = pending ?: return
+        pending = null
+        vm.launch("Couldn’t check your accounts") {
+            try {
+                val after = vm.api.accounts()
+                vm.setAccountsLocal(after)
+                val added = after.firstOrNull { a -> p.before.none { it.id == a.id } }
+                val target = p.accountId?.let { id -> after.firstOrNull { it.id == id } }
+                val was = p.accountId?.let { id -> p.before.firstOrNull { it.id == id } }
+                when {
+                    added != null -> {
+                        vm.toast("${added.email} added")
+                        onLinked(added)
+                    }
+                    target != null && was?.needsReconnect == true && !target.needsReconnect -> vm.toast("${target.email} reconnected")
+                    target != null && was?.needsReconnect != true && !target.needsReconnect -> vm.toast("${target.email} is connected")
+                    else -> vm.toastAction("Nothing changed — the sign-in didn’t finish.", "Retry") { start(context, p.provider, p.accountId) }
+                }
+            } finally {
+                busy = null
+            }
+        }
+    }
+}
+
+/** Opens [url] in a Custom Tab, falling back to any browser. Returns false when the phone has none. */
+private fun openInBrowser(context: Context, url: String): Boolean {
+    val uri = Uri.parse(url)
+    val tab = CustomTabsIntent.Builder().setShowTitle(true).build()
+    tab.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    return try {
+        tab.launchUrl(context, uri)
+        true
+    } catch (_: ActivityNotFoundException) {
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        }
+    }
+}
+
+/**
+ * One sign-in controller per screen. It watches the lifecycle so that returning from the Custom Tab re-reads the
+ * account list.
+ */
+@Composable
+fun rememberMailboxSignIn(vm: MainViewModel, onLinked: (Account) -> Unit = {}): MailboxSignIn {
+    val latest by rememberUpdatedState(onLinked)
+    val controller = remember(vm) { MailboxSignIn(vm) { latest(it) } }
+    val context = LocalContext.current
+    val owner = LocalLifecycleOwner.current
+    DisposableEffect(owner, controller) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) controller.onResumed(context)
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
+    return controller
+}
+
+/** "Continue with Google" / "Continue with Microsoft", stacked (web: MailboxSignInButtons). */
+@Composable
+fun MailboxSignInButtons(signIn: MailboxSignIn, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        listOf("google", "microsoft").forEach { provider ->
+            ProviderSignInButton(
+                provider = provider,
+                loading = signIn.busy == provider,
+                enabled = !signIn.running,
+                onClick = { signIn.start(context, provider) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProviderSignInButton(provider: String, loading: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    val c = Aura.colors
+    val label = "Continue with ${mailboxProviderLabel(provider)}"
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        Modifier.fillMaxWidth().defaultMinSize(minHeight = 52.dp).clip(shape).background(c.glassStrong)
+            .border(0.8.dp, c.inputBorder, shape)
+            .pressable(enabled = enabled && !loading, label = label, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        if (loading) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = c.accent)
+        else ProviderLogo(providerLogoId(provider), 24.dp, mailboxProviderLabel(provider))
+        Spacer(Modifier.width(10.dp))
+        Text(label, style = MaterialTheme.typography.titleSmall, color = if (enabled) c.text else c.text2)
+    }
+}
+
+/** "or set up with a password" (web: the divider under the sign-in buttons in ProviderStep). */
+@Composable
+fun OrPasswordDivider(modifier: Modifier = Modifier) {
+    val c = Aura.colors
+    Row(modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f).height(0.8.dp).background(c.separator))
+        Text(
+            "or set up with a password",
+            Modifier.padding(horizontal = 12.dp),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+            color = c.text2,
+        )
+        Box(Modifier.weight(1f).height(0.8.dp).background(c.separator))
+    }
+}
+
+/** Shown on a linked mailbox whose Google/Microsoft access was revoked or expired (web: ReconnectButton). */
+@Composable
+fun ReconnectButton(signIn: MailboxSignIn, account: Account, modifier: Modifier = Modifier, small: Boolean = false) {
+    val context = LocalContext.current
+    val provider = account.oauthProvider ?: return
+    AuraButton(
+        if (account.needsReconnect) "Reconnect" else "Sign in again",
+        { signIn.start(context, provider, account.id) },
+        modifier,
+        kind = if (account.needsReconnect) ButtonKind.Primary else ButtonKind.Secondary,
+        icon = Icons.Outlined.Refresh,
+        loading = signIn.busy == provider,
+        enabled = !signIn.running,
+        small = small,
+    )
+}
+
+/** "Needs reconnect" warning, for the account row and the detail header. */
+@Composable
+fun NeedsReconnectBadge() {
+    com.auramail.app.ui.design.AuraBadge("Needs reconnect", com.auramail.app.ui.design.Tone.Warning)
+}
+
+/**
+ * The panel that replaces the password fields for an OAuth mailbox: there is no password to edit, so it shows how the
+ * mailbox is signed in, the servers read-only, and a Reconnect button (web: AccountCard's OAuth panel).
+ */
+@Composable
+fun OAuthAccountPanel(signIn: MailboxSignIn, account: Account, modifier: Modifier = Modifier) {
+    val c = Aura.colors
+    val label = account.oauthLabel ?: return
+    GlassCard(modifier) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ProviderLogo(providerLogoId(account.oauthProvider!!), 30.dp, label)
+                Spacer(Modifier.width(10.dp))
+                Text("Signed in with $label", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = c.text)
+            }
+            Text(
+                if (account.needsReconnect) "$label ended this session. Sign in again to resume syncing and sending."
+                else "AuraMail holds an access token for ${account.email} — there is no password to manage.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = c.text2,
+            )
+            Text(
+                "IMAP ${account.imap.host}:${account.imap.port} · SMTP ${account.smtp.host}:${account.smtp.port}",
+                style = MaterialTheme.typography.bodySmall,
+                color = c.text3,
+            )
+            Spacer(Modifier.height(2.dp))
+            ReconnectButton(signIn, account, Modifier.fillMaxWidth())
+        }
+    }
+}

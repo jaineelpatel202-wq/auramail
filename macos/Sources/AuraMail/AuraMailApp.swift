@@ -19,6 +19,8 @@ struct AuraMailApp: App {
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("New Email") { model.area = .mail; model.compose = ComposeDraft() }.keyboardShortcut("n").disabled(model.phase != .signedIn)
+                Button("New Meeting…") { model.area = .mail; model.meeting = MeetingRequest() }
+                    .keyboardShortcut("n", modifiers: [.command, .shift]).disabled(model.phase != .signedIn)
             }
             CommandMenu("Go") {
                 ForEach(Array([AppArea.mail, .dashboard, .ask, .contacts, .notifications, .status].enumerated()), id: \.offset) { i, area in

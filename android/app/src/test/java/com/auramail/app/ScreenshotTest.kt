@@ -45,6 +45,8 @@ abstract class ScreenshotBase {
         MainViewModel.autoBoot = false
         Api.io = Dispatchers.Unconfined
         Api.testResponder = FakeServer::respond
+        FakeServer.sent.clear()
+        FakeServer.served = FakeServer.accounts
         vm = MainViewModel(ApplicationProvider.getApplicationContext<Application>())
     }
 
@@ -53,11 +55,18 @@ abstract class ScreenshotBase {
         Api.testResponder = null
     }
 
-    protected fun seed(route: Route = Route.Mail, settings: UserSettings = UserSettings(), phase: Phase = Phase.SignedIn, stack: List<Route> = emptyList()) {
+    protected fun seed(
+        route: Route = Route.Mail,
+        settings: UserSettings = UserSettings(),
+        phase: Phase = Phase.SignedIn,
+        stack: List<Route> = emptyList(),
+        accounts: List<com.auramail.app.data.Account> = FakeServer.accounts,
+    ) {
+        FakeServer.served = accounts
         vm.seedForTest(
             user = FakeServer.me,
             settings = settings,
-            accounts = FakeServer.accounts,
+            accounts = accounts,
             folders = FakeServer.folders,
             labels = FakeServer.labels,
             signatures = FakeServer.signatures,

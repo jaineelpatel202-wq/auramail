@@ -103,6 +103,9 @@ dependencies {
     // App lock (fingerprint / face / screen-lock PIN). Needs a FragmentActivity host.
     implementation("androidx.biometric:biometric:1.1.0")
 
+    // Custom Tabs: "Continue with Google / Microsoft" must run in the real browser — providers reject WebViews.
+    implementation("androidx.browser:browser:1.8.0")
+
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.squareup.okhttp3:okhttp-sse:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")

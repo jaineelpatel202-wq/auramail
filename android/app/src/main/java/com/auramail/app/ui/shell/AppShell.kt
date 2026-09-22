@@ -196,6 +196,7 @@ private fun Screen(vm: MainViewModel, route: Route) {
         Route.Mail -> MailboxScreen(vm)
         is Route.Thread -> ThreadScreen(vm, route)
         is Route.Compose -> ComposeScreen(vm, route.draft)
+        is Route.NewMeeting -> com.auramail.app.ui.meetings.MeetingScreen(vm, route.attendees)
         is Route.Search -> SearchScreen(vm, route.query)
         Route.Dashboard -> DashboardScreen(vm)
         Route.Outbox -> com.auramail.app.ui.mail.OutboxScreen(vm)

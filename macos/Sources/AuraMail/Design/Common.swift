@@ -71,7 +71,15 @@ func parseAddresses(_ input: String) -> ([Address], [String]) {
     var ok: [Address] = [], bad: [String] = []
     let email = try! NSRegularExpression(pattern: #"^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$"#)
     let named = try! NSRegularExpression(pattern: #"^"?([^"<]*)"?\s*<([^>]+)>$"#)
-    for raw in input.split(whereSeparator: { ",;\n".contains($0) }).map({ $0.trimmingCharacters(in: .whitespaces) }) where !raw.isEmpty {
+    // Commas, semicolons and new lines separate entries; so do plain spaces, unless the entry is a "Name <a@b.com>".
+    var entries: [String] = []
+    for chunk in input.split(whereSeparator: { ",;\n".contains($0) }) {
+        let s = chunk.trimmingCharacters(in: .whitespaces)
+        if s.isEmpty { continue }
+        if s.contains("<") || s.contains(">") { entries.append(s) }
+        else { entries.append(contentsOf: s.split(whereSeparator: { $0.isWhitespace }).map(String.init)) }
+    }
+    for raw in entries {
         var name = "", addr = raw
         let r = NSRange(raw.startIndex..., in: raw)
         if let m = named.firstMatch(in: raw, range: r) {

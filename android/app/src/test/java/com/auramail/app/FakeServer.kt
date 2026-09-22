@@ -103,7 +103,7 @@ object FakeServer {
 
     val routes: Map<String, () -> String> = mapOf(
         "/api/auth/state" to { AppJson.encodeToString(com.auramail.app.data.AuthState(false, me)) },
-        "/api/accounts" to { AppJson.encodeToString(accounts) },
+        "/api/accounts" to { AppJson.encodeToString(served) },
         "/api/folders" to { AppJson.encodeToString(folders) },
         "/api/labels" to { AppJson.encodeToString(labels) },
         "/api/signatures" to { AppJson.encodeToString(signatures) },
@@ -218,6 +218,7 @@ object FakeServer {
                 com.auramail.app.data.DivertLogEntry("v3", "r4", "Forward invoices to accountant", "m7", "t7", "a2", com.auramail.app.data.Address("Figma", "billing@figma.com"), "Receipt #88120", "books@accountant.example", "skipped", "Loop protection: the message came from a forwarding address", now - 50 * H, null),
             ))
         },
+        "/api/calendar/meetings" to { AppJson.encodeToString(meetings) },
         "/api/push/fcm/status" to { AppJson.encodeToString(com.auramail.app.data.FcmStatus(true, 2, "auramail-demo", "settings")) },
         "/api/contacts/autocomplete" to { AppJson.encodeToString(listOf(com.auramail.app.data.Contact("c1", "maya@acme.co", "Maya Chen", sentCount = 12, receivedCount = 40))) },
         "/api/auth/sessions" to {
@@ -237,8 +238,97 @@ object FakeServer {
         )),
     )
 
+    /** What GET /api/accounts answers. Tests that seed a different set of accounts point this at theirs. */
+    var served: List<Account> = accounts
+
+    /* ───────── Mailbox sign-in (Google / Microsoft) ───────── */
+
+    /** A mailbox linked with "Continue with Google" — no password, so the UI offers Reconnect instead. */
+    val googleAccount = Account(
+        "a3", "j.patel@nhs.net", "NHSmail", "#30d158", "outlook", sortOrder = 2,
+        oauthProvider = "microsoft",
+        imap = ServerEndpoint("outlook.office365.com", 993, true, "j.patel@nhs.net"),
+        smtp = ServerEndpoint("smtp.office365.com", 587, false, "j.patel@nhs.net"),
+        lastSyncAt = now - 120_000,
+    )
+    val revokedAccount = Account(
+        "a4", "jaineel@gmail.com", "Personal", "#0a84ff", "gmail", sortOrder = 3,
+        oauthProvider = "google", needsReconnect = true,
+        imap = ServerEndpoint("imap.gmail.com", 993, true, "jaineel@gmail.com"),
+        smtp = ServerEndpoint("smtp.gmail.com", 465, true, "jaineel@gmail.com"),
+        lastSyncAt = now - 30 * H,
+    )
+
+    val meetings = listOf(
+        com.auramail.app.data.Meeting(
+            "mt1", "a1", "uid-1", "Q3 launch review", now + 26 * H, now + 27 * H,
+            attendees = listOf(com.auramail.app.data.MeetingAttendee("a.clinician@nhs.net", "A Clinician"), com.auramail.app.data.MeetingAttendee("jane@nhs.net")),
+            organizer = Address("Jaineel Patel", "jaineel@gmail.com"), location = "Room 4B", createdAt = now - 2 * H, updatedAt = now - 2 * H,
+        ),
+        com.auramail.app.data.Meeting(
+            "mt2", "a2", "uid-2", "Design sync", now - 50 * H, now - 49 * H,
+            attendees = listOf(com.auramail.app.data.MeetingAttendee("sam@studio.dev", "Sam Rivera")),
+            organizer = Address("Jaineel Patel", "jaineel@studio.dev"), status = "cancelled", sequence = 1, createdAt = now - 80 * H, updatedAt = now - 60 * H,
+        ),
+    )
+
+    /** Bodies of every non-GET request the app made, keyed by path. Tests assert on what was actually sent. */
+    val sent: MutableMap<String, String> = java.util.concurrent.ConcurrentHashMap()
+
+    private fun bodyOf(req: Request): String = runCatching {
+        val buffer = okio.Buffer()
+        req.body?.writeTo(buffer)
+        buffer.readUtf8()
+    }.getOrDefault("")
+
+    /** Splits a pasted attendee list exactly like the server does, so the response mirrors a real one. */
+    private fun splitAttendees(raw: List<String>): List<com.auramail.app.data.MeetingAttendee> =
+        raw.flatMap { item ->
+            item.split(',', ';', '\n', '\r', '\t').map { it.trim() }.filter { it.isNotEmpty() }.flatMap { piece ->
+                val angle = Regex("^(.*?)<([^>]+)>$").find(piece)
+                if (angle != null) listOf(com.auramail.app.data.MeetingAttendee(angle.groupValues[2].trim(), angle.groupValues[1].trim().ifBlank { null }))
+                else piece.split(' ').filter { it.contains('@') }.map { com.auramail.app.data.MeetingAttendee(it) }
+            }
+        }.distinctBy { it.email.lowercase() }
+
+    private fun meetingResponse(body: String): String {
+        val json = runCatching { AppJson.parseToJsonElement(body) as kotlinx.serialization.json.JsonObject }.getOrNull()
+        fun str(key: String) = (json?.get(key) as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty()
+        val raw = (json?.get("attendees") as? kotlinx.serialization.json.JsonArray).orEmpty().map { (it as kotlinx.serialization.json.JsonPrimitive).content }
+        val minutes = (json?.get("durationMinutes") as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull() ?: 30
+        val start = runCatching { java.time.Instant.parse(str("start")).toEpochMilli() }.getOrDefault(now)
+        return AppJson.encodeToString(
+            com.auramail.app.data.MeetingResponse(
+                com.auramail.app.data.Meeting(
+                    "mt-new", str("accountId"), "uid-new", str("title"), start, start + minutes * 60_000L,
+                    attendees = splitAttendees(raw), organizer = Address("Jaineel Patel", "jaineel@gmail.com"),
+                    createdAt = now, updatedAt = now,
+                ),
+                outboxId = "o9", sendAt = now,
+            ),
+        )
+    }
+
+    /** Routes that only answer non-GET requests (a POST to a path the GET map also serves). */
+    private val postRoutes: Map<String, (String) -> String> = mapOf(
+        "/api/accounts/oauth/start" to { _ -> "{\"url\":\"https://login.example.com/consent?state=fake\"}" },
+        "/api/calendar/meetings" to ::meetingResponse,
+    )
+
     fun respond(req: Request): Pair<Int, String>? {
         val path = req.url.encodedPath
+        if (req.method != "GET") {
+            val body = bodyOf(req)
+            sent[path] = body
+            postRoutes[path]?.let { return 200 to it(body) }
+            // POST /api/accounts/{id}/reconnect → the consent URL for that mailbox.
+            if (path.endsWith("/reconnect")) return 200 to "{\"url\":\"https://login.example.com/consent?state=fake\",\"email\":\"jaineel@gmail.com\"}"
+            if (path.startsWith("/api/calendar/meetings/") && path.endsWith("/cancel")) {
+                val id = path.removePrefix("/api/calendar/meetings/").removeSuffix("/cancel")
+                val m = meetings.firstOrNull { it.id == id } ?: meetings[0]
+                return 200 to AppJson.encodeToString(com.auramail.app.data.MeetingResponse(m.copy(status = "cancelled", sequence = m.sequence + 1), outboxId = "o10"))
+            }
+        }
         if (path.startsWith("/api/threads/")) return 200 to thread(path.substringAfterLast('/'))
         routes[path]?.let { return 200 to it() }
         if (req.method != "GET") return 200 to "{\"ok\":true}"

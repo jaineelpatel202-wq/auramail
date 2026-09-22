@@ -76,6 +76,7 @@ fun AccountDetailScreen(vm: MainViewModel, accountId: String) {
     val account = vm.account(accountId)
     var tab by rememberSaveable { mutableStateOf("general") }
     val statuses = rememberLoaded { vm.api.statuses() }
+    val signIn = rememberMailboxSignIn(vm)
     if (account == null) {
         SettingsPage(vm, SettingsId.Accounts, title = "Account", description = null) {
             GlassCard { EmptyState(Icons.Outlined.Info, "This account was removed", message = "Go back to see your linked accounts.") }
@@ -105,6 +106,7 @@ fun AccountDetailScreen(vm: MainViewModel, accountId: String) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         AuraBadge(PROVIDER_NAMES[account.provider] ?: account.provider.ifBlank { "IMAP" })
                         AccountStatusPill(status, account.syncEnabled)
+                        if (account.needsReconnect) NeedsReconnectBadge()
                     }
                 }
             }
@@ -113,6 +115,8 @@ fun AccountDetailScreen(vm: MainViewModel, accountId: String) {
                 Text(view.detail, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp), style = MaterialTheme.typography.bodySmall, color = Aura.colors.danger)
             }
         }
+        // A mailbox signed in with Google/Microsoft has no password to manage — say so, and keep Reconnect in reach.
+        if (account.oauthProvider != null) OAuthAccountPanel(signIn, account)
         SegmentedControl(listOf("general" to "General", "servers" to "Servers", "folders" to "Folders (${folders.size})"), tab, { tab = it })
         when (tab) {
             "general" -> GeneralTab(vm, account, ::update)
@@ -220,8 +224,50 @@ private fun endpointJson(d: EndpointDraft): JsonObject = buildJsonObject {
     if (d.password.isNotEmpty()) put("password", d.password)
 }
 
+/** Servers for an OAuth mailbox: read-only, because the provider — not the user — decides them and there is no password. */
+@Composable
+private fun OAuthServersTab(vm: MainViewModel, account: Account) {
+    val c = Aura.colors
+    var testing by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<ConnectionTestResult?>(null) }
+    var testError by remember { mutableStateOf<String?>(null) }
+    GlassGroup {
+        listOf(
+            "Incoming mail (IMAP)" to account.imap,
+            "Outgoing mail (SMTP)" to account.smtp,
+        ).forEachIndexed { i, (title, endpoint) ->
+            if (i > 0) Hairline()
+            SettingRow(
+                title,
+                subtitle = "${endpoint.host}:${endpoint.port} · ${if (endpoint.secure) "SSL/TLS" else "STARTTLS"} · ${endpoint.user}",
+            )
+        }
+    }
+    Text(
+        "These are set by ${account.oauthLabel} when you sign in, and AuraMail connects with an access token instead of a password.",
+        Modifier.padding(horizontal = 6.dp), style = MaterialTheme.typography.bodySmall, color = c.text2,
+    )
+    if (testing || result != null || testError != null) ConnectionChecks(testing, result, testError, account.imap.host, account.smtp.host)
+    AuraButton("Test connection", {
+        testing = true; result = null; testError = null
+        vm.launch {
+            try {
+                result = vm.api.testConnection(buildJsonObject { put("accountId", account.id) })
+            } catch (e: Exception) {
+                testError = e.message ?: "Test failed"
+            } finally {
+                testing = false
+            }
+        }
+    }, Modifier.fillMaxWidth(), kind = ButtonKind.Secondary, icon = Icons.Outlined.Cable, loading = testing)
+}
+
 @Composable
 private fun ServersTab(vm: MainViewModel, account: Account, update: suspend (JsonObject) -> Account) {
+    if (account.oauthProvider != null) {
+        OAuthServersTab(vm, account)
+        return
+    }
     var imap by remember(account.imap) { mutableStateOf(EndpointDraft.of(account.imap)) }
     var smtp by remember(account.smtp) { mutableStateOf(EndpointDraft.of(account.smtp)) }
     var saving by remember { mutableStateOf(false) }

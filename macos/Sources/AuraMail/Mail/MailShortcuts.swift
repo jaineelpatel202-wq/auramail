@@ -32,7 +32,7 @@ struct MailShortcuts: NSViewRepresentable {
 
         func handle(_ e: NSEvent) -> Bool {
             let model = parent.model
-            guard model.area == .mail, !model.locked, model.compose == nil else { return false }
+            guard model.area == .mail, !model.locked, model.compose == nil, model.meeting == nil else { return false }
             let mods = e.modifierFlags.intersection([.command, .option, .control])
             guard mods.isEmpty else { return false }
             if let r = e.window?.firstResponder as? NSTextView, r.isEditable { return false }   // typing in a field

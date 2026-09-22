@@ -8,6 +8,10 @@ struct RecipientField: View {
     let label: String
     @Binding var tokens: [Address]
     var trailing: AnyView? = nil
+    /// Width of the leading label column (wider labels, e.g. "Attendees", need more room).
+    var labelWidth: CGFloat = 58
+    /// The composer separates its header rows with a hairline; sheets that draw their own box turn it off.
+    var underline = true
     @State private var text = ""
     @State private var hits: [ContactHit] = []
     @State private var highlight = 0
@@ -17,7 +21,7 @@ struct RecipientField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(label).auraFont(13).foregroundStyle(.ink2).frame(width: 58, alignment: .leading)
+                Text(label).auraFont(13).foregroundStyle(.ink2).frame(width: labelWidth, alignment: .leading)
                 FlowLayout(spacing: 6) {
                     ForEach(Array(tokens.enumerated()), id: \.offset) { i, a in token(a, i) }
                     TextField(tokens.isEmpty ? "Name or email" : "", text: $text)
@@ -26,7 +30,7 @@ struct RecipientField: View {
                         .focused($focused)
                         .onSubmit { commit(pick: true) }
                         .onChange(of: text) { _, v in
-                            if v.contains(",") || v.contains(";") { commit(pick: false); return }
+                            if v.contains(",") || v.contains(";") || v.contains("\n") { commit(pick: false); return }
                             search(v)
                         }
                         .onKeyPress(.downArrow) { if hits.isEmpty { return .ignored }; highlight = min(hits.count - 1, highlight + 1); return .handled }
@@ -64,9 +68,9 @@ struct RecipientField: View {
                 .padding(4)
                 .background(Color.glassStrong, in: RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.hairline))
-                .padding(.leading, 68).padding(.bottom, 8)
+                .padding(.leading, labelWidth + 10).padding(.bottom, 8)
             }
-            Rectangle().fill(Color.hairline).frame(height: 1)
+            if underline { Rectangle().fill(Color.hairline).frame(height: 1) }
         }
         .onChange(of: focused) { _, f in if !f { commit(pick: false); hits = [] } }
     }

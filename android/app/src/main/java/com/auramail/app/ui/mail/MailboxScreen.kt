@@ -46,6 +46,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Attachment
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FilterList
@@ -149,7 +150,15 @@ fun MailboxScreen(vm: MainViewModel) {
         if (vm.selecting) {
             BulkBar(vm, box, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp))
         } else {
-            ComposeFab(Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(20.dp)) { vm.navigate(Route.Compose(ComposeDraft())) }
+            Column(
+                Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(20.dp),
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                // "New meeting" sits next to Compose: both start something you send from a mailbox.
+                GlassIconButton(Icons.Outlined.CalendarMonth, "New meeting", { vm.navigate(Route.NewMeeting()) }, size = 48.dp)
+                ComposeFab { vm.navigate(Route.Compose(ComposeDraft())) }
+            }
         }
     }
 }

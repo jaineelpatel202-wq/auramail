@@ -124,6 +124,9 @@ struct AccountCard: View {
                             HStack(spacing: 8) {
                                 Text(account.title).auraFont(14, .semibold).foregroundStyle(.ink).lineLimit(1)
                                 Pill(text: providerNames[account.provider ?? "custom"] ?? (account.provider ?? "IMAP"))
+                                if account.needsReconnect == true {
+                                    Pill(text: "Needs reconnect", tone: .warning, symbol: "exclamationmark.triangle.fill")
+                                }
                             }
                             (Text(account.email).foregroundStyle(Color.ink2) + Text("  ·  \(lastSyncText(status?.sync.lastSyncAt ?? account.lastSyncAt))").foregroundStyle(Color.ink3))
                                 .auraFont(12.5).lineLimit(1)
@@ -135,6 +138,7 @@ struct AccountCard: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                if account.needsReconnect == true { MailboxReconnectButton(account: account) }
                 if hover || expanded {
                     HStack(spacing: 0) {
                         IconButton(symbol: "arrow.up", help: "Move up", size: 24) { move(-1) }.disabled(index == 0).opacity(index == 0 ? 0.35 : 1)
@@ -321,8 +325,52 @@ private struct ServersTab: View {
     @State private var testError: String?
 
     var body: some View {
-        let dirty = imap.differs(account.imap) || smtp.differs(account.smtp)
+        if let name = account.oauthName { oauthPanel(name) } else { passwordForm }
+    }
+
+    /// A mailbox signed in with Google/Microsoft: nothing to edit, only sign in again (web AccountCard OAuth panel).
+    private func oauthPanel(_ name: String) -> some View {
         VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .top, spacing: 14) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Signed in with \(name)").auraFont(13.5, .semibold).foregroundStyle(.ink)
+                    Text(account.needsReconnect == true
+                         ? "\(name) ended this session. Sign in again to resume syncing and sending."
+                         : "AuraMail holds an access token for \(account.email) — there is no password to manage.")
+                        .auraFont(12.5).foregroundStyle(.ink2).fixedSize(horizontal: false, vertical: true)
+                    Text("IMAP \(endpointText(account.imap)) · SMTP \(endpointText(account.smtp))")
+                        .auraFont(11.5, design: .monospaced).foregroundStyle(.ink3).textSelection(.enabled)
+                }
+                Spacer(minLength: 8)
+                MailboxReconnectButton(account: account, size: .regular)
+            }
+            .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.washActive, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            if testing || result != nil || testError != nil {
+                ConnectionChecks(running: testing, result: result, error: testError, hosts: (account.imap?.host, account.smtp?.host))
+            }
+            HStack {
+                AsyncButton(title: "Test connection", symbol: "bolt.horizontal", size: .small, busy: testing) { await test() }
+                Spacer()
+            }
+        }
+        .padding(16)
+    }
+
+    private func endpointText(_ e: ServerEndpoint?) -> String {
+        guard let e, !e.host.isEmpty else { return "not set" }
+        return "\(e.host):\(e.port)"
+    }
+
+    private func test() async {
+        testing = true; result = nil; testError = nil
+        defer { testing = false }
+        do { result = try await model.api.testConnection(["accountId": account.id]) } catch { testError = error.localizedDescription }
+    }
+
+    private var passwordForm: some View {
+        let dirty = imap.differs(account.imap) || smtp.differs(account.smtp)
+        return VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .top, spacing: 22) {
                 EndpointFields(kind: "imap", value: $imap, passwordPlaceholder: imap.redirected(account.imap) ? "Required to change these settings" : "Unchanged — type to replace")
                 EndpointFields(kind: "smtp", value: $smtp, passwordPlaceholder: smtp.redirected(account.smtp) ? "Required to change these settings" : "Unchanged — type to replace")

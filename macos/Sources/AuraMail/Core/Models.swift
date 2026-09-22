@@ -166,12 +166,26 @@ struct Account: Codable, Identifiable, Hashable {
     var syncDays: Int?
     var sortOrder: Int?
     var saveCopyToSent: String?
+    /// Set when the mailbox is signed in with Google/Microsoft rather than a password ("google" | "microsoft").
+    var oauthProvider: String?
+    /// When the mailbox was last signed in, epoch ms. Refreshed on every link and relink.
+    var oauthConnectedAt: Double?
+    /// The OAuth grant expired or was revoked — offer a Reconnect button.
+    var needsReconnect: Bool?
     var imap: ServerEndpoint?
     var smtp: ServerEndpoint?
     var createdAt: Double?
     var lastSyncAt: Double?
     var title: String { displayName.isEmpty ? email : displayName }
     var label: String { displayName.isEmpty ? email : "\(displayName) — \(email)" }
+    /// "Google" / "Microsoft" when this mailbox signs in with OAuth.
+    var oauthName: String? {
+        switch oauthProvider {
+        case "google": return "Google"
+        case "microsoft": return "Microsoft"
+        default: return nil
+        }
+    }
 }
 
 struct ProviderPreset: Codable, Identifiable, Hashable {

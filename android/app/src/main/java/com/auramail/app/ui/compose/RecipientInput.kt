@@ -52,7 +52,7 @@ import kotlinx.coroutines.delay
 
 /** One recipient line (To / Cc / Bcc): committed chips plus the text being typed. */
 @Stable
-class RecipientState(initial: List<Address>) {
+class RecipientState(initial: List<Address>, private val splitSpaces: Boolean = false) {
     val list = mutableStateListOf<Address>().apply { addAll(initial) }
     var input by mutableStateOf("")
     var invalid by mutableStateOf<String?>(null)
@@ -60,7 +60,7 @@ class RecipientState(initial: List<Address>) {
     /** Turns typed text into chips. Returns false (and keeps the text) when something isn't an address. */
     fun commit(): Boolean {
         if (input.isBlank()) return true
-        val (ok, bad) = parseAddresses(input)
+        val (ok, bad) = parseAddresses(input, splitSpaces)
         ok.forEach { a -> if (list.none { it.address.equals(a.address, true) }) list.add(a) }
         input = bad.joinToString(", ")
         invalid = bad.firstOrNull()

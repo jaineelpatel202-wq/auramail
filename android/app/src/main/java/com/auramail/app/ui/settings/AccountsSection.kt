@@ -48,6 +48,7 @@ fun AccountsSection(vm: MainViewModel) {
     val fresh = rememberLoaded { vm.api.accounts().also { vm.setAccountsLocal(it) } }
     val statuses = rememberLoaded { vm.api.statuses() }
     val list = vm.accounts
+    val signIn = rememberMailboxSignIn(vm)
 
     fun toggleSync(a: Account, v: Boolean) {
         vm.setAccountsLocal(list.map { if (it.id == a.id) it.copy(syncEnabled = v) else it })
@@ -103,8 +104,11 @@ fun AccountsSection(vm: MainViewModel) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(a.title, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 AuraBadge(PROVIDER_NAMES[a.provider] ?: a.provider.ifBlank { "IMAP" })
+                                if (a.needsReconnect) NeedsReconnectBadge()
                             }
                             Text("${a.email} · ${lastSyncText(st?.sync?.lastSyncAt ?: a.lastSyncAt)}", style = MaterialTheme.typography.bodySmall, color = c.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            // An OAuth mailbox has no password: say how it is signed in so the missing password fields make sense.
+                            a.oauthLabel?.let { Text("Signed in with $it", style = MaterialTheme.typography.bodySmall, color = c.text2, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         }
                         AuraSwitch(a.syncEnabled, { toggleSync(a, it) })
                     }
@@ -113,6 +117,12 @@ fun AccountsSection(vm: MainViewModel) {
                         Spacer(Modifier.weight(1f))
                         PlainIconButton(Icons.Outlined.KeyboardArrowUp, "Move up", { move(a, -1) }, size = 34.dp, enabled = i > 0)
                         PlainIconButton(Icons.Outlined.KeyboardArrowDown, "Move down", { move(a, 1) }, size = 34.dp, enabled = i < list.lastIndex)
+                    }
+                    // An expired or revoked Google/Microsoft grant stops sync and sending: make fixing it one tap away.
+                    if (a.needsReconnect && a.oauthProvider != null) {
+                        Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 14.dp)) {
+                            ReconnectButton(signIn, a, Modifier.fillMaxWidth(), small = true)
+                        }
                     }
                 }
             }
