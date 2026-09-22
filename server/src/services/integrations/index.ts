@@ -9,6 +9,7 @@ export {
   buildConsentUrl,
   verifyState,
   stateIntent,
+  stateOwner,
   completeAuthorization,
   exchangeMailboxCode,
   refreshMailboxToken,

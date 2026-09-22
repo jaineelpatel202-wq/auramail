@@ -114,8 +114,35 @@ export function stateIntent(state: string): OAuthIntent {
   }
 }
 
+/**
+ * The user a state belongs to, after checking its signature, expiry and provider — without consuming it.
+ * The callback uses this when the browser that finishes the sign-in has no AuraMail session of its own: the native
+ * apps open the provider in the system browser, which the user may never have logged into. The state is unguessable
+ * (HMAC over the master key), short-lived and single-use, which is exactly what it exists to prove.
+ */
+export function stateOwner(state: string, provider: OAuthProvider): string {
+  const payload = parseState(state, provider);
+  return payload.u;
+}
+
 /** Verify signature, expiry, provider, owner and single use. Returns the PKCE verifier bound to this state. */
 export function verifyState(state: string, userId: string, provider: OAuthProvider, intent: OAuthIntent = 'integration'): string {
+  const { payload, body } = parseStateFull(state, provider);
+  if ((payload.k ?? 'integration') !== intent) throw new HttpError(400, 'OAuth state does not match this sign-in');
+  if (payload.u !== userId) throw new HttpError(403, 'This authorization was started by a different AuraMail user');
+  const ts = Date.now();
+  for (const [n, exp] of usedNonces) if (exp < ts) usedNonces.delete(n);
+  if (usedNonces.has(payload.n)) throw new HttpError(400, 'This authorization response was already used');
+  usedNonces.set(payload.n, payload.e);
+  return b64url(hmac(`pkce|${body}`));
+}
+
+function parseState(state: string, provider: OAuthProvider): StatePayload {
+  return parseStateFull(state, provider).payload;
+}
+
+/** Signature, expiry and provider checks shared by verifyState and stateOwner. */
+function parseStateFull(state: string, provider: OAuthProvider): { payload: StatePayload; body: string } {
   const [body, sig] = state.split('.');
   if (!body || !sig) throw new HttpError(400, 'Invalid OAuth state');
   const expected = hmac(`state|${body}`);
@@ -127,15 +154,10 @@ export function verifyState(state: string, userId: string, provider: OAuthProvid
   } catch {
     throw new HttpError(400, 'Invalid OAuth state');
   }
-  const ts = Date.now();
   if (payload.p !== provider) throw new HttpError(400, 'OAuth state does not match this provider');
-  if ((payload.k ?? 'integration') !== intent) throw new HttpError(400, 'OAuth state does not match this sign-in');
-  if (typeof payload.e !== 'number' || payload.e < ts) throw new HttpError(400, 'The sign-in link expired. Please try connecting again.');
-  if (payload.u !== userId) throw new HttpError(403, 'This authorization was started by a different AuraMail user');
-  for (const [n, exp] of usedNonces) if (exp < ts) usedNonces.delete(n);
-  if (usedNonces.has(payload.n)) throw new HttpError(400, 'This authorization response was already used');
-  usedNonces.set(payload.n, payload.e);
-  return b64url(hmac(`pkce|${body}`));
+  if (typeof payload.e !== 'number' || payload.e < Date.now()) throw new HttpError(400, 'The sign-in link expired. Please try connecting again.');
+  if (typeof payload.u !== 'string' || !payload.u) throw new HttpError(400, 'Invalid OAuth state');
+  return { payload, body };
 }
 
 export function buildConsentUrl(userId: string, provider: OAuthProvider, intent: OAuthIntent = 'integration'): string {

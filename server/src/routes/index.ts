@@ -23,7 +23,7 @@ import { usersRouter } from './users';
 import { dashboardRouter } from './dashboard';
 import { notificationsRouter } from './notifications';
 import { pushRouter } from './push';
-import { integrationsRouter } from './integrations';
+import { integrationsRouter, oauthCallbackRouter } from './integrations';
 import { calendarRouter } from './calendar';
 import { cloudRouter } from './cloud';
 import { dataRouter } from './data';
@@ -56,6 +56,8 @@ api.use('/users', requireAuth, usersRouter);
 api.use('/dashboard', requireAuth, dashboardRouter);
 api.use('/notifications', requireAuth, notificationsRouter);
 api.use('/push', requireAuth, pushRouter);
+// Callbacks authenticate with the signed OAuth state, so they work in a browser without an AuraMail session
+api.use('/integrations', oauthCallbackRouter);
 api.use('/integrations', requireAuth, integrationsRouter);
 api.use('/calendar', requireAuth, calendarRouter);
 api.use('/cloud', requireAuth, cloudRouter);

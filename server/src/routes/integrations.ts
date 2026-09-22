@@ -7,6 +7,7 @@ import {
   completeAuthorization,
   exchangeMailboxCode,
   stateIntent,
+  stateOwner,
   scopesFor,
   connectDropbox,
   deleteOAuthClientConfig,
@@ -24,6 +25,13 @@ import { linkOAuthMailbox } from '../services/accounts';
 
 /** OWNER: Agent D (platform). Google / Microsoft OAuth, Dropbox token, integration state. */
 export const integrationsRouter = Router();
+
+/**
+ * OAuth callbacks, mounted WITHOUT requireAuth: the provider redirects whichever browser the user signed in with,
+ * and the native apps use the system browser, which may never have logged into AuraMail. The signed, single-use,
+ * short-lived state identifies the user instead (see stateOwner).
+ */
+export const oauthCallbackRouter = Router();
 
 integrationsRouter.get(
   '/',
@@ -117,17 +125,19 @@ for (const provider of ['google', 'microsoft'] as const) {
     }),
   );
 
-  integrationsRouter.get(
+  oauthCallbackRouter.get(
     `/${provider}/callback`,
     route(async (req, res) => {
       const q = req.query as Record<string, unknown>;
       const str = (v: unknown) => (typeof v === 'string' ? v : '');
+      /** The signed-in user, or — when this browser has no session — the owner the state was issued to. */
+      const owner = (state: string) => req.user?.id ?? stateOwner(state, provider);
       try {
         if (str(q.error)) {
           const reason = str(q.error) === 'access_denied' ? 'Access was not granted' : str(q.error_description) || str(q.error);
           const mailbox = str(q.state) ? stateIntent(str(q.state)) === 'mailbox' : false;
           // Still validate state so a forged request can't make us show arbitrary text for another flow.
-          if (str(q.state)) verifyState(str(q.state), uid(req), provider, mailbox ? 'mailbox' : 'integration');
+          if (str(q.state)) verifyState(str(q.state), owner(str(q.state)), provider, mailbox ? 'mailbox' : 'integration');
           return mailbox ? finishMailbox(res, provider, { error: reason }) : finish(res, provider, reason);
         }
         const code = str(q.code);
@@ -135,7 +145,7 @@ for (const provider of ['google', 'microsoft'] as const) {
         if (!code || !state) throw new HttpError(400, 'Missing authorization code');
         // A mailbox sign-in uses the same redirect URI; the signed state says which flow this is.
         if (stateIntent(state) === 'mailbox') {
-          const userId = uid(req);
+          const userId = owner(state);
           const verifier = verifyState(state, userId, provider, 'mailbox');
           try {
             const grant = await exchangeMailboxCode(provider, code, verifier);
@@ -156,8 +166,9 @@ for (const provider of ['google', 'microsoft'] as const) {
             return finishMailbox(res, provider, { error: err instanceof HttpError ? err.message : 'Sign-in failed' });
           }
         }
-        const verifier = verifyState(state, uid(req), provider);
-        await completeAuthorization(uid(req), provider, code, verifier);
+        const userId = owner(state);
+        const verifier = verifyState(state, userId, provider);
+        await completeAuthorization(userId, provider, code, verifier);
         finish(res, provider);
       } catch (err) {
         const message = err instanceof HttpError ? err.message : 'Connection failed';
