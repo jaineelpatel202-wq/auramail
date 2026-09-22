@@ -1,9 +1,11 @@
 import { NavLink } from 'react-router';
 import { motion } from 'motion/react';
-import { Activity, BookUser, LayoutDashboard, Mail, PenSquare, Sparkles } from 'lucide-react';
+import { useState } from 'react';
+import { Activity, BookUser, CalendarPlus, LayoutDashboard, Mail, PenSquare, Sparkles } from 'lucide-react';
 import { useComposer } from '@/lib/stores';
 import { useRealtimeConnected } from '@/lib/realtime';
 import { cn } from '@/lib/utils';
+import { MeetingDialog } from '@/features/meetings/MeetingDialog';
 
 const NAV = [
   { to: '/mail', label: 'Mail', icon: Mail },
@@ -16,6 +18,7 @@ const NAV = [
 export function NavRail() {
   const openComposer = useComposer((s) => s.openComposer);
   const live = useRealtimeConnected();
+  const [meetingOpen, setMeetingOpen] = useState(false);
   return (
     <nav className="glass relative z-10 flex w-[76px] shrink-0 flex-col items-center gap-2 rounded-[var(--radius-xl)] py-4" aria-label="Primary">
       <img src="/icon.svg" alt="AuraMail" className="mb-2 size-10 drop-shadow-[0_6px_14px_rgba(10,132,255,0.35)]" />
@@ -28,6 +31,16 @@ export function NavRail() {
       >
         <PenSquare className="size-5" />
       </button>
+      <button
+        type="button"
+        onClick={() => setMeetingOpen(true)}
+        className="mb-3 flex size-11 items-center justify-center rounded-2xl bg-fill-active text-fg transition-[transform,background] hover:scale-105 hover:bg-fill-hover active:scale-95"
+        title="New meeting"
+        aria-label="New meeting"
+      >
+        <CalendarPlus className="size-5" />
+      </button>
+      <MeetingDialog open={meetingOpen} onClose={() => setMeetingOpen(false)} />
       {NAV.map(({ to, label, icon: Icon }) => (
         <NavLink key={to} to={to} className="group relative flex w-full flex-col items-center gap-1 px-2" title={label}>
           {({ isActive }) => (

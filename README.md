@@ -29,6 +29,13 @@ A self-hosted, multi-user, **AI-assisted unified inbox** for any IMAP/SMTP mailb
 - **AuraAI**, the assistant's private memory: matches your past emails by meaning (EmbeddingGemma), remembers notes you give it, and learns from the AI drafts you edit and send — then reuses those lessons even when no model is loaded.
 - Built-in engine works out of the box; you can also connect **Ollama** or any local OpenAI-compatible server (LM Studio). Responses are cached (encrypted) to save tokens and time.
 
+**Meetings**
+- Create a meeting from AuraMail and **invite people by email** — paste a whole list of addresses (commas, semicolons,
+  new lines or `Name <a@b.com>`) and everyone gets a real calendar invitation with Accept / Decline.
+- Works with any mailbox, including **NHSmail**: the invitation is an iCalendar `REQUEST` sent over SMTP, so no
+  calendar API is needed. Cancelling emails a `CANCEL` that removes it from their calendars.
+- Optionally also added to the Google/Microsoft calendar connected under Settings → Calendar & cloud.
+
 **Dashboard & status**
 - Weekly overview across all accounts: received/sent trends, **emails received per sender**, sender × day heatmap, accounts, categories, domains — all filterable.
 - Live **status page** for every account's IMAP and SMTP connection (state, latency, errors, sync progress).

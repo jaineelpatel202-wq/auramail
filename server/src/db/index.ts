@@ -387,6 +387,21 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (user_id, item_key)
   ) WITHOUT ROWID;
   `,
+  /* v5 — meetings organised from AuraMail (invitations sent by email as iCalendar REQUEST) */ `
+  CREATE TABLE meetings (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    uid TEXT NOT NULL,                        -- iCalendar UID, stable across updates/cancellation
+    sequence INTEGER NOT NULL DEFAULT 0,
+    starts_at INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'confirmed', -- 'confirmed' | 'cancelled'
+    data_enc TEXT NOT NULL,                   -- title, times, location, description, attendees
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX idx_meetings_user ON meetings(user_id, starts_at DESC);
+  `,
 ];
 
 export function migrate() {

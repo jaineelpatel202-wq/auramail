@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { parse, route } from '../lib/http';
 import { uid } from '../auth/sessions';
 import { buildIcs, createCalendarEvent, icsFilename } from '../services/integrations';
+import { cancelMeeting, createMeeting, getMeeting, listMeetings } from '../services/calendar/meetings';
 
 /** OWNER: Agent D (platform). Add events to Google / Outlook calendars, or download an .ics file. */
 export const calendarRouter = Router();
@@ -45,5 +46,58 @@ calendarRouter.post(
       'Cache-Control': 'no-store',
     });
     res.send(ics);
+  }),
+);
+
+/* ───────────── Meetings: invite people by email (iCalendar REQUEST) ───────────── */
+
+const attendeeSchema = z.union([
+  z.string().max(2000),
+  z.object({ email: z.string().max(320), name: z.string().max(200).optional(), optional: z.boolean().optional() }),
+]);
+
+calendarRouter.post(
+  '/meetings',
+  route(async (req, res) => {
+    const body = parse(
+      z.object({
+        accountId: z.string().min(1).max(64),
+        title: z.string().min(1).max(500),
+        start: z.string().min(1).max(64),
+        end: z.string().max(64).optional(),
+        durationMinutes: z.number().int().min(5).max(24 * 60).optional(),
+        allDay: z.boolean().optional(),
+        location: z.string().max(2000).optional(),
+        description: z.string().max(20_000).optional(),
+        /** typed, pasted ("a@b.com, c@d.com") or picked from contacts */
+        attendees: z.array(attendeeSchema).min(1).max(200),
+        addToMyCalendar: z.boolean().optional(),
+      }),
+      req.body,
+    );
+    res.json(await createMeeting(uid(req), body));
+  }),
+);
+
+calendarRouter.get(
+  '/meetings',
+  route((req, res) => {
+    const { limit } = parse(z.object({ limit: z.coerce.number().int().min(1).max(200).optional() }), req.query);
+    res.json(listMeetings(uid(req), limit));
+  }),
+);
+
+calendarRouter.get(
+  '/meetings/:id',
+  route((req, res) => {
+    res.json(getMeeting(uid(req), String(req.params.id)));
+  }),
+);
+
+/** Cancel and tell the attendees (their calendars remove it). */
+calendarRouter.post(
+  '/meetings/:id/cancel',
+  route(async (req, res) => {
+    res.json(await cancelMeeting(uid(req), String(req.params.id)));
   }),
 );

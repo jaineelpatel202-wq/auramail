@@ -171,25 +171,53 @@ export function foldIcsLine(line: string): string {
   return out.join('\r\n');
 }
 
-export function buildIcs(event: CalendarEventDraft, now = new Date()): string {
+export interface IcsInviteOptions {
+  /** PUBLISH = "here's an event"; REQUEST = a real invitation; CANCEL = calling it off */
+  method?: 'PUBLISH' | 'REQUEST' | 'CANCEL';
+  /** stable across updates and cancellations of the same meeting */
+  uid?: string;
+  /** bumped on every update so clients accept the newer copy */
+  sequence?: number;
+  organizer?: { name?: string; email: string };
+  attendees?: { name?: string; email: string; optional?: boolean }[];
+}
+
+/** ORGANIZER / ATTENDEE property, e.g. `ATTENDEE;CN="Dr Patel";ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:a@nhs.net` */
+function personLine(kind: 'ORGANIZER' | 'ATTENDEE', p: { name?: string; email: string; optional?: boolean }, method: string): string {
+  const params: string[] = [];
+  // CN is a quoted string: double quotes, control characters and the param separators can't appear inside it
+  const name = p.name?.replace(/["\\;:,\r\n]+/g, ' ').trim();
+  if (name) params.push(`CN="${name}"`);
+  if (kind === 'ATTENDEE') {
+    params.push(`ROLE=${p.optional ? 'OPT-PARTICIPANT' : 'REQ-PARTICIPANT'}`);
+    if (method === 'REQUEST') params.push('PARTSTAT=NEEDS-ACTION', 'RSVP=TRUE');
+  }
+  return `${kind}${params.length ? `;${params.join(';')}` : ''}:mailto:${p.email}`;
+}
+
+export function buildIcs(event: CalendarEventDraft, now = new Date(), invite: IcsInviteOptions = {}): string {
   const t = resolveTimes(event);
-  const uid = `${crypto.randomUUID()}@auramail.local`;
+  const method = invite.method ?? 'PUBLISH';
+  const uid = invite.uid ?? `${crypto.randomUUID()}@auramail.local`;
   const lines = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
-    'PRODID:-//AuraMail//AuraMail Calendar Export//EN',
+    'PRODID:-//AuraMail//AuraMail Calendar//EN',
     'CALSCALE:GREGORIAN',
-    'METHOD:PUBLISH',
+    `METHOD:${method}`,
     'BEGIN:VEVENT',
     `UID:${uid}`,
     `DTSTAMP:${utcStamp(now)}`,
+    `SEQUENCE:${invite.sequence ?? 0}`,
     t.allDay ? `DTSTART;VALUE=DATE:${compactDate(t.startDate)}` : `DTSTART:${utcStamp(t.start)}`,
     t.allDay ? `DTEND;VALUE=DATE:${compactDate(t.endDate)}` : `DTEND:${utcStamp(t.end)}`,
     `SUMMARY:${escapeIcsText(event.title || 'Event')}`,
   ];
   if (event.description) lines.push(`DESCRIPTION:${escapeIcsText(event.description)}`);
   if (event.location) lines.push(`LOCATION:${escapeIcsText(event.location)}`);
-  lines.push('STATUS:CONFIRMED', 'TRANSP:OPAQUE', 'END:VEVENT', 'END:VCALENDAR');
+  if (invite.organizer) lines.push(personLine('ORGANIZER', invite.organizer, method));
+  for (const a of invite.attendees ?? []) lines.push(personLine('ATTENDEE', a, method));
+  lines.push(method === 'CANCEL' ? 'STATUS:CANCELLED' : 'STATUS:CONFIRMED', 'TRANSP:OPAQUE', 'END:VEVENT', 'END:VCALENDAR');
   return lines.map(foldIcsLine).join('\r\n') + '\r\n';
 }
 

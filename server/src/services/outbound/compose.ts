@@ -107,6 +107,10 @@ export async function buildMessage(userId: string, account: AccountWithSecret, p
     html: html || undefined,
     text,
     attachments,
+    // A calendar invitation: the text/calendar part is what makes Outlook/Gmail show Accept/Decline
+    ...(req.invite
+      ? { icalEvent: { method: req.invite.method, filename: 'invite.ics', content: req.invite.ics } }
+      : {}),
     headers: payload.diverted
       ? { 'X-Mailer': 'AuraMail', 'X-AuraMail-Diverted': '1', 'Auto-Submitted': 'auto-generated' }
       : { 'X-Mailer': 'AuraMail' },

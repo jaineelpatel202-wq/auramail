@@ -407,6 +407,8 @@ export interface SendRequest {
   draftId?: ID | null;
   /** A draft stored on the mail server that this send supersedes ("Continue editing"); removed from Drafts after sending */
   replacesMessageId?: ID | null;
+  /** Meeting invitation carried by this message (iCalendar REQUEST/CANCEL) */
+  invite?: { ics: string; method: 'REQUEST' | 'CANCEL' };
 }
 
 export interface SendResponse {
@@ -784,6 +786,57 @@ export interface AskConversation {
   title: string;
   messages: { role: 'user' | 'assistant'; content: string; references?: AskReference[]; createdAt: Millis }[];
   updatedAt: Millis;
+}
+
+export interface MeetingAttendee {
+  email: string;
+  name?: string;
+  optional?: boolean;
+}
+
+export interface MeetingInput {
+  accountId: ID;
+  title: string;
+  /** ISO 8601 */
+  start: string;
+  /** ISO 8601; defaults to start + durationMinutes (or 30) */
+  end?: string;
+  durationMinutes?: number;
+  allDay?: boolean;
+  location?: string;
+  description?: string;
+  /** typed, pasted or picked — anything the address parser understands */
+  attendees: (MeetingAttendee | string)[];
+  /** also create it in the calendar connected under Settings → Calendar & cloud */
+  addToMyCalendar?: boolean;
+}
+
+export interface Meeting {
+  id: ID;
+  accountId: ID;
+  uid: string;
+  title: string;
+  start: Millis;
+  end: Millis;
+  allDay: boolean;
+  location?: string;
+  description?: string;
+  attendees: MeetingAttendee[];
+  organizer: Address;
+  status: 'confirmed' | 'cancelled';
+  sequence: number;
+  createdAt: Millis;
+  updatedAt: Millis;
+}
+
+export interface MeetingResponse {
+  meeting: Meeting;
+  /** the invitation email queued to the attendees */
+  outboxId?: ID;
+  sendAt?: Millis;
+  /** set when it was also added to a connected calendar */
+  calendarLink?: string;
+  calendarError?: string;
 }
 
 export interface CalendarEventDraft {
