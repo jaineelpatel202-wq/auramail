@@ -47,7 +47,9 @@ function toAccount(row: AccountRow, secret: AccountSecret): Account {
     color: row.color,
     provider: secret.provider,
     syncEnabled: !!row.sync_enabled,
-    ...(secret.oauth ? { oauthProvider: secret.oauth.provider, ...(secret.oauth.needsReconnect ? { needsReconnect: true } : {}) } : {}),
+    ...(secret.oauth
+      ? { oauthProvider: secret.oauth.provider, oauthConnectedAt: secret.oauth.connectedAt, ...(secret.oauth.needsReconnect ? { needsReconnect: true } : {}) }
+      : {}),
     syncDays: row.sync_days,
     sortOrder: row.sort_order,
     saveCopyToSent: secret.saveCopyToSent,
@@ -306,7 +308,7 @@ export function linkOAuthMailbox(
     const current = requireAccount(userId, existing.id);
     const previous = current.secret.oauth;
     // Google only returns a refresh token on the first consent — keep the old one when it doesn't send a new one
-    saveMailboxOAuth(userId, existing.id, { ...input.oauth, refreshToken: input.oauth.refreshToken ?? previous?.refreshToken });
+    saveMailboxOAuth(userId, existing.id, { ...input.oauth, connectedAt: Date.now(), refreshToken: input.oauth.refreshToken ?? previous?.refreshToken });
     return { account: getAccount(userId, existing.id)!, relinked: true };
   }
   const account = createAccount(userId, {

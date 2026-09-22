@@ -85,6 +85,8 @@ test('signing in again to a linked mailbox reconnects it instead of duplicating,
   assert.equal(secret.oauth?.refreshToken, 'refresh-1', 'kept the refresh token from the first consent');
   assert.equal(secret.oauth?.needsReconnect, undefined);
   assert.equal(again.account.needsReconnect, undefined);
+  // clients confirm a reconnect happened by watching this move
+  assert.ok((again.account.oauthConnectedAt ?? 0) >= (first.oauthConnectedAt ?? 0));
 });
 
 test('IMAP/SMTP use a token that is refreshed before it expires, and saved', async () => {

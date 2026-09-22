@@ -166,6 +166,8 @@ export interface Account {
   oauthProvider?: 'google' | 'microsoft';
   /** the OAuth grant expired or was revoked — offer a Reconnect button */
   needsReconnect?: boolean;
+  /** when the mailbox was last signed in: lets a client confirm that a reconnect actually happened */
+  oauthConnectedAt?: Millis;
   saveCopyToSent: SaveToSentMode;
   imap: ServerEndpoint;
   smtp: ServerEndpoint;
