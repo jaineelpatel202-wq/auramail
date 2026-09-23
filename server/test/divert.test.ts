@@ -59,7 +59,8 @@ test('the daily divert limit stops runaway forwarding', async () => {
   const sent = captureSends();
   const ctx = await makeUser();
   const insert = db.prepare("INSERT INTO diverts (id, user_id, account_id, status, data_enc, created_at) VALUES (?, ?, ?, 'sent', 'x', ?)");
-  for (let i = 0; i < DAILY_LIMIT; i++) insert.run(`d${i}-${ctx.userId}`, ctx.userId, ctx.accountId, Date.now());
+  // a second earlier, so the divert this test makes is unambiguously the newest row (ties made this flaky)
+  for (let i = 0; i < DAILY_LIMIT; i++) insert.run(`d${i}-${ctx.userId}`, ctx.userId, ctx.accountId, Date.now() - 1000);
   const mail = addMail(ctx, { subject: 'One too many', from: 'x@acme.com', date: T0 });
   await divertMessage(ctx.userId, mail.id, 'boss@example.com', { id: 'f1', name: 'Busy' });
   assert.equal(sent.length, 0);

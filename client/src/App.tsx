@@ -17,6 +17,7 @@ const DashboardPage = lazy(() => import('@/features/dashboard/DashboardPage').th
 const ContactsPage = lazy(() => import('@/features/contacts/ContactsPage').then((m) => ({ default: m.ContactsPage })));
 const AskPage = lazy(() => import('@/features/ask/AskPage').then((m) => ({ default: m.AskPage })));
 const StatusPage = lazy(() => import('@/features/status/StatusPage').then((m) => ({ default: m.StatusPage })));
+const CalendarPage = lazy(() => import('@/features/calendar/CalendarPage').then((m) => ({ default: m.CalendarPage })));
 
 function Page({ children }: { children: ReactNode }) {
   return (
@@ -75,6 +76,7 @@ function AuthGate() {
         <Route path="/dashboard" element={<Page><DashboardPage /></Page>} />
         <Route path="/contacts" element={<Page><ContactsPage /></Page>} />
         <Route path="/ask" element={<Page><AskPage /></Page>} />
+        <Route path="/calendar" element={<Page><CalendarPage /></Page>} />
         <Route path="/status" element={<Page><StatusPage /></Page>} />
       </Route>
       <Route path="*" element={<Navigate to="/mail" replace />} />

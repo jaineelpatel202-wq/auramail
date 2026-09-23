@@ -1,6 +1,11 @@
 /**
- * Calendar event detection — heuristic only (chrono-node + keyword scoring). Called for every new-mail batch by
- * notifications, so it must stay fast and never call an LLM.
+ * Calendar event detection.
+ *
+ * `detectEvent` is heuristic only (chrono-node + keyword scoring) because notifications run it over every new-mail
+ * batch: it must stay fast and never call a model. It deliberately errs towards silence — a date in an email is not
+ * an appointment, and a newsletter saying "sale ends Friday" is not something to put in a calendar. On top of that,
+ * `extractCalendarEventImpl` (the path the mail UI uses) asks the AI to confirm a genuine meeting or appointment
+ * before the suggestion is offered, whenever a model is available.
  */
 import * as chrono from 'chrono-node';
 import type { CalendarEventDraft } from '@shared/types';
@@ -8,6 +13,11 @@ import { getMessageRow, decodeMeta, normalizeSubject, type StoredBody } from '..
 import { tryDecryptJson } from '../../crypto/cipher';
 import { bodyText, capitalize, capText, splitSentences, stripGreetingAndSignoff, stripQuotedAndSignature } from './text';
 import { topSentences } from './engine/analyze';
+import { sha } from './context';
+import { isNoReplyAddress } from './text';
+import { cached } from './cache';
+import { resolveProvider, runAI } from './providers';
+import { parseJsonLoose, SYSTEM_BASE } from './prompts';
 
 const EVENT_WORDS = /\b(meet|meeting|call|chat|catch[- ]?up|sync|stand-?up|lunch|dinner|breakfast|coffee|drinks|appointment|interview|webinar|workshop|demo|kick-?off|review|presentation|conference|session|event|party|celebration|flight|departs?|departure|boarding|check-?in|reservation|booking|train|concert|class|training|onboarding|walk ?through|visit|deadline|due|expires?|renewal)\b/i;
 const DEADLINE_WORDS = /\b(due|deadline|expires?|no later than|payment|renewal|submit by|sign by)\b/i;
@@ -51,7 +61,13 @@ export interface EventSource {
   date: number;
   fromName?: string;
   messageId?: string;
+  /** newsletters, no-reply senders, promotions — their dates are almost never the reader's appointments */
+  automated?: boolean;
 }
+
+/** Phrases that mean somebody is actually being scheduled, rather than a date merely being mentioned. */
+const INVITATION_CUES =
+  /\b(invit\w+|you'?re invited|please join|join (us|me|the)|are you (free|available)|let'?s (meet|catch up|chat|sync)|shall we meet|booked? (a|an|your|the)\s*\w*|your (appointment|booking|reservation|interview)|appointment (with|at|on|for)|scheduled (for|on|at)|is confirmed for|confirming (our|your|the)|re-?scheduled|calendar invite|meeting (request|invitation)|see you (on|at)|this (meeting|call|appointment))\b/i;
 
 /** Pure detection over text (exported for tests / other callers). */
 export function detectEvent(src: EventSource, now = Date.now()): CalendarEventDraft | null {
@@ -94,8 +110,15 @@ export function detectEvent(src: EventSource, now = Date.now()): CalendarEventDr
   const best = candidates[0];
   const hasTime = best.r.start.isCertain('hour');
   const eventish = EVENT_WORDS.test(best.sentence) || EVENT_WORDS.test(subjectClean);
+  const invited = INVITATION_CUES.test(best.sentence) || INVITATION_CUES.test(subjectClean) || INVITATION_CUES.test(body.slice(0, 1200));
   if (best.score < 5 || (!hasTime && !DEADLINE_WORDS.test(best.sentence) && !eventish)) return null;
   if (!hasTime && !best.r.start.isCertain('day') && !best.r.start.isCertain('weekday')) return null;
+  // A date is not an appointment: ask for something that says a person is being scheduled…
+  if (!invited && !(eventish && hasTime)) return null;
+  // …and from bulk senders, insist on both a precise time and an explicit invitation.
+  if (src.automated && !(hasTime && invited)) return null;
+  // Something already over is a record, not a plan
+  if (best.r.start.date().getTime() < now - 24 * 3_600_000) return null;
 
   const start = best.r.start.date();
   const location = findLocation(best.sentence) ?? findLocation(body);
@@ -135,12 +158,47 @@ export async function extractCalendarEventImpl(userId: string, messageId: string
   const meta = decodeMeta(userId, row);
   const body = tryDecryptJson<StoredBody | null>(userId, row.body_enc, null);
   const text = body ? bodyText(body) : meta.snippet;
-  const event = detectEvent({ subject: meta.subject, text, date: row.date, fromName: meta.from.name || meta.from.address, messageId });
+  const automated = isNoReplyAddress(meta.from.address) || !!meta.headers['list-unsubscribe'] || !!meta.headers['list-id'] || row.category === 'promotions';
+  const event = detectEvent({ subject: meta.subject, text, date: row.date, fromName: meta.from.name || meta.from.address, messageId, automated });
+  const confirmed = event && (await confirmWithAI(userId, meta.subject, text, event)) ? event : null;
   if (body) {
     if (memo.size > 2000) memo.delete(memo.keys().next().value as string);
-    memo.set(key, event);
+    memo.set(key, confirmed);
   }
-  return event;
+  return confirmed;
+}
+
+/**
+ * Second opinion from the model: is this really an appointment the reader should put in their calendar? It keeps the
+ * suggestion off order confirmations, newsletters and "reply by Friday" chasers that keywords can't tell apart.
+ * With no model configured the heuristic stands alone, so nothing regresses when AI is switched off.
+ */
+async function confirmWithAI(userId: string, subject: string, text: string, event: CalendarEventDraft): Promise<boolean> {
+  try {
+    const resolved = await resolveProvider(userId);
+    if (!resolved.isLLM) return true;
+    const inputs = { subject, body: sha(capText(text, 2000)), start: event.start };
+    const { value } = await cached<{ ok: boolean }>(userId, 'event-check', resolved.provider.id, resolved.provider.model, inputs, async () => {
+      const r = await runAI(resolved, {
+        llm: async (p) => {
+          const raw = await p.generate({
+            system: `${SYSTEM_BASE} Decide whether an email invites the reader to a specific meeting or appointment they would put in their calendar. Marketing, newsletters, order and delivery updates, statements, and dates mentioned in passing are NOT appointments. Answer with JSON: {"appointment": true|false}.`,
+            prompt: `Subject: ${subject}\n\n"""\n${capText(text, 2000)}\n"""\n\nDetected time: ${event.start}. Is this an appointment or meeting for the reader?`,
+            maxTokens: 30,
+            temperature: 0,
+            json: true,
+          });
+          return { ok: parseJsonLoose<{ appointment?: boolean }>(raw)?.appointment !== false };
+        },
+        local: () => ({ ok: true }),
+      });
+      return { value: r.value, cacheable: r.cacheable };
+    });
+    return value.ok;
+  } catch (err) {
+    console.warn('[ai] event confirmation unavailable:', (err as Error).message);
+    return true;
+  }
 }
 
 export function forgetEvents(userId: string) {

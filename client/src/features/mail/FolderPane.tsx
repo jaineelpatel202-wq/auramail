@@ -77,6 +77,8 @@ interface ResolvedFavorite {
   count: number;
   strong: boolean;
   dot?: string;
+  /** which linked mailbox this is, shown beside the name so pinned "Inbox" rows are tellable apart */
+  account?: string;
 }
 
 function resolveFavorites(
@@ -106,6 +108,7 @@ function resolveFavorites(
         count: folderCount(folder),
         strong: folder.specialUse === 'inbox',
         dot: accounts.length > 1 ? account?.color : undefined,
+        ...(accounts.length > 1 && account ? { account: account.email } : {}),
       });
     } else {
       const label = labelsById.get(item.labelId);
@@ -243,6 +246,7 @@ export function FolderPane({ scope, accounts, folders, foldersLoading, collapsed
                       active={isRouteActive(fav.route, scope)}
                       icon={fav.icon}
                       label={fav.label}
+                      sublabel={fav.account}
                       title={fav.title}
                       count={fav.count}
                       strongCount={fav.strong}
@@ -470,6 +474,7 @@ function NavRow({
   active,
   icon,
   label,
+  sublabel,
   title,
   count = 0,
   strongCount,
@@ -493,6 +498,8 @@ function NavRow({
   expanded?: boolean;
   onToggle?: () => void;
   muted?: boolean;
+  /** Quiet second line of context, e.g. which mailbox a pinned folder belongs to */
+  sublabel?: string;
   /** Small colour dot (e.g. the account of a pinned folder) */
   dot?: string;
   /** "⋯" menu content; the button shows on hover, and always on touch screens */
@@ -503,7 +510,10 @@ function NavRow({
     <>
       {active && <motion.span layoutId="mail-folder-active" transition={springs.layout} className="absolute inset-0 rounded-[11px] bg-accent-soft" />}
       <span className={cn('relative flex size-[18px] shrink-0 items-center justify-center [&_svg]:size-[17px]', active ? 'text-accent-text' : muted ? 'text-fg-3' : 'text-fg-2')}>{icon}</span>
-      <span className={cn('relative min-w-0 flex-1 truncate text-[0.8125rem] leading-5', active ? 'font-semibold text-accent-text' : muted ? 'font-medium text-fg-2' : 'font-medium text-fg')}>{label}</span>
+      <span className="relative flex min-w-0 flex-1 items-baseline gap-1.5">
+        <span className={cn('truncate text-[0.8125rem] leading-5', active ? 'font-semibold text-accent-text' : muted ? 'font-medium text-fg-2' : 'font-medium text-fg')}>{label}</span>
+        {sublabel && <span className="max-w-[55%] shrink truncate text-[0.6875rem] leading-5 font-normal text-fg-3">{sublabel}</span>}
+      </span>
       {(count > 0 || dot) && (
         <span className={cn('relative flex items-center gap-1.5', menu && 'transition-opacity group-hover/nav:opacity-0')}>
           {dot && <span className="size-1.5 rounded-full" style={{ background: dot }} aria-hidden />}
