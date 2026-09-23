@@ -107,8 +107,10 @@ function mergeKnown<T>(base: T, patch: unknown): T {
     if (!(key in patch)) continue;
     const b = (base as Record<string, unknown>)[key];
     const p = patch[key];
-    if (isObject(b)) out[key] = mergeKnown(b, p);
-    else if (p === null || typeof p === typeof b || b === null) out[key] = p;
+    // A section must stay a section: an array or scalar in its place is ignored, not merged (and never throws).
+    if (isObject(b)) {
+      if (isObject(p)) out[key] = mergeKnown(b, p);
+    } else if (p === null || typeof p === typeof b || b === null) out[key] = p;
   }
   return out as T;
 }

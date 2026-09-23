@@ -409,8 +409,8 @@ export interface SendRequest {
   draftId?: ID | null;
   /** A draft stored on the mail server that this send supersedes ("Continue editing"); removed from Drafts after sending */
   replacesMessageId?: ID | null;
-  /** Meeting invitation carried by this message (iCalendar REQUEST/CANCEL) */
-  invite?: { ics: string; method: 'REQUEST' | 'CANCEL' };
+  /** Calendar payload carried by this message: an invitation, its cancellation, or an attendee's reply */
+  invite?: { ics: string; method: 'REQUEST' | 'CANCEL' | 'REPLY' };
 }
 
 export interface SendResponse {
@@ -839,6 +839,33 @@ export interface MeetingResponse {
   /** set when it was also added to a connected calendar */
   calendarLink?: string;
   calendarError?: string;
+}
+
+export type CalendarRsvp = 'accepted' | 'declined' | 'tentative';
+
+/** One entry in the calendar: an invitation that arrived by email, or a meeting organised in AuraMail. */
+export interface CalendarEntry {
+  id: ID;
+  source: 'invite' | 'meeting';
+  accountId: ID;
+  /** iCalendar UID — stable across updates and cancellations */
+  uid: string;
+  title: string;
+  start: Millis;
+  end: Millis;
+  allDay: boolean;
+  location?: string;
+  description?: string;
+  organizer: Address;
+  attendees: { email: string; name?: string; status?: 'accepted' | 'declined' | 'tentative' | 'needs-action' }[];
+  status: 'confirmed' | 'cancelled';
+  /** what this mailbox has answered, for invitations */
+  rsvp?: CalendarRsvp;
+  /** the email the invitation arrived in */
+  messageId?: ID;
+  /** the invitation repeats; AuraMail shows the first occurrence */
+  recurring: boolean;
+  canRsvp: boolean;
 }
 
 export interface CalendarEventDraft {

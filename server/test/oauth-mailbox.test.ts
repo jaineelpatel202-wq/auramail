@@ -169,3 +169,22 @@ test('a state rejected for the wrong user is burned, so it cannot be replayed el
   // …and the rejected attempt consumes it, so it is no good to its owner either.
   assert.throws(() => verifyState(state, owner.userId, 'google', 'mailbox'), /already used/);
 });
+
+test('editing a mailbox never throws away its sign-in', async () => {
+  const { userId } = await makeUser('keeps-token@example.com');
+  const account = linkOAuthMailbox(userId, { email: 'keep@gmail.com', provider: 'google', oauth: grant() }).account;
+  const { updateAccount } = await import('../src/services/accounts');
+
+  // the ordinary edits the UI makes: colour, sync toggle, display name, sync window, save-to-sent
+  updateAccount(userId, account.id, { color: '#123456' });
+  updateAccount(userId, account.id, { syncEnabled: false });
+  updateAccount(userId, account.id, { displayName: 'Work' });
+  updateAccount(userId, account.id, { syncDays: 30 });
+  const after = updateAccount(userId, account.id, { saveCopyToSent: 'never' });
+
+  const secret = getAccountWithSecret(userId, account.id)!.secret;
+  assert.equal(secret.oauth?.refreshToken, 'refresh-1', 'the refresh token must survive an edit');
+  assert.equal(secret.oauth?.provider, 'google');
+  assert.equal(after.oauthProvider, 'google', 'and the mailbox still reports as signed in');
+  assert.equal(after.displayName, 'Work');
+});

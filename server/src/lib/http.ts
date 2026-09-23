@@ -51,7 +51,9 @@ export function errorMiddleware(err: unknown, _req: Request, res: Response, _nex
     return;
   }
   console.error('[error]', err);
-  res.status(e?.status && e.status >= 400 ? e.status : 500).json({ error: e?.message ?? 'Internal server error' });
+  // Only messages we wrote ourselves (HttpError, i.e. 4xx) are safe to show: anything else may name internals.
+  const status = e?.status && e.status >= 400 && e.status < 500 ? e.status : 500;
+  res.status(status).json({ error: status < 500 ? (e?.message ?? 'Request failed') : 'Internal server error' });
 }
 
 export function now(): number {

@@ -22,6 +22,12 @@ export const config = {
   host: process.env.HOST ?? '127.0.0.1',
   /** Public URL of the web app (used for OAuth redirects & push notification links) */
   publicUrl: process.env.PUBLIC_URL ?? (process.env.NODE_ENV === 'production' ? 'http://localhost:4100' : 'http://localhost:5173'),
+  /**
+   * Cookies get Secure, and HSTS is sent, whenever this is true. Production defaults to on — self-hosting behind a
+   * TLS-terminating proxy is the norm, and PUBLIC_URL (whose job is OAuth redirects) is a poor signal for it.
+   * Set AURAMAIL_INSECURE_COOKIES=1 only to run production over plain HTTP, e.g. on a private LAN.
+   */
+  secureTransport: process.env.NODE_ENV === 'production' && process.env.AURAMAIL_INSECURE_COOKIES !== '1',
   dataDir,
   dbFile: path.join(dataDir, 'auramail.db'),
   blobDir: path.join(dataDir, 'blobs'),

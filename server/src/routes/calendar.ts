@@ -5,6 +5,7 @@ import { uid } from '../auth/sessions';
 import { countAttempt } from '../auth/throttle';
 import { buildIcs, createCalendarEvent, icsFilename } from '../services/integrations';
 import { cancelMeeting, createMeeting, getMeeting, listMeetings } from '../services/calendar/meetings';
+import { backfillInvites, getCalendarEntry, listCalendar, rsvpToInvite } from '../services/calendar/events';
 
 /** OWNER: Agent D (platform). Add events to Google / Outlook calendars, or download an .ics file. */
 export const calendarRouter = Router();
@@ -103,5 +104,45 @@ calendarRouter.post(
   '/meetings/:id/cancel',
   route(async (req, res) => {
     res.json(await cancelMeeting(uid(req), String(req.params.id)));
+  }),
+);
+
+/* ───────────── The calendar: invitations from mail + meetings organised here ───────────── */
+
+const DAY = 86_400_000;
+
+calendarRouter.get(
+  '/entries',
+  route((req, res) => {
+    const q = parse(
+      z.object({
+        from: z.coerce.number().int().optional(),
+        to: z.coerce.number().int().optional(),
+        accountId: z.string().min(1).max(64).optional(),
+      }),
+      req.query,
+    );
+    const userId = uid(req);
+    // Pick up invitations that arrived before the calendar existed (throttled, runs in the background)
+    backfillInvites(userId);
+    const from = q.from ?? Date.now() - 30 * DAY;
+    const to = Math.min(q.to ?? from + 90 * DAY, from + 400 * DAY);
+    res.json(listCalendar(userId, { from, to, accountId: q.accountId }));
+  }),
+);
+
+calendarRouter.get(
+  '/entries/:id',
+  route((req, res) => {
+    res.json(getCalendarEntry(uid(req), String(req.params.id)));
+  }),
+);
+
+/** Accept / decline / tentatively accept an invitation — emails the organiser an iCalendar REPLY. */
+calendarRouter.post(
+  '/entries/:id/rsvp',
+  route(async (req, res) => {
+    const { response } = parse(z.object({ response: z.enum(['accepted', 'declined', 'tentative']) }), req.body);
+    res.json(await rsvpToInvite(uid(req), String(req.params.id), response));
   }),
 );

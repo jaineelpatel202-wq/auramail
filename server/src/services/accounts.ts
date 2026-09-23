@@ -156,6 +156,9 @@ export function updateAccount(userId: string, accountId: string, patch: AccountP
     saveCopyToSent: patch.saveCopyToSent ?? s.saveCopyToSent,
     imap: mergeEndpoint(s.imap, patch.imap, 'IMAP'),
     smtp: mergeEndpoint(s.smtp, patch.smtp, 'SMTP'),
+    // Carry the sign-in over: without this, changing a colour or toggling sync would throw away the refresh token
+    // and leave an OAuth mailbox asking for a password its provider no longer accepts.
+    ...(s.oauth ? { oauth: s.oauth } : {}),
   };
   db.prepare(
     `UPDATE accounts SET email_hash = ?, data_enc = ?, color = ?, sort_order = ?, sync_enabled = ?, sync_days = ?, updated_at = ?

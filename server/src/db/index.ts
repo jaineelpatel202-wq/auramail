@@ -402,6 +402,25 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX idx_meetings_user ON meetings(user_id, starts_at DESC);
   `,
+  /* v6 — calendar built from invitations that arrived by email (.ics attachments) */ `
+  CREATE TABLE calendar_events (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    message_id TEXT,                          -- the email it came from
+    uid TEXT NOT NULL,                        -- iCalendar UID; updates and cancellations match on it
+    sequence INTEGER NOT NULL DEFAULT 0,
+    starts_at INTEGER NOT NULL,
+    ends_at INTEGER NOT NULL,
+    all_day INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'confirmed', -- 'confirmed' | 'cancelled'
+    data_enc TEXT NOT NULL,                   -- title, location, description, organiser, attendees, our reply
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE UNIQUE INDEX idx_calendar_uid ON calendar_events(user_id, account_id, uid);
+  CREATE INDEX idx_calendar_when ON calendar_events(user_id, starts_at);
+  `,
 ];
 
 export function migrate() {

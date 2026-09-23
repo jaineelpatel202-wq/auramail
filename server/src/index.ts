@@ -13,12 +13,15 @@ import { startOutbound } from './services/outbound';
 import { startContacts } from './services/contacts';
 import { startSearch } from './services/search';
 import { startAI } from './services/ai';
+import { startCalendar } from './services/calendar/events';
 import { startNotifications } from './services/notifications';
 import { startConversationRegrouping } from './services/mail/grouping';
 
 const app = express();
 app.disable('x-powered-by');
-app.set('trust proxy', 'loopback');
+// One hop: the reverse proxy in front of us. 'loopback' would trust an X-Forwarded-For sent by anything that can
+// reach the listener directly, which lets a login flood rotate its apparent IP past the per-IP lockout.
+app.set('trust proxy', 1);
 
 app.use(securityHeaders());
 app.use(cookieParser());
@@ -27,7 +30,7 @@ app.use(cookieParser());
 // can't make the server buffer and parse 30 MB per request.
 const bigBody = express.json({ limit: '30mb' });
 app.use('/api', loadSession, csrfGuard);
-for (const p of ['/api/send', '/api/drafts', '/api/ai']) app.use(p, bigBody);
+for (const p of ['/api/send', '/api/drafts', '/api/ai', '/api/signatures']) app.use(p, bigBody);
 app.use(express.json({ limit: '1mb' }));
 app.use('/api', api);
 app.use('/api', (_req, res) => {
@@ -47,6 +50,7 @@ async function main() {
   await startContacts();
   await startNotifications();
   await startAI();
+  startCalendar();
   await startOutbound();
 
   const server = app.listen(config.port, config.host, () => {

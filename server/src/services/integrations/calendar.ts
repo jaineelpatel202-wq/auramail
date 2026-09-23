@@ -173,24 +173,26 @@ export function foldIcsLine(line: string): string {
 
 export interface IcsInviteOptions {
   /** PUBLISH = "here's an event"; REQUEST = a real invitation; CANCEL = calling it off */
-  method?: 'PUBLISH' | 'REQUEST' | 'CANCEL';
+  method?: 'PUBLISH' | 'REQUEST' | 'CANCEL' | 'REPLY';
   /** stable across updates and cancellations of the same meeting */
   uid?: string;
   /** bumped on every update so clients accept the newer copy */
   sequence?: number;
   organizer?: { name?: string; email: string };
-  attendees?: { name?: string; email: string; optional?: boolean }[];
+  attendees?: { name?: string; email: string; optional?: boolean; partstat?: string }[];
 }
 
 /** ORGANIZER / ATTENDEE property, e.g. `ATTENDEE;CN="Dr Patel";ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:a@nhs.net` */
-function personLine(kind: 'ORGANIZER' | 'ATTENDEE', p: { name?: string; email: string; optional?: boolean }, method: string): string {
+function personLine(kind: 'ORGANIZER' | 'ATTENDEE', p: { name?: string; email: string; optional?: boolean; partstat?: string }, method: string): string {
   const params: string[] = [];
   // CN is a quoted string: double quotes, control characters and the param separators can't appear inside it
   const name = p.name?.replace(/[\u0000-\u001F\u007F\u2028\u2029"\\;:,]+/g, ' ').trim();
   if (name) params.push(`CN="${name}"`);
   if (kind === 'ATTENDEE') {
     params.push(`ROLE=${p.optional ? 'OPT-PARTICIPANT' : 'REQ-PARTICIPANT'}`);
-    if (method === 'REQUEST') params.push('PARTSTAT=NEEDS-ACTION', 'RSVP=TRUE');
+    // A REPLY says what this person answered; a REQUEST asks
+    if (p.partstat) params.push(`PARTSTAT=${p.partstat}`);
+    else if (method === 'REQUEST') params.push('PARTSTAT=NEEDS-ACTION', 'RSVP=TRUE');
   }
   return `${kind}${params.length ? `;${params.join(';')}` : ''}:mailto:${p.email}`;
 }

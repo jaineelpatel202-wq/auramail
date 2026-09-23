@@ -43,7 +43,7 @@ export function createSession(res: Response, userId: string, req?: Request) {
   res.cookie(config.sessionCookie, token, {
     httpOnly: true,
     sameSite: 'lax',
-    secure: config.publicUrl.startsWith('https://'),
+    secure: config.secureTransport,
     maxAge: config.sessionTtlMs,
     path: '/',
   });
