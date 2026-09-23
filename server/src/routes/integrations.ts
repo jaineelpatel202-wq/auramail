@@ -7,7 +7,6 @@ import {
   completeAuthorization,
   exchangeMailboxCode,
   stateIntent,
-  stateOwner,
   scopesFor,
   connectDropbox,
   deleteOAuthClientConfig,
@@ -27,9 +26,11 @@ import { linkOAuthMailbox } from '../services/accounts';
 export const integrationsRouter = Router();
 
 /**
- * OAuth callbacks, mounted WITHOUT requireAuth: the provider redirects whichever browser the user signed in with,
- * and the native apps use the system browser, which may never have logged into AuraMail. The signed, single-use,
- * short-lived state identifies the user instead (see stateOwner).
+ * OAuth callbacks. Mounted behind requireAuth like everything else: the state proves that *an* AuraMail user began a
+ * sign-in, never that this browser belongs to them, so identifying the user from the state alone would let an
+ * attacker hand their own consent link to a victim and have the victim's mailbox linked into the attacker's account.
+ * The browser that finishes the sign-in must therefore be signed in to AuraMail (the native apps open the system
+ * browser, where the user signs in to AuraMail once).
  */
 export const oauthCallbackRouter = Router();
 
@@ -130,8 +131,7 @@ for (const provider of ['google', 'microsoft'] as const) {
     route(async (req, res) => {
       const q = req.query as Record<string, unknown>;
       const str = (v: unknown) => (typeof v === 'string' ? v : '');
-      /** The signed-in user, or — when this browser has no session — the owner the state was issued to. */
-      const owner = (state: string) => req.user?.id ?? stateOwner(state, provider);
+      const owner = (_state: string) => uid(req);
       try {
         if (str(q.error)) {
           const reason = str(q.error) === 'access_denied' ? 'Access was not granted' : str(q.error_description) || str(q.error);

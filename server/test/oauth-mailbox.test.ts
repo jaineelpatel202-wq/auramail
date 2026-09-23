@@ -160,17 +160,12 @@ test('permanent IMAP/SMTP auth errors are told apart from ordinary failures', ()
   assert.ok(!isAuthFailure(new Error('450 4.7.1 Try again later')));
 });
 
-test('a callback in a browser with no AuraMail session is identified by the signed state alone', async () => {
-  const { userId } = await makeUser('native@example.com');
-  const { stateOwner } = await import('../src/services/integrations/oauth');
-  const { state } = createState(userId, 'google', 'mailbox');
-  assert.equal(stateOwner(state, 'google'), userId);
-  // …but only a genuine, unexpired state for that provider
-  assert.throws(() => stateOwner(state, 'microsoft'), /does not match this provider/);
-  assert.throws(() => stateOwner(`${state}x`, 'google'), /Invalid OAuth state/);
-  const [body] = state.split('.');
-  assert.throws(() => stateOwner(`${body}.${Buffer.from('forged').toString('base64url')}`, 'google'), /Invalid OAuth state/);
-  const expired = createState(userId, 'google', 'mailbox').state.split('.')[0];
-  const stale = JSON.parse(Buffer.from(expired, 'base64url').toString('utf8')) as { e: number };
-  assert.ok(stale.e > Date.now(), 'fresh states are in the future');
+test('a state rejected for the wrong user is burned, so it cannot be replayed elsewhere', async () => {
+  const owner = await makeUser('owner-of-state@example.com');
+  const other = await makeUser('someone-else@example.com');
+  const { state } = createState(owner.userId, 'google', 'mailbox');
+  // An attacker who gets hold of a state cannot use it in another session…
+  assert.throws(() => verifyState(state, other.userId, 'google', 'mailbox'), /started by a different AuraMail user/);
+  // …and the rejected attempt consumes it, so it is no good to its owner either.
+  assert.throws(() => verifyState(state, owner.userId, 'google', 'mailbox'), /already used/);
 });

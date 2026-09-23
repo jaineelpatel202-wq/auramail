@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { parse, route } from '../lib/http';
 import { uid } from '../auth/sessions';
+import { countAttempt } from '../auth/throttle';
 import { buildIcs, createCalendarEvent, icsFilename } from '../services/integrations';
 import { cancelMeeting, createMeeting, getMeeting, listMeetings } from '../services/calendar/meetings';
 
@@ -75,7 +76,10 @@ calendarRouter.post(
       }),
       req.body,
     );
-    res.json(await createMeeting(uid(req), body));
+    const userId = uid(req);
+    // One invitation can reach 100 people: cap how many a single account can fire off in a 15-minute window
+    countAttempt([[`meetings:${userId}`, 20]]);
+    res.json(await createMeeting(userId, body));
   }),
 );
 

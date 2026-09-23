@@ -186,7 +186,7 @@ export interface IcsInviteOptions {
 function personLine(kind: 'ORGANIZER' | 'ATTENDEE', p: { name?: string; email: string; optional?: boolean }, method: string): string {
   const params: string[] = [];
   // CN is a quoted string: double quotes, control characters and the param separators can't appear inside it
-  const name = p.name?.replace(/["\\;:,\r\n]+/g, ' ').trim();
+  const name = p.name?.replace(/[\u0000-\u001F\u007F\u2028\u2029"\\;:,]+/g, ' ').trim();
   if (name) params.push(`CN="${name}"`);
   if (kind === 'ATTENDEE') {
     params.push(`ROLE=${p.optional ? 'OPT-PARTICIPANT' : 'REQ-PARTICIPANT'}`);

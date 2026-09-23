@@ -139,10 +139,12 @@ export async function createMeeting(userId: string, input: MeetingInput): Promis
     throw new HttpError(400, 'You are the organiser — no need to invite yourself');
   }
 
+  const startMs = Date.parse(input.start);
+  if (Number.isNaN(startMs)) throw new HttpError(400, 'That start date and time could not be read');
   const draft = {
     title,
     start: input.start,
-    end: input.end ?? new Date(Date.parse(input.start) + (input.durationMinutes ?? DEFAULT_MINUTES) * 60_000).toISOString(),
+    end: input.end ?? new Date(startMs + (input.durationMinutes ?? DEFAULT_MINUTES) * 60_000).toISOString(),
     allDay: !!input.allDay,
     ...(input.location?.trim() ? { location: input.location.trim() } : {}),
     ...(input.description?.trim() ? { description: input.description.trim() } : {}),

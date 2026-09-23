@@ -114,26 +114,16 @@ export function stateIntent(state: string): OAuthIntent {
   }
 }
 
-/**
- * The user a state belongs to, after checking its signature, expiry and provider — without consuming it.
- * The callback uses this when the browser that finishes the sign-in has no AuraMail session of its own: the native
- * apps open the provider in the system browser, which the user may never have logged into. The state is unguessable
- * (HMAC over the master key), short-lived and single-use, which is exactly what it exists to prove.
- */
-export function stateOwner(state: string, provider: OAuthProvider): string {
-  const payload = parseState(state, provider);
-  return payload.u;
-}
-
 /** Verify signature, expiry, provider, owner and single use. Returns the PKCE verifier bound to this state. */
 export function verifyState(state: string, userId: string, provider: OAuthProvider, intent: OAuthIntent = 'integration'): string {
   const { payload, body } = parseStateFull(state, provider);
   if ((payload.k ?? 'integration') !== intent) throw new HttpError(400, 'OAuth state does not match this sign-in');
-  if (payload.u !== userId) throw new HttpError(403, 'This authorization was started by a different AuraMail user');
+  // Burn the nonce before the owner check: a state rejected for the wrong user must not survive to be replayed.
   const ts = Date.now();
   for (const [n, exp] of usedNonces) if (exp < ts) usedNonces.delete(n);
   if (usedNonces.has(payload.n)) throw new HttpError(400, 'This authorization response was already used');
   usedNonces.set(payload.n, payload.e);
+  if (payload.u !== userId) throw new HttpError(403, 'This authorization was started by a different AuraMail user');
   return b64url(hmac(`pkce|${body}`));
 }
 
