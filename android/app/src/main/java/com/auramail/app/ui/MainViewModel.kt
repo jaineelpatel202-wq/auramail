@@ -92,6 +92,7 @@ data class ComposeDraft(
 enum class AppArea(val title: String, val blurb: String) {
     Mail("Mail", "All your inboxes in one place."),
     Dashboard("Dashboard", "Your week in mail: who writes to you, when, and how it compares with last week."),
+    Calendar("Calendar", "Invitations people email you, alongside the meetings you organise in AuraMail."),
     Ask("Ask AI", "Ask questions about your email and get answers with the messages they came from."),
     Contacts("Contacts", "Everyone you email with, grouped by domain, with notes and favourites."),
     Notifications("Notifications", "New-mail alerts, calendar suggestions and delivery problems in one list."),

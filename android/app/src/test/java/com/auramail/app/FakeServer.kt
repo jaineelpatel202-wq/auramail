@@ -219,6 +219,7 @@ object FakeServer {
             ))
         },
         "/api/calendar/meetings" to { AppJson.encodeToString(meetings) },
+        "/api/calendar/entries" to { AppJson.encodeToString(calendarEntries) },
         "/api/push/fcm/status" to { AppJson.encodeToString(com.auramail.app.data.FcmStatus(true, 2, "auramail-demo", "settings")) },
         "/api/contacts/autocomplete" to { AppJson.encodeToString(listOf(com.auramail.app.data.Contact("c1", "maya@acme.co", "Maya Chen", sentCount = 12, receivedCount = 40))) },
         "/api/auth/sessions" to {
@@ -269,6 +270,56 @@ object FakeServer {
             "mt2", "a2", "uid-2", "Design sync", now - 50 * H, now - 49 * H,
             attendees = listOf(com.auramail.app.data.MeetingAttendee("sam@studio.dev", "Sam Rivera")),
             organizer = Address("Jaineel Patel", "jaineel@studio.dev"), status = "cancelled", sequence = 1, createdAt = now - 80 * H, updatedAt = now - 60 * H,
+        ),
+    )
+
+    /* ───────── Calendar: invitations from mail + meetings organised here ───────── */
+
+    /** Midnight today in the JVM's zone, so fixtures always land on the day the test is running. */
+    private val todayStart: Long =
+        java.time.LocalDate.now().atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+
+    private fun todayAt(hour: Int) = todayStart + hour * H
+
+    private fun attendee(email: String, name: String? = null, status: String? = null) =
+        com.auramail.app.data.CalendarAttendee(email, name, status)
+
+    /**
+     * Four entries land on today (so the grid shows "+1 more") and one on tomorrow. `ce1` is an invitation this
+     * mailbox can still answer — the RSVP test taps Accept on it.
+     */
+    val calendarEntries = listOf(
+        com.auramail.app.data.CalendarEntry(
+            "ce1", "invite", "a1", "uid-inv-1", "Q3 launch review", todayAt(15), todayAt(16),
+            location = "Room 4B · Berlin office",
+            description = "Agenda: launch window, migration plan, owners.",
+            organizer = Address("Maya Chen", "maya@acme.co"),
+            attendees = listOf(attendee("maya@acme.co", "Maya Chen", "accepted"), attendee("jaineel@gmail.com", "Jaineel Patel", "needs-action")),
+            messageId = "1", canRsvp = true,
+        ),
+        com.auramail.app.data.CalendarEntry(
+            "ce2", "meeting", "a1", "uid-mt-1", "Ward round handover", todayAt(9), todayAt(10),
+            location = "Teams",
+            organizer = Address("Jaineel Patel", "jaineel@gmail.com"),
+            attendees = listOf(attendee("a.clinician@nhs.net", "A Clinician")),
+        ),
+        com.auramail.app.data.CalendarEntry(
+            "ce3", "invite", "a2", "uid-inv-2", "Design sync", todayAt(11), todayAt(12),
+            organizer = Address("Sam Rivera", "sam@studio.dev"),
+            attendees = listOf(attendee("sam@studio.dev", "Sam Rivera")),
+            status = "cancelled", messageId = "4",
+        ),
+        // Spans three days, so it appears on each of them in the grid.
+        com.auramail.app.data.CalendarEntry(
+            "ce4", "invite", "a1", "uid-inv-3", "Lisbon conference", todayStart, todayStart + 3 * 24 * H,
+            allDay = true, location = "Lisbon",
+            organizer = Address("Lufthansa Events", "events@example.com"),
+            recurring = true, rsvp = "tentative", messageId = "3", canRsvp = true,
+        ),
+        com.auramail.app.data.CalendarEntry(
+            "ce5", "invite", "a2", "uid-inv-4", "Invoice call", todayStart + 24 * H + 10 * H, todayStart + 24 * H + 11 * H,
+            organizer = Address("Hartmann Accounting", "books@accountant.example"),
+            rsvp = "accepted", messageId = "2", canRsvp = true,
         ),
     )
 
@@ -323,6 +374,15 @@ object FakeServer {
             postRoutes[path]?.let { return 200 to it(body) }
             // POST /api/accounts/{id}/reconnect → the consent URL for that mailbox.
             if (path.endsWith("/reconnect")) return 200 to "{\"url\":\"https://login.example.com/consent?state=fake\",\"email\":\"jaineel@gmail.com\"}"
+            // POST /api/calendar/entries/{id}/rsvp → the entry with the answer recorded, exactly like the server.
+            if (path.startsWith("/api/calendar/entries/") && path.endsWith("/rsvp")) {
+                val id = path.removePrefix("/api/calendar/entries/").removeSuffix("/rsvp")
+                val answer = runCatching {
+                    ((AppJson.parseToJsonElement(body) as kotlinx.serialization.json.JsonObject)["response"] as kotlinx.serialization.json.JsonPrimitive).content
+                }.getOrDefault("accepted")
+                val entry = calendarEntries.firstOrNull { it.id == id } ?: calendarEntries[0]
+                return 200 to AppJson.encodeToString(entry.copy(rsvp = answer))
+            }
             if (path.startsWith("/api/calendar/meetings/") && path.endsWith("/cancel")) {
                 val id = path.removePrefix("/api/calendar/meetings/").removeSuffix("/cancel")
                 val m = meetings.firstOrNull { it.id == id } ?: meetings[0]
@@ -330,6 +390,11 @@ object FakeServer {
             }
         }
         if (path.startsWith("/api/threads/")) return 200 to thread(path.substringAfterLast('/'))
+        // GET /api/calendar/entries/{id} → one entry.
+        if (path.startsWith("/api/calendar/entries/")) {
+            val id = path.substringAfterLast('/')
+            return 200 to AppJson.encodeToString(calendarEntries.firstOrNull { it.id == id } ?: calendarEntries[0])
+        }
         routes[path]?.let { return 200 to it() }
         if (req.method != "GET") return 200 to "{\"ok\":true}"
         return 404 to "{\"error\":\"Not found in fake server: $path\"}"

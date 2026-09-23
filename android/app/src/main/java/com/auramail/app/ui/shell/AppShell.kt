@@ -35,6 +35,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AllInbox
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Contacts
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Drafts
@@ -112,6 +113,7 @@ fun areaTile(area: AppArea): Pair<ImageVector, Pair<Color, Color>> = when (area)
     AppArea.Mail -> Icons.Outlined.Email to (Color(0xFF4AA3FF) to Color(0xFF0A6CFF))
     AppArea.Ask -> Icons.Outlined.AutoAwesome to (Color(0xFFB794FF) to Color(0xFF7C3AED))
     AppArea.Dashboard -> Icons.Outlined.Insights to (Color(0xFF5AD97A) to Color(0xFF27A148))
+    AppArea.Calendar -> Icons.Outlined.CalendarMonth to (Color(0xFFFF8FA3) to Color(0xFFE0245E))
     AppArea.Contacts -> Icons.Outlined.Contacts to (Color(0xFFFFB340) to Color(0xFFFF8A00))
     AppArea.Notifications -> Icons.Outlined.Notifications to (Color(0xFFFF6B6B) to Color(0xFFFF3B30))
     AppArea.Status -> Icons.Outlined.MonitorHeart to (Color(0xFF4FD1E5) to Color(0xFF0FA3B8))
@@ -203,6 +205,7 @@ private fun Screen(vm: MainViewModel, route: Route) {
         is Route.DivertLog -> com.auramail.app.ui.settings.DivertLogScreen(vm, route.filterId, route.filterName)
         is Route.Attachment -> AttachmentScreen(vm, route)
         is Route.Area -> when (route.area) {
+            AppArea.Calendar -> com.auramail.app.ui.calendar.CalendarScreen(vm)
             AppArea.Ask -> com.auramail.app.ui.ask.AskScreen(vm)
             AppArea.Contacts -> com.auramail.app.ui.contacts.ContactsScreen(vm)
             AppArea.Notifications -> com.auramail.app.ui.notifications.NotificationsScreen(vm)
