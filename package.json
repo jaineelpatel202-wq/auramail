@@ -28,5 +28,13 @@
   },
   "config": {
     "nodeLlamaCppPostinstall": "skip"
+  },
+  "overrides": {
+    "exceljs": {
+      "uuid": "^11.1.1"
+    },
+    "optimist": {
+      "minimist": "^1.2.8"
+    }
   }
 }
