@@ -69,6 +69,16 @@ open class MeetingsAndMailboxSignInTest : ScreenshotBase() {
         compose.onNodeWithText("Continue with Google").assertExists()
         compose.onNodeWithText("Continue with Microsoft").assertExists()
         compose.onNodeWithText("or set up with a password").assertExists()
+
+        // The callback needs an AuraMail session in the *browser*, so say so — and name the server — before leaving.
+        compose.onNodeWithText("Continue with Google").performClick()
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+        capture("63b-wizard-sign-in-prompt")
+        compose.onNodeWithText("Sign in to Google").assertExists()
+        compose.onAllNodesWithText(vm.api.serverUrl.substringAfter("://")).onFirst().assertExists()
+        compose.onNodeWithText("Open AuraMail in the browser first").assertExists()
+        compose.onNodeWithText("Continue to Google").assertExists()
     }
 
     /**

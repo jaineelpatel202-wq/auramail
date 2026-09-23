@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -48,6 +50,7 @@ import com.auramail.app.ui.MainViewModel
 import com.auramail.app.ui.design.AuraButton
 import com.auramail.app.ui.design.ButtonKind
 import com.auramail.app.ui.design.GlassCard
+import com.auramail.app.ui.design.GlassSheet
 import com.auramail.app.ui.design.pressable
 import com.auramail.app.ui.theme.Aura
 
@@ -73,13 +76,47 @@ private fun providerLogoId(provider: String) = if (provider == "google") "gmail"
 class MailboxSignIn internal constructor(private val vm: MainViewModel, private val onLinked: (Account) -> Unit = {}) {
     private data class Pending(val provider: String, val accountId: String?, val before: List<Account>)
 
+    /** A sign-in the user asked for; the explainer is showing and nothing has opened yet. */
+    internal data class Prompt(val provider: String, val accountId: String?)
+
     /** "google" / "microsoft" while that button is working; null when idle. */
     var busy by mutableStateOf<String?>(null)
         private set
 
     private var pending by mutableStateOf<Pending?>(null)
 
+    internal var prompt by mutableStateOf<Prompt?>(null)
+        private set
+
     val running: Boolean get() = busy != null
+
+    /** The server this app talks to, without the scheme — the browser must be signed in to *this* AuraMail. */
+    internal val serverHost: String get() = vm.api.serverUrl.substringAfter("://")
+
+    /** Tapping a sign-in button explains what is about to happen instead of jumping straight to the browser. */
+    fun request(provider: String, accountId: String? = null) {
+        if (busy != null) return
+        prompt = Prompt(provider, accountId)
+    }
+
+    internal fun dismissPrompt() {
+        prompt = null
+    }
+
+    internal fun confirmPrompt(context: Context) {
+        val p = prompt ?: return
+        prompt = null
+        start(context, p.provider, p.accountId)
+    }
+
+    /**
+     * Opens the AuraMail web app in the same browser so the user can sign in there first. The provider's redirect
+     * comes back to this server's callback, which needs that session — without it the browser is answered
+     * "Authentication required" and no mailbox is linked.
+     */
+    internal fun openAuraMailWeb(context: Context) {
+        if (!openInBrowser(context, "${vm.api.serverUrl}/mail")) vm.toast("No browser on this phone can open $serverHost.")
+    }
 
     /** [accountId] set = sign in again for an existing OAuth mailbox (`POST /accounts/{id}/reconnect`). */
     fun start(context: Context, provider: String, accountId: String? = null) {
@@ -117,7 +154,12 @@ class MailboxSignIn internal constructor(private val vm: MainViewModel, private 
                         onLinked(outcome.account)
                     }
                     is SignInOutcome.Reconnected -> vm.toast("${outcome.account.email} reconnected")
-                    SignInOutcome.Unchanged -> vm.toastAction("Nothing changed — the sign-in didn’t finish.", "Retry") { start(context, p.provider, p.accountId) }
+                    // The most common cause by far: the browser had no AuraMail session, so the provider's redirect
+                    // was refused by the callback before any mailbox could be linked.
+                    SignInOutcome.Unchanged -> vm.toastAction(
+                        "Nothing changed — the sign-in didn’t finish. If the browser showed “Authentication required”, sign in to AuraMail there first, then try again.",
+                        "Retry",
+                    ) { start(context, p.provider, p.accountId) }
                 }
             } finally {
                 busy = null
@@ -186,20 +228,56 @@ fun rememberMailboxSignIn(vm: MainViewModel, onLinked: (Account) -> Unit = {}): 
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
+    // Every screen that offers a sign-in gets the "this happens in your browser" step for free.
+    MailboxSignInPrompt(controller)
     return controller
+}
+
+/**
+ * What the user is about to walk into. The last leg of the flow is the provider redirecting the *browser* to this
+ * server's callback, and that callback needs an AuraMail session of its own — linking a mailbox to whoever merely
+ * holds the link would let someone else's mailbox be attached to an attacker's account. So say it plainly, name the
+ * server, and offer to open AuraMail there first.
+ */
+@Composable
+private fun MailboxSignInPrompt(signIn: MailboxSignIn) {
+    val c = Aura.colors
+    val p = signIn.prompt ?: return
+    val context = LocalContext.current
+    val label = mailboxProviderLabel(p.provider)
+    GlassSheet(onDismiss = { signIn.dismissPrompt() }, title = "Sign in to $label") {
+        Text(
+            "This happens in your browser, not in the app. $label sends you back to your AuraMail server to finish, " +
+                "so that browser has to be signed in to AuraMail as well — otherwise it answers “Authentication required” and no mailbox is linked.",
+            style = MaterialTheme.typography.bodyMedium, color = c.text,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Server", Modifier.padding(end = 10.dp), style = MaterialTheme.typography.labelLarge, color = c.text2)
+            Text(signIn.serverHost, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = c.text)
+        }
+        AuraButton("Continue to $label", { signIn.confirmPrompt(context) }, Modifier.fillMaxWidth(), icon = Icons.Outlined.OpenInBrowser)
+        AuraButton(
+            "Open AuraMail in the browser first", { signIn.openAuraMailWeb(context) }, Modifier.fillMaxWidth(),
+            kind = ButtonKind.Secondary, icon = Icons.Outlined.Language,
+        )
+        Text(
+            "Opens ${signIn.serverHost} in the same browser. Sign in there, come back, and tap “Continue to $label”.",
+            style = MaterialTheme.typography.bodySmall, color = c.text2,
+        )
+        AuraButton("Cancel", { signIn.dismissPrompt() }, Modifier.fillMaxWidth(), kind = ButtonKind.Ghost, small = true)
+    }
 }
 
 /** "Continue with Google" / "Continue with Microsoft", stacked (web: MailboxSignInButtons). */
 @Composable
 fun MailboxSignInButtons(signIn: MailboxSignIn, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         listOf("google", "microsoft").forEach { provider ->
             ProviderSignInButton(
                 provider = provider,
                 loading = signIn.busy == provider,
                 enabled = !signIn.running,
-                onClick = { signIn.start(context, provider) },
+                onClick = { signIn.request(provider) },
             )
         }
     }
@@ -245,11 +323,10 @@ fun OrPasswordDivider(modifier: Modifier = Modifier) {
 /** Shown on a linked mailbox whose Google/Microsoft access was revoked or expired (web: ReconnectButton). */
 @Composable
 fun ReconnectButton(signIn: MailboxSignIn, account: Account, modifier: Modifier = Modifier, small: Boolean = false) {
-    val context = LocalContext.current
     val provider = account.oauthProvider ?: return
     AuraButton(
         if (account.needsReconnect) "Reconnect" else "Sign in again",
-        { signIn.start(context, provider, account.id) },
+        { signIn.request(provider, account.id) },
         modifier,
         kind = if (account.needsReconnect) ButtonKind.Primary else ButtonKind.Secondary,
         icon = Icons.Outlined.Refresh,
