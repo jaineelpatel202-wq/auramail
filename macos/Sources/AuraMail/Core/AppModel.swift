@@ -96,11 +96,12 @@ enum Phase { case loading, setup, signedOut, signedIn }
 
 /// Top-level areas of the app shell. Only Mail is built today; the others arrive in a later update.
 enum AppArea: String, CaseIterable, Identifiable {
-    case mail, ask, dashboard, contacts, notifications, status
+    case mail, calendar, ask, dashboard, contacts, notifications, status
     var id: String { rawValue }
     var title: String {
         switch self {
         case .mail: return "Mail"
+        case .calendar: return "Calendar"
         case .ask: return "Ask AI"
         case .dashboard: return "Dashboard"
         case .contacts: return "Contacts"
@@ -111,6 +112,7 @@ enum AppArea: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .mail: return "envelope.fill"
+        case .calendar: return "calendar"
         case .ask: return "sparkles"
         case .dashboard: return "chart.bar.xaxis"
         case .contacts: return "person.2.fill"

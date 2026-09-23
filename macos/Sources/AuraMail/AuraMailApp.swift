@@ -23,7 +23,7 @@ struct AuraMailApp: App {
                     .keyboardShortcut("n", modifiers: [.command, .shift]).disabled(model.phase != .signedIn)
             }
             CommandMenu("Go") {
-                ForEach(Array([AppArea.mail, .dashboard, .ask, .contacts, .notifications, .status].enumerated()), id: \.offset) { i, area in
+                ForEach(Array([AppArea.mail, .calendar, .dashboard, .ask, .contacts, .notifications, .status].enumerated()), id: \.offset) { i, area in
                     Button(area.title) { model.area = area }.keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: [.command, .option])
                         .disabled(model.phase != .signedIn)
                 }

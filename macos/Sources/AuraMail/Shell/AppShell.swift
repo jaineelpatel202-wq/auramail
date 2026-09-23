@@ -16,6 +16,7 @@ struct MainView: View {
                 Group {
                     switch model.area {
                     case .mail: MailArea()
+                    case .calendar: CalendarScreen()
                     case .dashboard: DashboardView()
                     case .ask: AskView()
                     case .contacts: ContactsView()
@@ -46,7 +47,7 @@ struct AppSidebar: View {
     @State private var labelEditor: LabelsSettings.LabelSeed?
     @State private var confirm: ConfirmRequest?
 
-    private let areaOrder: [AppArea] = [.mail, .dashboard, .ask, .contacts, .notifications, .status]
+    private let areaOrder: [AppArea] = [.mail, .calendar, .dashboard, .ask, .contacts, .notifications, .status]
 
     var body: some View {
         VStack(spacing: 0) {
