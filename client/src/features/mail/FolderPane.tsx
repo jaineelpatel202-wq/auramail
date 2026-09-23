@@ -14,6 +14,7 @@ import { LabelDialog, LabelIcon, useLabelMutations, useLabels } from './labels';
 import { useAccountStatuses } from './mailApi';
 import { folderDisplayName, folderRoute, MAILBOX_LABEL, mailPath, type MailRoute, type MailScope } from './mailRoutes';
 import { springs } from './motion';
+import { RenameMailboxDialog } from './RenameMailboxDialog';
 
 const DEFAULT_FAVORITES: FavoriteItem[] = (['inbox', 'flagged', 'drafts', 'sent', 'junk', 'archive', 'trash'] as const).map((mailbox) => ({ kind: 'mailbox', mailbox }));
 
@@ -108,7 +109,7 @@ function resolveFavorites(
         count: folderCount(folder),
         strong: folder.specialUse === 'inbox',
         dot: accounts.length > 1 ? account?.color : undefined,
-        ...(accounts.length > 1 && account ? { account: account.email } : {}),
+        ...(accounts.length > 1 && account ? { account: account.displayName || account.email } : {}),
       });
     } else {
       const label = labelsById.get(item.labelId);
@@ -134,6 +135,7 @@ export function FolderPane({ scope, accounts, folders, foldersLoading, collapsed
   const confirm = useConfirm();
   const [editingFavorites, setEditingFavorites] = useState(false);
   const [labelDialog, setLabelDialog] = useState<{ label: Label | null } | null>(null);
+  const [renaming, setRenaming] = useState<Account | null>(null);
 
   const favorites = settings?.sidebar?.favorites ?? DEFAULT_FAVORITES;
   const foldersById = useMemo(() => new Map((folders ?? []).map((f) => [f.id, f])), [folders]);
@@ -345,15 +347,26 @@ export function FolderPane({ scope, accounts, folders, foldersLoading, collapsed
                       </span>
                       {unread > 0 && <span className="text-xs font-semibold text-fg-2 tabular-nums transition-opacity group-hover/acc:opacity-0">{unread}</span>}
                     </button>
-                    <button
-                      type="button"
-                      aria-label={`Account settings for ${account.email}`}
-                      title="Account settings"
-                      onClick={() => openSettings('accounts', { accountId: account.id })}
-                      className="absolute right-1 flex size-7 items-center justify-center rounded-lg text-fg-3 opacity-0 transition-opacity hover:bg-fill-active hover:text-fg group-hover/acc:opacity-100 focus-visible:opacity-100"
-                    >
-                      <Settings2 className="size-3.5" />
-                    </button>
+                    <span className="absolute right-1 flex items-center opacity-0 transition-opacity group-hover/acc:opacity-100 focus-within:opacity-100">
+                      <button
+                        type="button"
+                        aria-label={`Rename ${account.displayName || account.email}`}
+                        title="Rename this mailbox"
+                        onClick={() => setRenaming(account)}
+                        className="flex size-7 items-center justify-center rounded-lg text-fg-3 hover:bg-fill-active hover:text-fg"
+                      >
+                        <Pencil className="size-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Account settings for ${account.email}`}
+                        title="Account settings"
+                        onClick={() => openSettings('accounts', { accountId: account.id })}
+                        className="flex size-7 items-center justify-center rounded-lg text-fg-3 hover:bg-fill-active hover:text-fg"
+                      >
+                        <Settings2 className="size-3.5" />
+                      </button>
+                    </span>
                   </div>
                   <AnimatePresence initial={false}>
                     {open && (
@@ -392,6 +405,7 @@ export function FolderPane({ scope, accounts, folders, foldersLoading, collapsed
 
       <SyncFooter collapsed={collapsed} onManage={() => openSettings('accounts')} />
       <LabelDialog open={!!labelDialog} label={labelDialog?.label} onClose={() => setLabelDialog(null)} />
+      <RenameMailboxDialog account={renaming} onClose={() => setRenaming(null)} />
     </motion.aside>
   );
 }

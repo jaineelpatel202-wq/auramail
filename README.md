@@ -17,6 +17,8 @@ A self-hosted, multi-user, **AI-assisted unified inbox** for any IMAP/SMTP mailb
 - **Global search** across all accounts, one account or one folder, with operators: `from:` `to:` `subject:` `has:attachment` `is:unread` `is:flagged` `in:sent` `before:` `after:` `"exact phrase"`.
 - **Attachments preview** (PDF, images, Word, RTF, Excel/CSV, text) — and draft your reply side-by-side with the file.
 - **Multiple signatures per account**, including raw **HTML signatures**; insert any HTML code into a message and it renders.
+- **Name your mailboxes** — each linked account starts as its address and can be renamed ("Work", "NHSmail") from the
+  sidebar; pinned folders show which mailbox they belong to.
 - **Contact book** built automatically from received and sent mail, filterable by domain and domain extension (.com, .io, .co.uk…).
 
 **Private AI** (runs locally — nothing is sent to cloud AI)
@@ -28,6 +30,13 @@ A self-hosted, multi-user, **AI-assisted unified inbox** for any IMAP/SMTP mailb
 - **Gemma inside AuraMail**: Google's open Gemma model runs in the server itself (no API, no Google account, nothing sent anywhere). One click downloads it.
 - **AuraAI**, the assistant's private memory: matches your past emails by meaning (EmbeddingGemma), remembers notes you give it, and learns from the AI drafts you edit and send — then reuses those lessons even when no model is loaded.
 - Built-in engine works out of the box; you can also connect **Ollama** or any local OpenAI-compatible server (LM Studio). Responses are cached (encrypted) to save tokens and time.
+
+**Calendar**
+- A calendar built from your own mailboxes: invitations people email you (read from the `.ics` attachment) alongside
+  meetings you organised in AuraMail. Updates and cancellations match on the invitation's UID, so a rescheduled
+  meeting moves instead of duplicating.
+- **Accept / Maybe / Decline** sends the organiser a proper calendar reply from the mailbox that was invited.
+- Needs no calendar API, so it works for **NHSmail** and any other mailbox, and never mixes linked accounts.
 
 **Meetings**
 - Create a meeting from AuraMail and **invite people by email** — paste a whole list of addresses (commas, semicolons,
