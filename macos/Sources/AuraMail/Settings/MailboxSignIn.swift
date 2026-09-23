@@ -5,10 +5,13 @@ import AppKit
 /// Web equivalents: lib/mailboxSignIn.ts + settings/components/MailboxSignIn.tsx.
 ///
 /// Consent runs in the user's real browser (`NSWorkspace.shared.open`), not an embedded web view: Google refuses
-/// OAuth from embedded views (`disallowed_useragent`), so Gmail would never sign in. The server's callback
-/// authenticates from the signed, single-use OAuth state, so the browser needs no AuraMail session, and it finishes
-/// on the web app's `/mail?mailbox=…` page. The app can't observe that page, so when the user comes back it re-reads
-/// `GET /accounts` and looks for what changed.
+/// OAuth from embedded views (`disallowed_useragent`), so Gmail would never sign in.
+///
+/// The provider sends the browser back to `/api/integrations/{provider}/callback`, which is behind `requireAuth`:
+/// identifying the user from the OAuth state alone was an account-linking CSRF, so the browser must carry an AuraMail
+/// session of its own or the callback answers 401. The sheet says so up front and offers to open the web app.
+/// The callback then lands on `/mail?mailbox=…`, which the app can't observe, so when the user comes back it
+/// re-reads `GET /accounts` and looks for what changed.
 
 struct MailboxSignInRequest: Identifiable {
     /// "google" | "microsoft"
@@ -61,7 +64,7 @@ struct MailboxSignInWaitSheet: View {
     var body: some View {
         SheetScaffold(title: "Finish signing in to \(request.name)",
                       subtitle: "AuraMail never sees your password — \(request.name) grants it access to the mailbox instead.",
-                      width: 470) {
+                      width: 520) {
             VStack(alignment: .leading, spacing: 16) {
                 HStack(alignment: .top, spacing: 14) {
                     ProviderLogo(provider: request.logo, name: request.name, size: 40)
@@ -76,6 +79,18 @@ struct MailboxSignInWaitSheet: View {
                 .padding(14).frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color.washActive, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
+                Callout(symbol: "lock.shield", title: "Sign in to AuraMail in that browser first", tone: .accent) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("\(request.name) hands the mailbox back to your AuraMail server, and the server only accepts it from a browser that is already signed in to AuraMail. If the page says “Authentication required”, sign in there and start the \(request.name) sign-in again.")
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 8) {
+                            CopyField(value: model.api.serverURL)
+                            Button { openWebApp() } label: { Label("Open AuraMail", systemImage: "safari") }
+                                .auraButton(.secondary, .small)
+                        }
+                    }
+                }
+
                 if let openError {
                     Callout(symbol: "exclamationmark.triangle.fill", title: "Couldn’t start the sign-in", tone: .danger) { Text(openError) }
                 } else if let note {
@@ -87,9 +102,7 @@ struct MailboxSignInWaitSheet: View {
             if checking { ProgressView().controlSize(.small) }
             Spacer()
             Button("Cancel") { done(nil) }.auraButton(.ghost).keyboardShortcut(.cancelAction)
-            if openError != nil || note != nil {
-                AsyncButton(title: "Open the page again", symbol: "safari", busy: opening) { await launch() }
-            }
+            AsyncButton(title: "Open sign-in again", symbol: "arrow.clockwise", busy: opening) { await launch() }
             AsyncButton(title: "I’ve finished signing in", kind: .primary, busy: checking) { await check(automatic: false) }
                 .keyboardShortcut(.defaultAction)
         }
@@ -104,6 +117,12 @@ struct MailboxSignInWaitSheet: View {
             guard !opening, openError == nil, !checking else { return }
             Task { await check(automatic: true) }
         }
+    }
+
+    /// Opens the AuraMail web app so the user can sign in there — the browser session the callback needs.
+    private func openWebApp() {
+        guard let url = URL(string: model.api.serverURL + "/mail") else { return }
+        NSWorkspace.shared.open(url)
     }
 
     /// Fetches this flow's consent URL and hands it to the user's browser.
@@ -137,9 +156,10 @@ struct MailboxSignInWaitSheet: View {
         case .noChange:
             // An automatic check fires whenever the app is re-activated, including a quick tab away — stay quiet.
             guard !automatic else { return }
-            note = request.isReconnect
-                ? "AuraMail still can’t see a fresh \(request.name) sign-in for this mailbox. Finish it in your browser, then check again."
-                : "No new mailbox has arrived yet. Finish the sign-in in your browser — if it reported a problem, open the page again."
+            let what = request.isReconnect
+                ? "AuraMail still can’t see a fresh \(request.name) sign-in for this mailbox."
+                : "No new mailbox has arrived yet."
+            note = what + " If your browser showed an “Authentication required” error, sign in to AuraMail there first, then try again."
         }
     }
 

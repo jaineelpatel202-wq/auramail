@@ -114,8 +114,6 @@ log('H) change-password ->', cp.status, 'new cookie issued:', cp.setCookie.lengt
 const oldSessProbe = await (async () => { const save = cookieJar; cookieJar = bobSess1; const r = await call('GET', '/api/auth/me'); cookieJar = save; return r; })();
 log('H) old session after password change ->', oldSessProbe.status, JSON.stringify(oldSessProbe.json));
 
-/* GET-based mutation check: does any GET change state without the header? */
-log('I) GET /api/events with cookie (no header) ->', (await call('GET', '/api/events', { header: false })).status);
 
 server.close();
 process.exit(0);

@@ -163,13 +163,16 @@ export function EmailBody({
     () => prepareEmailBody({ html: message.html, text: message.text, messageId: message.id, attachments: message.attachments }),
     [message.html, message.text, message.id, message.attachments],
   );
-  const blocked = blockRemoteImages && prepared.hasRemoteContent && !allowRemote;
+  // The strict policy applies until the reader asks for images: detection decides only whether to explain why.
+  // (A sender can hide a remote URL from any detector — e.g. CSS escapes like url(http\3a //host/x.png) — so the
+  // content policy must never depend on having spotted it.)
+  const blocked = blockRemoteImages && !allowRemote;
   const srcDoc = useMemo(() => buildSrcDoc(prepared.html, { blockRemote: blocked, adaptiveDark }), [prepared.html, blocked, adaptiveDark]);
   const empty = !message.html?.trim() && !message.text?.trim();
 
   return (
     <div className="flex flex-col gap-2">
-      {blocked && (
+      {blocked && prepared.hasRemoteContent && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-separator bg-fill px-3.5 py-2 text-[0.8125rem] text-fg-2">
           <ImageOff className="size-4 shrink-0 text-fg-3" strokeWidth={1.9} />
           <span className="min-w-0 flex-1">Remote images are blocked to protect your privacy.</span>

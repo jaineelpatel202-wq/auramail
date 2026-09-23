@@ -22,8 +22,14 @@ app.set('trust proxy', 'loopback');
 
 app.use(securityHeaders());
 app.use(cookieParser());
-app.use(express.json({ limit: '30mb' }));
-app.use('/api', loadSession, csrfGuard, api);
+// Only the routes that carry a composed message (inline images are base64 in the HTML) need a large body. Everything
+// else — including anything reachable before the session is loaded — is capped low, so an unauthenticated client
+// can't make the server buffer and parse 30 MB per request.
+const bigBody = express.json({ limit: '30mb' });
+app.use('/api', loadSession, csrfGuard);
+for (const p of ['/api/send', '/api/drafts', '/api/ai']) app.use(p, bigBody);
+app.use(express.json({ limit: '1mb' }));
+app.use('/api', api);
 app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'Not found' });
 });

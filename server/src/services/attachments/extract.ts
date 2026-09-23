@@ -17,6 +17,52 @@ const MAX_CSV_ROWS = 500;
 /** Extracted text kept in the cache (prompt building trims further). */
 export const MAX_EXTRACTED_TEXT = 120_000;
 
+/**
+ * .docx/.xlsx are ZIP archives, and the size limits elsewhere bound the *compressed* bytes. A ~500 KB attachment can
+ * inflate to hundreds of megabytes and take the whole process down with it, so refuse the archive up front when its
+ * own directory says the contents are unreasonable. (Declared sizes come from the file, so treat them as a floor, not
+ * a promise: a liar only makes the total look bigger.)
+ */
+const MAX_INFLATED_BYTES = 64 * 1024 * 1024;
+const MAX_INFLATION_RATIO = 200;
+
+export class ArchiveTooLargeError extends Error {}
+
+/** Total uncompressed size declared by a ZIP's central directory, or null when it can't be read. */
+export function declaredInflatedSize(buf: Buffer): number | null {
+  // End of central directory: signature 0x06054b50, within the last 64KB + 22 bytes
+  const from = Math.max(0, buf.length - 65_557);
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= from; i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) return null;
+  let entries = buf.readUInt16LE(eocd + 10);
+  let offset = buf.readUInt32LE(eocd + 16);
+  // ZIP64: sizes/counts are in a separate record; treat as unbounded rather than guessing
+  if (entries === 0xffff || offset === 0xffffffff) return Number.POSITIVE_INFINITY;
+  let total = 0;
+  while (entries-- > 0) {
+    if (offset + 46 > buf.length || buf.readUInt32LE(offset) !== 0x02014b50) return null;
+    const uncompressed = buf.readUInt32LE(offset + 24);
+    total += uncompressed === 0xffffffff ? Number.POSITIVE_INFINITY : uncompressed;
+    offset += 46 + buf.readUInt16LE(offset + 28) + buf.readUInt16LE(offset + 30) + buf.readUInt16LE(offset + 32);
+  }
+  return total;
+}
+
+/** Throw before handing a zip-based document to a parser that has no size budget of its own. */
+export function assertSafeArchive(buf: Buffer, what: string) {
+  const total = declaredInflatedSize(buf);
+  if (total === null) return; // not a readable ZIP — the parser will reject it
+  if (total > MAX_INFLATED_BYTES || total / Math.max(1, buf.length) > MAX_INFLATION_RATIO) {
+    throw new ArchiveTooLargeError(`This ${what} expands to far more data than AuraMail will open (${Math.round(total / 1_048_576)} MB).`);
+  }
+}
+
 const TEXT_EXT = new Set(['txt', 'text', 'md', 'markdown', 'log', 'json', 'ics', 'ical', 'eml', 'yaml', 'yml', 'ini', 'cfg', 'conf', 'vcf', 'srt', 'nfo']);
 const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'avif', 'heic', 'heif', 'ico', 'tif', 'tiff']);
 
@@ -145,6 +191,7 @@ export function rowsToText(rows: string[][]): string {
 }
 
 async function readWorkbook(buf: Buffer, maxRows: number): Promise<{ sheets: { name: string; rows: string[][] }[]; truncated: boolean }> {
+  assertSafeArchive(buf, 'spreadsheet');
   const ExcelJS = (await import('exceljs')).default;
   const wb = new ExcelJS.Workbook();
   // exceljs typings expect its own Buffer flavour
@@ -261,8 +308,11 @@ export async function extractAttachment(content: Buffer, filename: string, conte
         return { preview: { ...base, kind: 'pdf' }, text: text.slice(0, MAX_EXTRACTED_TEXT) };
       }
       case 'docx': {
+        assertSafeArchive(content, 'document');
         const mammoth = (await import('mammoth')).default;
-        const [html, raw] = await Promise.all([mammoth.convertToHtml({ buffer: content }), mammoth.extractRawText({ buffer: content })]);
+        // Sequentially: running both passes at once doubles the peak memory of an already large document
+        const html = await mammoth.convertToHtml({ buffer: content });
+        const raw = await mammoth.extractRawText({ buffer: content });
         const clean = sanitizeHtml(html.value, DOCX_SANITIZE);
         const truncated = clean.length > 2_000_000;
         return {
@@ -336,6 +386,7 @@ export async function extractText(content: Buffer, filename: string, contentType
   if (kind === 'image' || kind === 'audio' || kind === 'video' || kind === 'unsupported' || kind === 'doc') return '';
   if (kind === 'docx') {
     try {
+      assertSafeArchive(content, 'document');
       const mammoth = (await import('mammoth')).default;
       return (await mammoth.extractRawText({ buffer: content })).value.slice(0, MAX_EXTRACTED_TEXT);
     } catch {

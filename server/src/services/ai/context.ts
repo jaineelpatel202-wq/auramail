@@ -93,15 +93,18 @@ export async function loadAttachmentTexts(
         .map((a) => a.id);
     }
     const valid = (ids ?? []).filter((id) => detail.attachments.some((a) => a.id === id)).slice(0, 6);
-    const results = await Promise.all(
-      valid.map((id) =>
-        Promise.race([
-          getAttachmentTextSafe(userId, detail.id, id),
-          new Promise<null>((r) => setTimeout(() => r(null), 20_000).unref()),
-        ]),
-      ),
-    );
-    for (const r of results) if (r && r.text.trim()) out.push({ filename: r.filename, text: trimAttachmentText(r.text, 4000), source: 'message' });
+    // One at a time, with a shared deadline: office parsers can use far more memory than the file's size suggests,
+    // and extracting several at once multiplied that. The race only stops us waiting — the work itself carries on —
+    // so running them sequentially is what actually bounds the peak.
+    const deadline = Date.now() + 30_000;
+    for (const id of valid) {
+      if (Date.now() >= deadline) break;
+      const r = await Promise.race([
+        getAttachmentTextSafe(userId, detail.id, id),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), Math.max(1_000, deadline - Date.now())).unref()),
+      ]);
+      if (r && r.text.trim()) out.push({ filename: r.filename, text: trimAttachmentText(r.text, 4000), source: 'message' });
+    }
   }
   for (const id of (uploadIds ?? []).slice(0, 6)) {
     const r = await getUploadText(userId, id);
