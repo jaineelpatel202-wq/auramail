@@ -7,26 +7,11 @@ import { toast } from 'sonner';
 import type { CalendarEntry, CalendarRsvp } from '@shared/types';
 import { Badge, Button, EmptyState, GlassPanel, Skeleton } from '@/components/ui';
 import { errorMessage, get, post } from '@/lib/api';
-import { useAccounts } from '@/lib/hooks';
+import { useAccounts, useLocalStorage } from '@/lib/hooks';
 import { cn } from '@/lib/utils';
 import { MeetingDialog } from '@/features/meetings/MeetingDialog';
+import { DAY, gridDays, groupByDay, rangeFor, startOfDay, step, time, titleFor, TimeGrid, WEEKDAYS, weekStart, YearGrid, type CalendarView } from './views';
 
-const DAY = 86_400_000;
-const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-
-const startOfDay = (ms: number) => new Date(new Date(ms).setHours(0, 0, 0, 0)).getTime();
-const monthStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), 1).getTime();
-const monthEnd = (d: Date) => new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime();
-
-/** The Monday-to-Sunday grid covering a whole month. */
-function gridDays(month: Date): number[] {
-  const first = new Date(monthStart(month));
-  const lead = (first.getDay() + 6) % 7;
-  const start = startOfDay(first.getTime() - lead * DAY);
-  return Array.from({ length: 42 }, (_, i) => start + i * DAY);
-}
-
-const time = (ms: number) => new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' }).format(ms);
 const dayLabel = (ms: number) => new Intl.DateTimeFormat(undefined, { weekday: 'long', day: 'numeric', month: 'long' }).format(ms);
 
 function describeWhen(e: CalendarEntry): string {
@@ -34,8 +19,18 @@ function describeWhen(e: CalendarEntry): string {
   return `${time(e.start)} – ${time(e.end)}`;
 }
 
+const VIEWS: { id: CalendarView; label: string }[] = [
+  { id: 'day', label: 'Day' },
+  { id: 'week', label: 'Week' },
+  { id: 'month', label: 'Month' },
+  { id: 'year', label: 'Year' },
+];
+
 export function CalendarPage() {
-  const [month, setMonth] = useState(() => new Date());
+  const [view, setView] = useLocalStorage<CalendarView>('am.calendar.view', 'month');
+  /** The point in time the current view is centred on. */
+  const [anchor, setAnchor] = useState<number>(() => Date.now());
+  const month = useMemo(() => new Date(anchor), [anchor]);
   const [selectedDay, setSelectedDay] = useState<number>(() => startOfDay(Date.now()));
   const [openEntry, setOpenEntry] = useState<CalendarEntry | null>(null);
   const [meetingOpen, setMeetingOpen] = useState(false);
@@ -43,9 +38,8 @@ export function CalendarPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
 
-  // A month either side, so the grid's leading and trailing days aren't empty
-  const from = monthStart(month) - 7 * DAY;
-  const to = monthEnd(month) + 7 * DAY;
+  // Each view asks for the window it needs, with a margin so its edges aren't empty.
+  const { from, to } = useMemo(() => rangeFor(view, anchor), [view, anchor]);
   const key = ['calendar', from, to] as const;
   const { data: entries = [], isLoading, isError, error, refetch } = useQuery({
     queryKey: key,
@@ -53,20 +47,7 @@ export function CalendarPage() {
     staleTime: 30_000,
   });
 
-  const byDay = useMemo(() => {
-    const map = new Map<number, CalendarEntry[]>();
-    for (const e of entries) {
-      // An entry spanning days appears on each of them
-      for (let d = startOfDay(e.start); d < e.end; d += DAY) {
-        const list = map.get(d) ?? [];
-        list.push(e);
-        map.set(d, list);
-        if (list.length > 40) break;
-      }
-    }
-    for (const list of map.values()) list.sort((a, b) => a.start - b.start);
-    return map;
-  }, [entries]);
+  const byDay = useMemo(() => groupByDay(entries), [entries]);
 
   const rsvp = useMutation({
     mutationFn: ({ id, response }: { id: string; response: CalendarRsvp }) => post<CalendarEntry>(`/calendar/entries/${id}/rsvp`, { response }),
@@ -85,23 +66,41 @@ export function CalendarPage() {
     <div className="flex min-h-0 flex-1 flex-col gap-4">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <Button size="sm" variant="ghost" aria-label="Previous month" onClick={() => setMonth((m) => new Date(m.getFullYear(), m.getMonth() - 1, 1))}>
+          <Button size="sm" variant="ghost" aria-label={`Previous ${view}`} onClick={() => setAnchor((a) => step(view, a, -1))}>
             <ChevronLeft className="size-4" />
           </Button>
-          <h1 className="min-w-[11ch] text-center text-lg font-semibold text-fg">{new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' }).format(month)}</h1>
-          <Button size="sm" variant="ghost" aria-label="Next month" onClick={() => setMonth((m) => new Date(m.getFullYear(), m.getMonth() + 1, 1))}>
+          <h1 className="min-w-[14ch] text-center text-lg font-semibold text-fg">{titleFor(view, anchor)}</h1>
+          <Button size="sm" variant="ghost" aria-label={`Next ${view}`} onClick={() => setAnchor((a) => step(view, a, 1))}>
             <ChevronRight className="size-4" />
           </Button>
           <Button
             size="sm"
             variant="secondary"
             onClick={() => {
-              setMonth(new Date());
+              setAnchor(Date.now());
               setSelectedDay(startOfDay(Date.now()));
             }}
           >
             Today
           </Button>
+        </div>
+
+        <div className="flex items-center gap-0.5 rounded-full bg-fill p-0.5" role="tablist" aria-label="Calendar view">
+          {VIEWS.map((v) => (
+            <button
+              key={v.id}
+              type="button"
+              role="tab"
+              aria-selected={view === v.id}
+              onClick={() => setView(v.id)}
+              className={cn(
+                'rounded-full px-3 py-1 text-[0.8125rem] font-medium transition-colors',
+                view === v.id ? 'bg-glass-strong text-fg shadow-[0_1px_2px_rgba(15,23,42,0.1)]' : 'text-fg-2 hover:text-fg',
+              )}
+            >
+              {v.label}
+            </button>
+          ))}
         </div>
         <Button variant="primary" icon={<CalendarPlus className="size-4" />} onClick={() => setMeetingOpen(true)}>
           New meeting
@@ -114,52 +113,79 @@ export function CalendarPage() {
             <EmptyState icon={<CalendarDays />} title="Couldn’t load your calendar" description={errorMessage(error)} action={<Button onClick={() => refetch()}>Try again</Button>} />
           ) : (
             <>
-              <div className="grid grid-cols-7 gap-1 px-1 pb-1.5">
-                {WEEKDAYS.map((d) => (
-                  <div key={d} className="text-center text-[0.75rem] font-medium text-fg-2">
-                    {d}
+              {view === 'year' ? (
+                <YearGrid
+                  year={month.getFullYear()}
+                  byDay={byDay}
+                  selectedDay={selectedDay}
+                  onPickDay={(day, next) => {
+                    setSelectedDay(startOfDay(day));
+                    setAnchor(day);
+                    setView(next);
+                  }}
+                />
+              ) : view === 'day' || view === 'week' ? (
+                <TimeGrid
+                  days={view === 'day' ? [startOfDay(anchor)] : Array.from({ length: 7 }, (_, i) => weekStart(anchor) + i * DAY)}
+                  byDay={byDay}
+                  selectedDay={selectedDay}
+                  onPickDay={setSelectedDay}
+                  onOpen={setOpenEntry}
+                />
+              ) : (
+                <>
+                  <div className="grid grid-cols-7 gap-1 px-1 pb-1.5">
+                    {WEEKDAYS.map((d) => (
+                      <div key={d} className="text-center text-[0.75rem] font-medium text-fg-2">
+                        {d}
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
-              <div className="grid min-h-0 flex-1 grid-cols-7 grid-rows-6 gap-1">
-                {gridDays(month).map((day) => {
-                  const list = byDay.get(day) ?? [];
-                  const inMonth = new Date(day).getMonth() === month.getMonth();
-                  const isToday = day === startOfDay(Date.now());
-                  return (
-                    <button
-                      key={day}
-                      type="button"
-                      onClick={() => setSelectedDay(day)}
-                      aria-current={day === selectedDay ? 'date' : undefined}
-                      className={cn(
-                        'flex min-h-0 flex-col gap-0.5 rounded-[10px] border p-1.5 text-left transition-colors',
-                        day === selectedDay ? 'border-accent bg-accent-soft' : 'border-transparent hover:bg-fill-hover',
-                        !inMonth && 'opacity-45',
-                      )}
-                    >
-                      <span className={cn('text-[0.75rem] font-semibold', isToday ? 'text-accent-text' : 'text-fg')}>{new Date(day).getDate()}</span>
-                      <span className="flex min-h-0 flex-col gap-0.5 overflow-hidden">
-                        {isLoading
-                          ? null
-                          : list.slice(0, 3).map((e) => (
-                              <span
-                                key={`${e.id}-${day}`}
-                                className={cn(
-                                  'truncate rounded px-1 py-px text-[0.6875rem] leading-tight',
-                                  e.status === 'cancelled' ? 'text-fg-3 line-through' : e.source === 'meeting' ? 'bg-accent/15 text-accent-text' : 'bg-fill-active text-fg',
-                                )}
-                                title={e.title}
-                              >
-                                {e.allDay ? e.title : `${time(e.start)} ${e.title}`}
-                              </span>
-                            ))}
-                        {list.length > 3 && <span className="px-1 text-[0.6875rem] text-fg-2">+{list.length - 3} more</span>}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+                  <div className="grid min-h-0 flex-1 grid-cols-7 grid-rows-6 gap-1">
+                    {gridDays(month).map((day) => {
+                      const list = byDay.get(day) ?? [];
+                      const inMonth = new Date(day).getMonth() === month.getMonth();
+                      const isToday = day === startOfDay(Date.now());
+                      return (
+                        <button
+                          key={day}
+                          type="button"
+                          onClick={() => setSelectedDay(day)}
+                          onDoubleClick={() => {
+                            setAnchor(day);
+                            setView('day');
+                          }}
+                          aria-current={day === selectedDay ? 'date' : undefined}
+                          className={cn(
+                            'flex min-h-0 flex-col gap-0.5 rounded-[10px] border p-1.5 text-left transition-colors',
+                            day === selectedDay ? 'border-accent bg-accent-soft' : 'border-transparent hover:bg-fill-hover',
+                            !inMonth && 'opacity-45',
+                          )}
+                        >
+                          <span className={cn('text-[0.75rem] font-semibold', isToday ? 'text-accent-text' : 'text-fg')}>{new Date(day).getDate()}</span>
+                          <span className="flex min-h-0 flex-col gap-0.5 overflow-hidden">
+                            {isLoading
+                              ? null
+                              : list.slice(0, 3).map((e) => (
+                                  <span
+                                    key={`${e.id}-${day}`}
+                                    className={cn(
+                                      'truncate rounded px-1 py-px text-[0.6875rem] leading-tight',
+                                      e.status === 'cancelled' ? 'text-fg-3 line-through' : e.source === 'meeting' ? 'bg-accent/15 text-accent-text' : 'bg-fill-active text-fg',
+                                    )}
+                                    title={e.title}
+                                  >
+                                    {e.allDay ? e.title : `${time(e.start)} ${e.title}`}
+                                  </span>
+                                ))}
+                            {list.length > 3 && <span className="px-1 text-[0.6875rem] text-fg-2">+{list.length - 3} more</span>}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
             </>
           )}
         </GlassPanel>
