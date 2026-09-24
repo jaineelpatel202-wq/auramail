@@ -15,6 +15,12 @@ struct AIAssistCard: View {
     @State private var summaryError: String?
     @State private var suggestions: [ReplySuggestion]?
     @State private var suggestionsError = false
+    @State private var commands: [ReplyCommand] = []
+    @State private var running: String?
+    @State private var asking = false
+    @State private var ask = ""
+    /// False once this card is gone, so a slow answer cannot open a composer over something else.
+    @State private var live = true
 
     private var suggestionsEnabled: Bool { model.settings.ai.smartSuggestions && !message.isOutgoing && message.isDraft != true && message.isSpam != true }
 
@@ -45,6 +51,7 @@ struct AIAssistCard: View {
                     if let summaryError { Text(summaryError).auraFont(12.5).foregroundStyle(.danger) }
                     if let s = summary { summaryBlock(s) }
                     if suggestionsEnabled { suggestionsBlock }
+                    if !message.isOutgoing && message.isDraft != true { commandRow }
                 }
                 .padding(.horizontal, 12).padding(.bottom, 12)
                 .transition(.opacity)
@@ -53,6 +60,7 @@ struct AIAssistCard: View {
         .background(Color.glassStrong, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.hairline))
         .debugHook(model) { a in if a == "summarize" { Task { await summarize() } } }
+        .onDisappear { live = false }
         .task(id: message.id) {
             guard suggestionsEnabled else { return }
             do { suggestions = try await model.api.suggestions(messageId: message.id) } catch { suggestionsError = true }
@@ -88,7 +96,7 @@ struct AIAssistCard: View {
                 if s.isEmpty { Text("No suggestions for this message.").auraFont(12).foregroundStyle(.ink3) }
                 FlowLayout(spacing: 7) {
                     ForEach(s) { sug in
-                        Button { model.compose = suggestionReply(sug) } label: {
+                        Button { use(sug) } label: {
                             HStack(spacing: 5) {
                                 if sug.source == "learned" { Text("LEARNED").auraFont(9, .heavy).foregroundStyle(t.accentText).padding(.horizontal, 5).frame(height: 15).background(Color.glassStrong, in: Capsule()) }
                                 else { Image(systemName: sug.source == "ai" ? "sparkles" : "pencil.line").auraFont(11).foregroundStyle(sug.source == "ai" ? t.accentText : Color.ink3) }
@@ -111,6 +119,76 @@ struct AIAssistCard: View {
         }
     }
 
+    /// Tell the reply what to do, rather than write it from nothing. Each command is written in the user's own
+    /// voice, and works with no model installed.
+    private var commandRow: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            FlowLayout(spacing: 6) {
+                ForEach(commands) { c in
+                    Button { run(c.id) } label: {
+                        HStack(spacing: 4) {
+                            if running == c.id { ProgressView().controlSize(.small).scaleEffect(0.6).frame(width: 11, height: 11) }
+                            Text(c.label).auraFont(12, .medium).foregroundStyle(.ink2)
+                        }
+                        .padding(.horizontal, 10).frame(height: 26)
+                        .background(Color.washActive, in: Capsule())
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help(c.hint)
+                    .disabled(running != nil)
+                }
+                Button { withAnimation(t.spring) { asking.toggle() } } label: {
+                    Text("Tell it what to say…").auraFont(12, .semibold).foregroundStyle(t.accentText)
+                        .padding(.horizontal, 8).frame(height: 26).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            if asking {
+                HStack(spacing: 7) {
+                    TextField("e.g. tell them I’m on leave until the 4th", text: $ask)
+                        .textFieldStyle(.plain).auraFont(12.5).foregroundStyle(.ink)
+                        .padding(.horizontal, 10).frame(height: 28)
+                        .background(Color.inputFill, in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.inputBorder))
+                        .onSubmit { if !ask.trimmingCharacters(in: .whitespaces).isEmpty { run(ask) } }
+                    Button("Write it") { run(ask) }
+                        .auraButton(.primary, .small)
+                        .disabled(ask.trimmingCharacters(in: .whitespaces).isEmpty || running != nil)
+                }
+            }
+        }
+        .task {
+            if commands.isEmpty { commands = (try? await model.api.replyCommands()) ?? [] }
+        }
+    }
+
+    /// Put a suggestion in the composer, and park it so that whatever is finally sent becomes the lesson.
+    private func use(_ sug: ReplySuggestion) {
+        model.compose = suggestionReply(sug)
+        Task { await model.api.suggestionUsed(messageId: message.id, text: sug.text, source: sug.source) }
+    }
+
+    private func run(_ command: String) {
+        let text = command.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty, running == nil else { return }
+        running = text
+        Task {
+            defer { running = nil }
+            do {
+                let draft = try await model.api.runCommand(text, messageId: message.id, accountId: message.accountId)
+                guard live else { return }
+                var reply = replyDraft(model, message, "reply")
+                reply.initialHtml = paragraphs(draft.text)
+                model.compose = reply
+                asking = false
+                ask = ""
+            } catch {
+                model.show(error.localizedDescription)
+            }
+        }
+    }
+
     private func summarize() async {
         summarizing = true; summaryError = nil
         defer { summarizing = false }
@@ -123,8 +201,15 @@ struct AIAssistCard: View {
 
     private func suggestionReply(_ s: ReplySuggestion) -> ComposeDraft {
         var d = replyDraft(model, message, "reply")
-        d.initialHtml = s.text.components(separatedBy: "\n\n").map { "<p>" + EmailHTML.escape($0).replacingOccurrences(of: "\n", with: "<br>") + "</p>" }.joined()
+        d.initialHtml = paragraphs(s.text)
         return d
+    }
+
+    /// Plain text from the server into the editor's paragraphs, escaped.
+    private func paragraphs(_ text: String) -> String {
+        text.components(separatedBy: "\n\n")
+            .map { "<p>" + EmailHTML.escape($0).replacingOccurrences(of: "\n", with: "<br>") + "</p>" }
+            .joined()
     }
 
     private func aiReply() -> ComposeDraft {

@@ -503,7 +503,14 @@ export function styleCard(userId: string): StyleCard {
     updatedAt: s.updatedAt,
   });
   if (accounts.length > 1) out.push(entry('', 'All mailboxes', getStyleSummary(userId)));
-  for (const a of accounts) out.push(entry(a.id, a.displayName || a.email, getStyleSummary(userId, a.id)));
+  for (const a of accounts) {
+    // getProfile falls back to the all-accounts profile when a mailbox has no profile of its own, which is right
+    // for writing a draft — better someone's voice than none — but wrong here. Reporting a mailbox that has never
+    // sent anything as having a greeting, a register and twelve samples is simply untrue, and this card exists to
+    // be believed.
+    const own = getProfile(userId, a.id);
+    out.push(entry(a.id, a.displayName || a.email, own && own !== getProfile(userId, '') ? getStyleSummary(userId, a.id) : summarizeProfile(null)));
+  }
   const profile = getProfile(userId, '');
   const stats = auraStats(userId);
   return {

@@ -27,6 +27,9 @@ const ACTION_PROMPTS: Record<AIRewriteRequest['action'], string> = {
   continue: 'Continue writing from where it stops with 1-3 natural sentences, then return the full text including the original.',
 };
 
+/** Actions whose result should sound like the user. The rest are told exactly what to change already. */
+const VOICE_ACTIONS = new Set<AIRewriteRequest['action']>(['improve', 'continue']);
+
 export async function rewrite(userId: string, req: AIRewriteRequest): Promise<AIRewriteResponse> {
   const settings = getSettings(userId);
   const style = getStyleSummary(userId);
@@ -35,14 +38,15 @@ export async function rewrite(userId: string, req: AIRewriteRequest): Promise<AI
   const plain = isHtml ? htmlToPlainParagraphs(req.text) : req.text;
   if (!plain.trim()) return { text: req.text, cached: false };
 
-  const { value, cached: hit } = await cached<string>(userId, 'rewrite', resolved.isLLM ? resolved.provider.id : 'local', resolved.provider.model, { action: req.action, text: req.text, html: isHtml, tone: settings.ai.tone, sign: style.signName, voice: voiceTraits(style).join('|') }, async () => {
+  const { value, cached: hit } = await cached<string>(userId, 'rewrite', resolved.isLLM ? resolved.provider.id : 'local', resolved.provider.model, { action: req.action, text: req.text, html: isHtml, tone: settings.ai.tone, sign: style.signName, voice: VOICE_ACTIONS.has(req.action) ? voiceTraits(style).join('|') : '' }, async () => {
     const r = await runAI(resolved, {
       llm: async (p) => {
         const raw = await p.generate({
-          // This text is about to be sent as the user. Editing it in the model's default voice is how "Friendlier"
-          // came back sounding like nobody — the learned traits belong here, minus anything about greetings,
-          // which this prompt is told to leave exactly as it found them.
-          system: `${SYSTEM_BASE} You edit email text. ${ACTION_PROMPTS[req.action]} ${voiceTraits(style).join(' ')} Keep the greeting and sign-off lines if present, unchanged. Output only the rewritten email text.`,
+          // This text is about to be sent as the user, so where the edit is open-ended it should land in their
+          // voice. Only where the action does not already dictate the wording: "Fix spelling and grammar only,
+          // do not change wording otherwise" and a rhythm instruction are a contradiction, and "formal" and
+          // "friendly" set the register themselves.
+          system: `${SYSTEM_BASE} You edit email text. ${ACTION_PROMPTS[req.action]} ${VOICE_ACTIONS.has(req.action) ? voiceTraits(style).join(' ') + ' ' : ''}Keep the greeting and sign-off lines if present, unchanged. Output only the rewritten email text.`,
           prompt: `"""\n${capText(plain, 6000)}\n"""`,
           maxTokens: Math.min(1200, Math.round(plain.length / 2.5) + 200),
           temperature: req.action === 'fix_grammar' ? 0.1 : 0.4,

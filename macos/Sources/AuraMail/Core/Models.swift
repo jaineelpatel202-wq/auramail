@@ -349,6 +349,14 @@ struct AttachmentPreview: Codable {
     var truncated: Bool?
 }
 
+/// One of the named reply commands offered by the server (GET /ai/commands).
+struct ReplyCommand: Codable, Identifiable, Hashable {
+    let id: String
+    var label: String
+    var hint: String
+    var replyOnly: Bool
+}
+
 struct Page<T: Codable>: Codable { var items: [T]; var nextCursor: String?; var total: Int? }
 
 struct SearchResponse: Codable { var items: [MessageSummary]; var total: Int; var nextCursor: String?; var tookMs: Double? }

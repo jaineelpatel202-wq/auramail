@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import { REPLY_COMMANDS } from '../src/services/ai/commands';
 import { instructionSentences, stanceFromInstruction } from '../src/services/ai/engine/compose';
 import { styleCard } from '../src/services/ai/style';
-import { makeUser } from './fixtures';
+import { countMemory, rememberDraft } from '../src/services/ai/aura/memory';
+import { addAccount, makeUser } from './fixtures';
 
 test('every command reads as a sentence the user could send, not an order to a writer', () => {
   const ref = new Date('2026-10-01T09:00:00Z');
@@ -62,4 +63,36 @@ test('the style card reports what has been learned, and admits when nothing has'
   // A blank profile must not invent a greeting — that is the wrong-and-permanent case this card exists to expose.
   assert.equal(card.accounts[0].greeting, undefined);
   assert.equal(card.accounts[0].signoff, undefined);
+});
+
+test('only mail that can carry a voice is parked, and one message never floods the queue', async () => {
+  const { userId, accountId } = await makeUser('learn@example.com');
+  const pending = () => countMemory(userId, 'pending');
+
+  // Canned quick replies are the same handful of sentences for everyone; learning from them teaches boilerplate.
+  rememberDraft(userId, accountId, { mode: 'reply', replyTo: 'm1', subject: 'x', from: 'a', fromAddress: 'a@b.c', incomingText: 'x', text: 'Sounds good, thanks!', model: 'suggestion' });
+  assert.equal(pending(), 1);
+
+  // Clicking through several suggestions on the SAME message must replace, not accumulate — the queue is capped
+  // at 30 per user and genuine drafts waiting to become lessons would be evicted.
+  for (const t of ['Second idea', 'Third idea', 'Fourth idea']) {
+    rememberDraft(userId, accountId, { mode: 'reply', replyTo: 'm1', subject: 'x', from: 'a', fromAddress: 'a@b.c', incomingText: 'x', text: t, model: 'suggestion' });
+  }
+  assert.equal(pending(), 1, 'still one entry for that message');
+
+  // A different message is its own entry.
+  rememberDraft(userId, accountId, { mode: 'reply', replyTo: 'm2', subject: 'y', from: 'a', fromAddress: 'a@b.c', incomingText: 'y', text: 'Different thread', model: 'suggestion' });
+  assert.equal(pending(), 2);
+});
+
+test('a mailbox that has never sent anything reports no voice, not the other mailbox’s', async () => {
+  const ctx = await makeUser('first@example.com');
+  const second = addAccount(ctx.userId, 'second@example.com');
+  const card = styleCard(ctx.userId);
+
+  const row = card.accounts.find((a) => a.accountId === second.accountId)!;
+  assert.equal(row.samples, 0, 'nothing sent from this mailbox');
+  assert.equal(row.greeting, undefined, 'and so no greeting may be claimed for it');
+  assert.equal(row.signoff, undefined);
+  assert.deepEqual(row.topPhrases, []);
 });

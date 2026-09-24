@@ -58,7 +58,7 @@ export function AiAssist({ message, threadId, messageCount }: { message: Message
     openComposer({ mode: 'reply', relatedMessageId: message.id, accountId: message.accountId, html: textToParagraphs(s.text) });
     // Park it so that whatever is finally sent — this text, or this text edited — becomes the lesson. Without
     // this the suggestions taught nothing, however many of them were used.
-    void post('/ai/suggestions/used', { messageId: message.id, text: s.text }).catch(() => undefined);
+    void post('/ai/suggestions/used', { messageId: message.id, text: s.text, source: s.source }).catch(() => undefined);
   };
 
   /**

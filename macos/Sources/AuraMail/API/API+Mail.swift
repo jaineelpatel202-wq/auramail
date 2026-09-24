@@ -156,6 +156,20 @@ extension APIClient {
         return (try await call("POST", "/ai/extract-event", json: ["messageId": messageId]) as R).event
     }
     func aiDraft(_ body: [String: Any]) async throws -> AIDraftResponse { try await call("POST", "/ai/draft", json: body) }
+    /// The named things a reply can be told to do (and free text works in the same call).
+    func replyCommands() async throws -> [ReplyCommand] { try await get("/ai/commands") }
+    func runCommand(_ command: String, messageId: String?, accountId: String?) async throws -> AIDraftResponse {
+        var body: [String: Any] = ["command": command]
+        if let messageId { body["messageId"] = messageId }
+        if let accountId { body["accountId"] = accountId }
+        return try await call("POST", "/ai/command", json: body)
+    }
+    /// A suggestion went into the composer — park it so that whatever is sent becomes the lesson.
+    func suggestionUsed(messageId: String, text: String, source: String?) async {
+        var body: [String: Any] = ["messageId": messageId, "text": text]
+        if let source { body["source"] = source }
+        _ = try? await call("POST", "/ai/suggestions/used", json: body) as [String: Bool]
+    }
     func aiRewrite(text: String, action: String) async throws -> AIRewriteResponse { try await call("POST", "/ai/rewrite", json: ["text": text, "action": action, "html": false]) }
     func writingCheck(_ text: String) async throws -> [WritingSuggestion] { try await call("POST", "/ai/writing-check", json: ["text": text]) }
 

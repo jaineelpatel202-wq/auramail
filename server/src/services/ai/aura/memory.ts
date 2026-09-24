@@ -148,6 +148,15 @@ export function lessonKeyText(l: Pick<LessonData, 'subject' | 'incomingText' | '
 /** Remember an AI draft; if it's sent (mostly as written or edited), it becomes a lesson. */
 export function rememberDraft(userId: string, accountId: string | null, data: LessonData) {
   if (!accountId || !getSettings(userId).ai.auraLessons || !data.text.trim()) return;
+  // One pending draft per message answered. Without this, clicking through the suggestions on a single email
+  // inserts one row per click and the 30-row cap quietly evicts genuine drafts waiting to become lessons.
+  if (data.replyTo) {
+    for (const r of rows(userId, 'pending', MAX_PENDING)) {
+      if (r.account_id !== accountId) continue;
+      const prev = tryDecryptJson<LessonData | null>(userId, r.data_enc, null);
+      if (prev?.replyTo === data.replyTo) db.prepare('DELETE FROM ai_memory WHERE id = ? AND user_id = ?').run(r.id, userId);
+    }
+  }
   insert(userId, 'pending', accountId, data);
   prune(userId, 'pending', MAX_PENDING);
 }

@@ -116,8 +116,11 @@ aiRouter.get(
 aiRouter.post(
   '/suggestions/used',
   route((req, res) => {
-    const { messageId, text } = parse(z.object({ messageId: id, text: z.string().max(20_000) }), req.body);
-    rememberSuggestionUsed(uid(req), messageId, text);
+    const { messageId, text, source } = parse(
+      z.object({ messageId: id, text: z.string().max(20_000), source: opt(z.enum(['learned', 'quick', 'ai'])) }),
+      req.body,
+    );
+    rememberSuggestionUsed(uid(req), messageId, text, source);
     res.json({ ok: true });
   }),
 );

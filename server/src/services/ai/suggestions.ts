@@ -12,7 +12,7 @@ import { getProfile, getStyleSummary } from './style';
 import { buildAuraContext } from './aura/context';
 import { parseJsonLoose, SYSTEM_BASE, voiceBodyLine } from './prompts';
 import { rememberDraft } from './aura/memory';
-import { hashMessageId } from '../store';
+import { storedMessageIdHash } from '../store';
 
 const MIN_SIMILARITY = 0.18;
 
@@ -156,9 +156,14 @@ export async function getSuggestions(userId: string, messageId: string): Promise
  * Without this the highest-volume surface in the app taught it nothing at all: `rememberDraft` had exactly one
  * caller, "Draft reply with AI", and a reply written from a suggestion left no trace.
  */
-export function rememberSuggestionUsed(userId: string, messageId: string, text: string): void {
+export function rememberSuggestionUsed(userId: string, messageId: string, text: string, source?: ReplySuggestion['source']): void {
   const body = text.trim();
   if (!body) return;
+  // The canned quick replies ("Sounds good, thanks!") are the same handful of sentences for everyone. Parking one
+  // means a sent reply that happens to share 45% of its few words promotes boilerplate into the lesson store,
+  // where it then comes back as a "learned" suggestion. Only mail that could actually carry the user's voice is
+  // worth learning from.
+  if (source === 'quick') return;
   // loadMessageContext already checks the message belongs to this user (requireMessage) and hands back the
   // decrypted detail, so there is no second lookup to make.
   const ctx = loadMessageContext(userId, messageId, 0);
@@ -166,7 +171,7 @@ export function rememberSuggestionUsed(userId: string, messageId: string, text: 
   rememberDraft(userId, d.accountId, {
     mode: 'reply',
     replyTo: d.id,
-    replyToHash: hashMessageId(userId, d.id),
+    replyToHash: storedMessageIdHash(userId, d.id),
     subject: d.subject,
     from: d.from.name || d.from.address,
     fromAddress: d.from.address,

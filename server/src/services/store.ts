@@ -393,6 +393,15 @@ export function normalizeSubject(subject: string): string {
 export const normalizeMessageId = (id: string) => id.trim().replace(/^<|>$/g, '').toLowerCase();
 
 export const hashMessageId = (userId: string, messageId: string) => blindHash(userId, normalizeMessageId(messageId), 'msgid');
+
+/**
+ * The stored hash of a message's RFC822 Message-ID, looked up by row id.
+ *
+ * Not the same as `hashMessageId(userId, row.id)`: that hashes the internal row id, which is not a Message-ID and
+ * so can never match another message's `in_reply_to_hash`.
+ */
+export const storedMessageIdHash = (userId: string, rowId: string): string | undefined =>
+  db.prepare<[string, string], { h: string | null }>('SELECT message_id_hash AS h FROM messages WHERE id = ? AND user_id = ?').get(rowId, userId)?.h ?? undefined;
 export const hashAddress = (userId: string, address: string) => blindHash(userId, address.trim().toLowerCase(), 'addr');
 export const hashDomain = (userId: string, domain: string) => blindHash(userId, domain.trim().toLowerCase(), 'domain');
 export const domainOf = (address: string) => (address.split('@')[1] ?? '').trim().toLowerCase();

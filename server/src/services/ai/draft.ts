@@ -1,6 +1,7 @@
 /** AI drafting (/ai/draft) — reply/forward/new, informed by thread, attachments, uploads and learned style. */
 import type { AIDraftRequest, AIDraftResponse } from '@shared/types';
 import { db } from '../../db';
+import { storedMessageIdHash } from '../store';
 import { getSettings } from '../settings';
 import { cached } from './cache';
 import { resolveProvider, runAI } from './providers';
@@ -138,7 +139,7 @@ export async function generateDraft(userId: string, req: AIDraftRequest): Promis
       rememberDraft(userId, accountId, {
         mode: req.mode,
         replyTo: ctx?.detail.id,
-        replyToHash: ctx ? messageIdHash(userId, ctx.detail.id) : undefined,
+        replyToHash: ctx ? storedMessageIdHash(userId, ctx.detail.id) : undefined,
         subject: ctx?.detail.subject ?? value.subject ?? '',
         from: ctx?.detail.from.name || ctx?.detail.from.address || '',
         fromAddress: ctx?.detail.from.address ?? '',
@@ -162,9 +163,7 @@ export async function generateDraft(userId: string, req: AIDraftRequest): Promis
   };
 }
 
-function messageIdHash(userId: string, messageId: string): string | undefined {
-  return db.prepare<[string, string], { h: string | null }>('SELECT message_id_hash AS h FROM messages WHERE id = ? AND user_id = ?').get(messageId, userId)?.h ?? undefined;
-}
+
 
 /** Similarity a lesson/past reply needs before the built-in engine reuses it as a whole draft */
 const STUDENT_MIN_SIMILARITY = 0.6;
