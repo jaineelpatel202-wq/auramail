@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router';
 import { motion } from 'motion/react';
@@ -10,7 +10,7 @@ import { errorMessage, get, post } from '@/lib/api';
 import { useAccounts, useLocalStorage } from '@/lib/hooks';
 import { cn } from '@/lib/utils';
 import { MeetingDialog } from '@/features/meetings/MeetingDialog';
-import { DAY, gridDays, groupByDay, rangeFor, startOfDay, step, time, titleFor, TimeGrid, WEEKDAYS, weekStart, YearGrid, type CalendarView } from './views';
+import { AccountDot, DAY, gridDays, groupByDay, rangeFor, startOfDay, step, time, titleFor, TimeGrid, WEEKDAYS, weekStart, YearGrid, type CalendarView } from './views';
 
 const dayLabel = (ms: number) => new Intl.DateTimeFormat(undefined, { weekday: 'long', day: 'numeric', month: 'long' }).format(ms);
 
@@ -59,8 +59,22 @@ export function CalendarPage() {
     onError: (err) => toast.error('Couldn’t send your reply', { description: errorMessage(err) }),
   });
 
+  // This detail panel is hand-rolled rather than the shared Modal, which handles this itself — so Escape has to be
+  // wired up here, or the only way out of an appointment is the mouse.
+  useEffect(() => {
+    if (!openEntry) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenEntry(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [openEntry]);
+
   const todayList = byDay.get(selectedDay) ?? [];
   const accountOf = (id: string) => accounts.find((a) => a.id === id);
+  const colorOf = (id: string) => accountOf(id)?.color;
+  /** Only worth a legend when there is more than one mailbox to tell apart. */
+  const legend = accounts.length > 1 ? accounts : [];
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
@@ -102,9 +116,21 @@ export function CalendarPage() {
             </button>
           ))}
         </div>
-        <Button variant="primary" icon={<CalendarPlus className="size-4" />} onClick={() => setMeetingOpen(true)}>
-          New meeting
-        </Button>
+        <div className="flex items-center gap-3">
+          {legend.length > 0 && (
+            <div className="hidden items-center gap-2.5 md:flex" aria-label="Mailbox colours">
+              {legend.map((a) => (
+                <span key={a.id} className="flex items-center gap-1.5 text-[0.75rem] text-fg-2" title={a.email}>
+                  <AccountDot color={a.color} />
+                  <span className="max-w-[12ch] truncate">{a.displayName || a.email}</span>
+                </span>
+              ))}
+            </div>
+          )}
+          <Button variant="primary" icon={<CalendarPlus className="size-4" />} onClick={() => setMeetingOpen(true)}>
+            New meeting
+          </Button>
+        </div>
       </header>
 
       <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
@@ -118,6 +144,8 @@ export function CalendarPage() {
                   year={month.getFullYear()}
                   byDay={byDay}
                   selectedDay={selectedDay}
+                  colorOf={colorOf}
+                  onOpen={setOpenEntry}
                   onPickDay={(day, next) => {
                     setSelectedDay(startOfDay(day));
                     setAnchor(day);
@@ -129,6 +157,7 @@ export function CalendarPage() {
                   days={view === 'day' ? [startOfDay(anchor)] : Array.from({ length: 7 }, (_, i) => weekStart(anchor) + i * DAY)}
                   byDay={byDay}
                   selectedDay={selectedDay}
+                  colorOf={colorOf}
                   onPickDay={setSelectedDay}
                   onOpen={setOpenEntry}
                 />
@@ -169,13 +198,26 @@ export function CalendarPage() {
                               : list.slice(0, 3).map((e) => (
                                   <span
                                     key={`${e.id}-${day}`}
+                                    role="button"
+                                    tabIndex={0}
+                                    onClick={(ev) => {
+                                      ev.stopPropagation();
+                                      setOpenEntry(e);
+                                    }}
+                                    onKeyDown={(ev) => {
+                                      if (ev.key === 'Enter' || ev.key === ' ') {
+                                        ev.stopPropagation();
+                                        setOpenEntry(e);
+                                      }
+                                    }}
                                     className={cn(
-                                      'truncate rounded px-1 py-px text-[0.6875rem] leading-tight',
+                                      'flex items-center gap-1 truncate rounded px-1 py-px text-[0.6875rem] leading-tight',
                                       e.status === 'cancelled' ? 'text-fg-3 line-through' : e.source === 'meeting' ? 'bg-accent/15 text-accent-text' : 'bg-fill-active text-fg',
                                     )}
-                                    title={e.title}
+                                    title={`${e.allDay ? 'All day' : `${time(e.start)} – ${time(e.end)}`} · ${accountOf(e.accountId)?.displayName ?? ''}`}
                                   >
-                                    {e.allDay ? e.title : `${time(e.start)} ${e.title}`}
+                                    <AccountDot color={colorOf(e.accountId)} />
+                                    <span className="truncate">{e.allDay ? e.title : `${time(e.start)} ${e.title}`}</span>
                                   </span>
                                 ))}
                             {list.length > 3 && <span className="px-1 text-[0.6875rem] text-fg-2">+{list.length - 3} more</span>}

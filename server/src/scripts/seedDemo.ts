@@ -225,7 +225,54 @@ async function main() {
   }
   refreshFolderCounts(Object.values(folders));
 
-  console.log(`Demo mailbox ready.\n  sign in: ${email}\n  password: ${password}\n  ${MAIL.length} invented messages, sync disabled, nothing points at a real server.`);
+  // A few appointments, so the calendar has something to show. Same invented people.
+  const at = (dayOffset: number, hour: number, minutes = 60) => {
+    const d = new Date();
+    d.setHours(hour, 0, 0, 0);
+    const start = d.getTime() + dayOffset * DAY;
+    return { start, end: start + minutes * 60_000 };
+  };
+  const EVENTS: { title: string; when: { start: number; end: number }; organizer: Address; location?: string; allDay?: boolean; rsvp?: string }[] = [
+    { title: 'Ward round handover', when: at(0, 8, 45), organizer: PEOPLE.rota, location: 'Small meeting room', rsvp: 'accepted' },
+    { title: 'Placement review — 602499', when: at(0, 14, 60), organizer: PEOPLE.brokerage, location: 'Microsoft Teams' },
+    { title: 'Supplier call — quarterly order', when: at(1, 11, 30), organizer: PEOPLE.supplier, location: 'Phone' },
+    { title: 'Team meeting', when: at(2, 9, 90), organizer: PEOPLE.hr, location: 'Boardroom', rsvp: 'accepted' },
+    { title: 'CQC preparation', when: at(4, 13, 120), organizer: PEOPLE.cqc, location: 'Microsoft Teams' },
+    { title: 'Finance review', when: at(7, 10, 60), organizer: PEOPLE.finance, location: 'Boardroom' },
+    { title: 'Training day', when: at(11, 0, 0), organizer: PEOPLE.hr, allDay: true },
+  ];
+  for (const e of EVENTS) {
+    const id = newId();
+    const ts = Date.now();
+    db.prepare(
+      `INSERT INTO calendar_events (id, user_id, account_id, message_id, uid, sequence, starts_at, ends_at, all_day, status, data_enc, created_at, updated_at)
+       VALUES (?, ?, ?, NULL, ?, 0, ?, ?, ?, 'confirmed', ?, ?, ?)`,
+    ).run(
+      id,
+      user.id,
+      account.id,
+      `${newId()}@demo.auramail.app`,
+      e.when.start,
+      e.allDay ? e.when.start + DAY : e.when.end,
+      e.allDay ? 1 : 0,
+      encryptJson(user.id, {
+        summary: e.title,
+        ...(e.location ? { location: e.location } : {}),
+        organizer: { email: e.organizer.address, name: e.organizer.name },
+        attendees: [
+          { email: e.organizer.address, name: e.organizer.name, status: 'accepted' },
+          { email: PEOPLE.me.address, name: PEOPLE.me.name, status: e.rsvp ?? 'needs-action' },
+        ],
+        recurring: false,
+        ...(e.rsvp ? { rsvp: e.rsvp } : {}),
+        me: PEOPLE.me.address,
+      }),
+      ts,
+      ts,
+    );
+  }
+
+  console.log(`Demo mailbox ready.\n  sign in: ${email}\n  password: ${password}\n  ${MAIL.length} invented messages and ${EVENTS.length} appointments, sync disabled, nothing points at a real server.`);
   console.log(`\nEvery name and address above is fabricated (*.demo.auramail.app / *-demo.example). Safe to screenshot.`);
   console.log(`Older mail spans ${Math.round(Math.max(...MAIL.map((m) => m.ageHours)) / 24)} days.`);
 }

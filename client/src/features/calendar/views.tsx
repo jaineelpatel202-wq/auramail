@@ -74,6 +74,15 @@ export function groupByDay(entries: CalendarEntry[]): Map<number, CalendarEntry[
 const chipClass = (e: CalendarEntry) =>
   e.status === 'cancelled' ? 'text-fg-3 line-through' : e.source === 'meeting' ? 'bg-accent/15 text-accent-text' : 'bg-fill-active text-fg';
 
+/** Which mailbox an entry belongs to, as a colour. Supplied by the page, which is the only thing that has the accounts. */
+export type ColorOf = (accountId: string) => string | undefined;
+
+/** The mailbox colour beside an entry, so an appointment says which account it came to. */
+export function AccountDot({ color, className }: { color?: string; className?: string }) {
+  if (!color) return null;
+  return <span className={cn('inline-block size-1.5 shrink-0 rounded-full', className)} style={{ background: color }} aria-hidden />;
+}
+
 /* ─────────────────────────── day and week ─────────────────────────── */
 
 const HOUR_PX = 44;
@@ -93,12 +102,14 @@ export function TimeGrid({
   onOpen,
   onPickDay,
   selectedDay,
+  colorOf,
 }: {
   days: number[];
   byDay: Map<number, CalendarEntry[]>;
   onOpen: (e: CalendarEntry) => void;
   onPickDay: (day: number) => void;
   selectedDay: number;
+  colorOf: ColorOf;
 }) {
   const today = startOfDay(Date.now());
   const hours = Array.from({ length: 24 }, (_, i) => i);
@@ -132,8 +143,14 @@ export function TimeGrid({
               {(byDay.get(day) ?? [])
                 .filter((e) => e.allDay)
                 .map((e) => (
-                  <button key={`${e.id}-${day}`} type="button" onClick={() => onOpen(e)} className={cn('truncate rounded px-1.5 py-0.5 text-left text-[0.6875rem]', chipClass(e))}>
-                    {e.title}
+                  <button
+                    key={`${e.id}-${day}`}
+                    type="button"
+                    onClick={() => onOpen(e)}
+                    className={cn('flex items-center gap-1 truncate rounded px-1.5 py-0.5 text-left text-[0.6875rem]', chipClass(e))}
+                  >
+                    <AccountDot color={colorOf(e.accountId)} />
+                    <span className="truncate">{e.title}</span>
                   </button>
                 ))}
             </div>
@@ -193,10 +210,17 @@ export function TimeGrid({
                         'absolute overflow-hidden rounded-[6px] px-1.5 py-0.5 text-[0.6875rem] leading-tight shadow-[0_1px_2px_rgba(15,23,42,0.12)]',
                         e.status === 'cancelled' ? 'bg-fill text-fg-3 line-through' : e.source === 'meeting' ? 'bg-accent text-on-accent' : 'bg-accent-soft text-accent-text',
                       )}
-                      style={{ top, height: Math.max(height, 16), left: `${left}%`, width: `calc(${width}% - 3px)` }}
+                      style={{
+                        top,
+                        height: Math.max(height, 16),
+                        left: `${left}%`,
+                        width: `calc(${width}% - 3px)`,
+                        // A stripe down the leading edge in the mailbox's colour — which account this came to.
+                        boxShadow: colorOf(e.accountId) ? `inset 3px 0 0 ${colorOf(e.accountId)}` : undefined,
+                      }}
                     >
-                      <span className="block truncate font-semibold">{e.title}</span>
-                      {height > 30 && <span className="block truncate opacity-80">{time(e.start)}</span>}
+                      <span className="block truncate pl-1 font-semibold">{e.title}</span>
+                      {height > 30 && <span className="block truncate pl-1 opacity-80">{time(e.start)}</span>}
                     </span>
                   ))}
                 </button>
@@ -248,12 +272,16 @@ export function YearGrid({
   year,
   byDay,
   onPickDay,
+  onOpen,
   selectedDay,
+  colorOf,
 }: {
   year: number;
   byDay: Map<number, CalendarEntry[]>;
   onPickDay: (day: number, view: CalendarView) => void;
+  onOpen: (e: CalendarEntry) => void;
   selectedDay: number;
+  colorOf: ColorOf;
 }) {
   const today = startOfDay(Date.now());
   const months = useMemo(() => Array.from({ length: 12 }, (_, m) => new Date(year, m, 1)), [year]);
@@ -277,22 +305,35 @@ export function YearGrid({
             ))}
             {gridDays(m).slice(0, 42).map((day) => {
               const inMonth = new Date(day).getMonth() === m.getMonth();
-              const n = (byDay.get(day) ?? []).length;
+              const list = byDay.get(day) ?? [];
               if (!inMonth) return <span key={day} />;
+              const n = list.length;
               return (
                 <button
                   key={day}
                   type="button"
-                  onClick={() => onPickDay(day, 'day')}
-                  title={n ? `${n} ${n === 1 ? 'event' : 'events'}` : undefined}
+                  // One appointment opens straight from the year; several open that day.
+                  onClick={() => (n === 1 ? onOpen(list[0]) : onPickDay(day, n === 0 ? 'day' : 'day'))}
+                  title={n ? list.map((e) => `${e.allDay ? 'All day' : time(e.start)} — ${e.title}`).join('\n') : undefined}
                   className={cn(
-                    'aspect-square rounded-[4px] text-center text-[0.625rem] leading-[1.6] transition-colors',
+                    'flex flex-col items-center rounded-[4px] px-px pt-0.5 pb-[3px] text-center text-[0.625rem] leading-[1.35] transition-colors',
                     day === today && 'ring-1 ring-accent',
                     day === selectedDay && 'ring-2 ring-accent',
-                    n === 0 ? 'text-fg-2 hover:bg-fill-hover' : n < 3 ? 'bg-accent/20 font-medium text-fg' : 'bg-accent/45 font-semibold text-fg',
+                    n === 0 ? 'text-fg-2 hover:bg-fill-hover' : 'font-semibold text-fg hover:bg-fill-hover',
                   )}
                 >
-                  {new Date(day).getDate()}
+                  <span>{new Date(day).getDate()}</span>
+                  {/* A dot per appointment, in the colour of the mailbox it came to. */}
+                  <span className="flex h-1.5 items-center justify-center gap-px">
+                    {list.slice(0, 3).map((e) => (
+                      <span
+                        key={e.id}
+                        className={cn('size-1 rounded-full', e.status === 'cancelled' && 'opacity-40')}
+                        style={{ background: colorOf(e.accountId) ?? 'var(--accent)' }}
+                      />
+                    ))}
+                    {n > 3 && <span className="size-1 rounded-full bg-fg-3" />}
+                  </span>
                 </button>
               );
             })}
