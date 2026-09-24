@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Download windows offered for accounts (web SYNC_WINDOWS).
-let syncWindows: [(Int, String)] = [(7, "Last week"), (30, "Last 30 days"), (90, "Last 3 months"), (180, "Last 6 months"), (365, "Last year"), (1825, "Last 5 years")]
+/// 0 means everything the server still has — the walk back through history keeps going until it runs out.
+let syncWindows: [(Int, String)] = [(7, "Last week"), (30, "Last 30 days"), (90, "Last 3 months"), (180, "Last 6 months"), (365, "Last year"), (1825, "Last 5 years"), (0, "All mail")]
 
 struct SyncSettings: View {
     @Environment(AppModel.self) private var model

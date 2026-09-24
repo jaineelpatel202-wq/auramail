@@ -6,6 +6,7 @@ struct AppearanceSettings: View {
 
     private let modes: [(String, String, String)] = [("light", "Light", "Default"), ("dark", "Dark", "Easy on the eyes"), ("system", "Automatic", "Follows your Mac")]
     private let glass: [(String, String, String)] = [("subtle", "Subtle", "More solid, calmer"), ("standard", "Standard", "Balanced frost"), ("strong", "Strong", "Most translucent")]
+    private let surfaces: [(String, String, String)] = [("solid", "Mac", "Plain panels, square edges, no blur"), ("glass", "Glass", "Frosted panels over a drifting backdrop")]
     private let backdrops: [(String, String)] = [("aurora", "Aurora"), ("ocean", "Ocean"), ("sunset", "Sunset"), ("forest", "Forest"), ("mono", "Mono")]
 
     var body: some View {
@@ -34,6 +35,7 @@ struct AppearanceSettings: View {
                 SettingRow(title: "Accent color", description: "\(Accent.labels[a.accent] ?? a.accent) — used for buttons, selection and highlights.", stacked: true) {
                     AccentSwatches(selection: a.accent) { model.save(["appearance": ["accent": $0]]) }
                 }
+                if a.surface != "solid" {
                 SettingRow(title: "Backdrop", description: "The softly moving colors behind the glass.", stacked: true) {
                     HStack(spacing: 12) {
                         ForEach(backdrops, id: \.0) { b in
@@ -50,8 +52,22 @@ struct AppearanceSettings: View {
                         }
                     }
                 }
+                }
             }
 
+            SettingsGroup(title: "Surface", description: "Applies to this Mac only — your other devices keep their own.") {
+                HStack(spacing: 16) {
+                    ForEach(surfaces, id: \.0) { sf in
+                        PreviewTile(selected: a.surface == sf.0, title: sf.1, hint: sf.2, height: 84) {
+                            model.surface = sf.0
+                        } preview: {
+                            SurfaceSwatch(solid: sf.0 == "solid", dark: t.dark, backdrop: a.backdrop)
+                        }
+                    }
+                }
+            }
+
+            if a.surface != "solid" {
             SettingsGroup(title: "Glass") {
                 HStack(spacing: 16) {
                     ForEach(glass, id: \.0) { g in
@@ -62,6 +78,7 @@ struct AppearanceSettings: View {
                         }
                     }
                 }
+            }
             }
 
             SettingsGroup(title: "Layout & text") {
@@ -198,6 +215,39 @@ struct BackdropSwatch: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}
+
+/// Side-by-side preview of the two surface styles: frosted over drifting orbs, or a plain panel on a flat ground.
+private struct SurfaceSwatch: View {
+    let solid: Bool
+    let dark: Bool
+    let backdrop: String
+    @Environment(\.aura) private var t
+
+    var body: some View {
+        let c = ((dark ? OrbView.dark : OrbView.light)[backdrop] ?? OrbView.light["aurora"]!).map { Color(hex: $0) }
+        ZStack {
+            Color(hex: solid ? (dark ? "0b0d12" : "eef0f4") : (dark ? "07080c" : "e9edf4"))
+            if !solid {
+                Circle().fill(c[0]).frame(width: 64).offset(x: -60, y: -26)
+                Circle().fill(c[1]).frame(width: 64).offset(x: 60, y: 28)
+            }
+            HStack(spacing: 8) {
+                Circle().fill(t.accent).frame(width: 16, height: 16)
+                VStack(alignment: .leading, spacing: 4) {
+                    Capsule().fill(Color.ink).frame(width: 70, height: 6)
+                    Capsule().fill(Color.ink3).frame(width: 50, height: 6)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background { if solid { Color.solidPanel } else { Color.clear.background(.ultraThinMaterial).background(Color.white.opacity(dark ? 0 : 0.74)) } }
+            .clipShape(RoundedRectangle(cornerRadius: solid ? 6 : 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: solid ? 6 : 10, style: .continuous).strokeBorder(solid ? Color.solidBorder : Color.glassBorder))
+            .padding(16)
+        }
     }
 }
 

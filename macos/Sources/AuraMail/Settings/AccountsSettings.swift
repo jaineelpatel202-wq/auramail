@@ -227,7 +227,10 @@ private struct GeneralTab: View {
                     }
                 }
             }
-            SettingRow(title: "Download mail from", description: "How far back AuraMail keeps a synced copy.") {
+            SettingRow(title: "Download mail from",
+                       description: days == 0
+                           ? "Every message still on the server. Older mail keeps downloading in the background."
+                           : "How far back AuraMail keeps a synced copy. Choose “All mail” to download the whole mailbox.") {
                 MenuPicker(options: windows.map { ($0.0, $0.1) }, selection: days, width: 180) { update(["syncDays": $0], "sync window") }
             }
             SettingRow(title: "Save a copy to Sent", description: mode.2) {

@@ -10,7 +10,7 @@ struct AuraBackdrop: NSViewRepresentable {
     func makeNSView(context: Context) -> OrbView { OrbView() }
 
     func updateNSView(_ view: OrbView, context: Context) {
-        view.configure(backdrop: theme.backdrop, glass: theme.glass, animated: !theme.reduceMotion)
+        view.configure(backdrop: theme.backdrop, glass: theme.glass, animated: !theme.reduceMotion, solid: theme.solid)
     }
 }
 
@@ -22,6 +22,7 @@ final class OrbView: NSView {
     private var backdrop = "aurora"
     private var glass = "standard"
     private var animated = true
+    private var solid = false
     private var laidOutSize: CGSize = .zero
 
     static let light: [String: [String]] = [
@@ -64,13 +65,18 @@ final class OrbView: NSView {
 
     private var isDark: Bool { effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
 
-    func configure(backdrop: String, glass: String, animated: Bool) {
-        let changed = backdrop != self.backdrop || glass != self.glass || animated != self.animated
+    func configure(backdrop: String, glass: String, animated: Bool, solid: Bool) {
+        let changed = backdrop != self.backdrop || glass != self.glass || animated != self.animated || solid != self.solid
         self.backdrop = backdrop
         self.glass = glass
         self.animated = animated
+        self.solid = solid
         applyColors()
-        if changed { laidOutSize = .zero; needsLayout = true }
+        if changed {
+            laidOutSize = .zero
+            if solid { for o in orbs { o.removeAllAnimations() } }
+            needsLayout = true
+        }
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -83,14 +89,20 @@ final class OrbView: NSView {
         CATransaction.setAnimationDuration(0.6)
         let dark = isDark
         let palette = (dark ? Self.dark : Self.light)[backdrop] ?? Self.light["aurora"]!
-        base.backgroundColor = NSColor(hex: dark ? "07080c" : "e9edf4").cgColor
+        base.backgroundColor = NSColor(hex: solid ? (dark ? "0b0d12" : "eef0f4") : (dark ? "07080c" : "e9edf4")).cgColor
+        // The plain surface has nothing to show through its panels, so the orbs are hidden outright rather than
+        // faded out: a hidden layer is not composited and its drift animation is torn down (see startMotion).
         let opacity: Float = dark ? (glass == "strong" ? 0.6 : glass == "subtle" ? 0.34 : 0.45) : (glass == "strong" ? 0.85 : glass == "subtle" ? 0.5 : 0.7)
         for (i, o) in orbs.enumerated() {
+            o.isHidden = solid
+            guard !solid else { continue }
             let c = NSColor(hex: palette[i])
             o.colors = [c.withAlphaComponent(1), c.withAlphaComponent(0.82), c.withAlphaComponent(0.3), c.withAlphaComponent(0)].map(\.cgColor)
             o.opacity = opacity
         }
         for (g, hex, a) in [(glowA, palette[0], 0.25), (glowB, palette[1], 0.22)] {
+            g.isHidden = solid
+            guard !solid else { continue }
             let c = NSColor(hex: hex)
             g.colors = [c.withAlphaComponent(a), c.withAlphaComponent(0)].map(\.cgColor)
         }
@@ -134,7 +146,7 @@ final class OrbView: NSView {
 
     private func startMotion(_ size: CGSize) {
         for o in orbs { o.removeAllAnimations() }
-        guard animated else { return }
+        guard animated, !solid else { return }
         let w = size.width, h = size.height
         // (dx, dy, scaleFrom, scaleTo, duration, reversed) — web keyframes orb-a / orb-b / orb-c / orb-a reversed
         let moves: [(CGFloat, CGFloat, CGFloat, CGFloat, Double, Bool)] = [

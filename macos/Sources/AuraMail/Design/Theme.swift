@@ -45,6 +45,12 @@ extension ShapeStyle where Self == Color {
     static var glassEdge: Color { .dyn("0f172a", "000000", 0.09, 0.5) }
     static var glassStrong: Color { .dyn("ffffff", "20222c", 0.9, 0.9) }
     static var canvas: Color { .dyn("e9edf4", "07080c") }
+
+    /* Solid surface — the plain, businesslike theme: opaque panels, a real border, no blur. */
+    static var solidCanvas: Color { .dyn("eef0f4", "0b0d12") }
+    static var solidPanel: Color { .dyn("ffffff", "14171e") }
+    static var solidPanelStrong: Color { .dyn("ffffff", "191d26") }
+    static var solidBorder: Color { .dyn("d9dee7", "262b36") }
 }
 
 /* ───────── Accent ───────── */
@@ -84,6 +90,8 @@ struct AuraTheme: Equatable {
     var accentName = "blue"
     var backdrop = "aurora"
     var glass = "standard"
+    /// Plain panels instead of frosted ones, with no moving backdrop behind them.
+    var solid = false
     var compact = false
     var fontScale: CGFloat = 1
     var reduceMotion = false
@@ -103,6 +111,10 @@ struct AuraTheme: Equatable {
         return .dyn("ffffff", "1a1c24", l, d)
     }
 
+    /// Panel corners. A Mac app has restrained corners — the big soft radii are what make a desktop window read as
+    /// a web page wearing a title bar, so the plain surface keeps panes at 8 and rows at 5.
+    func panelRadius(_ radius: CGFloat) -> CGFloat { solid ? (radius >= 16 ? 8 : 5) : radius }
+
     var spring: Animation? { reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.34, dampingFraction: 0.86) }
 
     init() {}
@@ -110,6 +122,7 @@ struct AuraTheme: Equatable {
         accentName = a.accent
         backdrop = a.backdrop
         glass = a.glass
+        solid = a.surface == "solid"
         compact = a.density == "compact"
         fontScale = a.fontSize == "small" ? 0.92 : a.fontSize == "large" ? 1.12 : 1
         reduceMotion = a.reduceMotion

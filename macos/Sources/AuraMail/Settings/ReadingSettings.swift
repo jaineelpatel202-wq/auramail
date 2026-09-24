@@ -47,6 +47,13 @@ struct ReadingSettings: View {
                               icon: "bubble.left.and.bubble.right", isOn: r.conversationView) { model.save(["reading": ["conversationView": $0]]) }
                     ToggleRow(title: "Show follow-up tags", description: "Label messages that continue an existing conversation.",
                               icon: "tag", isOn: r.showFollowUpTags) { model.save(["reading": ["showFollowUpTags": $0]]) }
+                    SettingRow(title: "Message order",
+                               description: r.threadOrder == "oldest"
+                                   ? "Threads read from the beginning, latest reply last."
+                                   : "The latest reply sits at the top of the thread.") {
+                        Segmented(options: [.init(value: "newest", label: "Latest"), .init(value: "oldest", label: "Oldest")],
+                                  selection: r.threadOrder) { model.save(["reading": ["threadOrder": $0]]) }
+                    }
                 }
             }
 

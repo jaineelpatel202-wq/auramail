@@ -16,6 +16,13 @@ Attachments you open in Quick Look go to a temp folder that is wiped when the pr
 - Archive, trash, flag, mark unread, move to folder, labels, junk / not junk
 - Quick Look attachment previews, **Save As…** from the attachment's context menu
 - Toolbar search with the server's operators
+- Calendar built from invitations that arrive by email, RSVP, and **New meeting** with pasted attendee lists
+- Sign in to Gmail and NHSmail/Outlook mailboxes with Google or Microsoft — no app password
+- **Load all mail**: the line under the message list says how much of a mailbox is downloaded and fetches the rest
+- Conversations read latest-first or oldest-first (toolbar, or Settings → Reading)
+- Looks like a Mac: plain panels, restrained corners, no blur and no moving backdrop — so it costs very little to
+  draw. **Glass** (frosted, with the drifting backdrop) is there in Settings → Theme if you want it. The choice is
+  per-Mac, not per-account, so the web app keeps its own.
 - Live updates over server-sent events; refreshes whenever the app becomes active
 - Settings (⌘,) saved to the server: theme, mark-as-read-on-open, block remote images
 - Keyboard: ⌘N new email, ⌘R refresh, ⌘1–⌘9 mailboxes, ⇧⌘R reply, ⌫ trash

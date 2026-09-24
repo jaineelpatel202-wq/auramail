@@ -67,6 +67,8 @@ struct UserSettings: Codable, Equatable {
         var accent = "blue"
         var backdrop = "aurora"
         var glass = "standard"
+        /// "glass" is the frosted look; "solid" is flat panels with a real border and no blur.
+        var surface = "glass"
         var density = "comfortable"
         var fontSize = "medium"
         var reduceMotion = false
@@ -79,6 +81,8 @@ struct UserSettings: Codable, Equatable {
         var showFollowUpTags = true
         var blockRemoteImages = false
         var openMode = "split"
+        /// Which end of a conversation comes first: "newest" puts the latest reply at the top.
+        var threadOrder = "newest"
     }
     struct Sidebar: Codable, Equatable { var favorites = FavoriteItem.defaults }
     struct Sending: Codable, Equatable {
@@ -207,8 +211,15 @@ struct ConnectionTestResult: Codable {
 struct AccountStatus: Codable, Identifiable {
     struct Imap: Codable { var state: String; var host: String?; var lastConnectedAt: Double?; var lastError: String?; var latencyMs: Int?; var idleSupported: Bool?; var lastEventAt: Double? }
     struct Smtp: Codable { var state: String; var host: String?; var lastCheckedAt: Double?; var lastError: String?; var latencyMs: Int? }
-    struct Progress: Codable { var done: Int; var total: Int; var folder: String }
-    struct SyncInfo: Codable { var lastSyncAt: Double?; var nextSyncAt: Double?; var inProgress: Bool; var progress: Progress?; var messagesStored: Int?; var folderCount: Int? }
+    struct Progress: Codable { var done: Int; var total: Int; var folder: String; var phase: String? }
+    struct SyncInfo: Codable {
+        var lastSyncAt: Double?; var nextSyncAt: Double?; var inProgress: Bool; var progress: Progress?
+        var messagesStored: Int?; var folderCount: Int?
+        /// Synced folders whose history hasn't been walked back to the start of the sync window yet.
+        var historyPending: Int?
+        /// True while older mail is actually being fetched.
+        var historyRunning: Bool?
+    }
     var accountId: String
     var email: String?
     var imap: Imap
@@ -402,4 +413,6 @@ struct RealtimeEvent: Decodable {
     let done: Int?
     let total: Int?
     let folder: String?
+    /// "older" while the server is walking back through history — a long job worth naming in the UI.
+    let phase: String?
 }

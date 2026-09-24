@@ -202,6 +202,17 @@ final class AppModel {
     var keepRunning = UserDefaults.standard.object(forKey: "keepRunning") as? Bool ?? true {
         didSet { UserDefaults.standard.set(keepRunning, forKey: "keepRunning") }
     }
+    /// Surface style, per-Mac rather than per-account: a Mac and a browser want different chrome, and the Mac wants
+    /// to look like a Mac. Defaults to the plain one — no blur, no moving backdrop, far less work per frame.
+    var surface = UserDefaults.standard.string(forKey: "surface") ?? "solid" {
+        didSet { UserDefaults.standard.set(surface, forKey: "surface") }
+    }
+    /// The appearance to render with: the account's, wearing this Mac's surface.
+    var appearance: UserSettings.Appearance {
+        var a = settings.appearance
+        a.surface = surface
+        return a
+    }
     /// Opens (or brings back) the main window; set by a view that has the openWindow action.
     @ObservationIgnored var openMainWindow: (() -> Void)?
     func showMainWindow() {
@@ -745,7 +756,7 @@ final class AppModel {
         case "sync:progress":
             if let id = e.accountId, let i = statuses.firstIndex(where: { $0.accountId == id }), let done = e.done, let total = e.total {
                 statuses[i].sync.inProgress = done < total
-                statuses[i].sync.progress = .init(done: done, total: total, folder: e.folder ?? "")
+                statuses[i].sync.progress = .init(done: done, total: total, folder: e.folder ?? "", phase: e.phase)
             }
         default: break
         }

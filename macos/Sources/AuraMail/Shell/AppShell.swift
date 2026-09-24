@@ -51,9 +51,18 @@ struct AppSidebar: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Traffic lights float over this strip.
+            // Traffic lights float over the left of this strip, so the mark starts clear of them.
             HStack(spacing: 8) {
-                Spacer()
+                // The mark doubles as the way home, the way a site's logo does.
+                Button { withAnimation(t.spring) { model.area = .dashboard } } label: {
+                    Image(nsImage: NSApp.applicationIconImage)
+                        .resizable().frame(width: 22, height: 22)
+                        .accessibilityLabel("Go to the dashboard")
+                }
+                .buttonStyle(.plain)
+                .help("Dashboard")
+                .padding(.leading, 62)
+                Spacer(minLength: 0)
                 IconButton(symbol: "calendar.badge.plus", help: "New meeting (⇧⌘N)", tint: t.accentText, size: 30) { model.meeting = MeetingRequest() }
                 IconButton(symbol: "square.and.pencil", help: "New email (⌘N)", tint: t.accentText, size: 30) { model.compose = ComposeDraft() }
             }

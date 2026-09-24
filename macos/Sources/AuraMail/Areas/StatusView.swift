@@ -93,7 +93,8 @@ struct StatusView: View {
                 }
                 if let p = s.sync.progress, s.sync.inProgress {
                     ProgressView(value: p.total > 0 ? Double(p.done) / Double(p.total) : 0) {
-                        Text("Syncing \(p.folder) · \(p.done)/\(p.total)").auraFont(12).foregroundStyle(.ink2)
+                        Text("\(p.phase == "older" ? "Downloading older mail in" : "Syncing") \(p.folder) · \(p.done)/\(p.total)")
+                            .auraFont(12).foregroundStyle(.ink2)
                     }
                     .tint(t.accent)
                 }

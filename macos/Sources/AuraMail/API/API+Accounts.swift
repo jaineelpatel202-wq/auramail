@@ -20,6 +20,10 @@ extension APIClient {
     func updateAccount(_ id: String, _ patch: [String: Any]) async throws -> Account { try await call("PATCH", "/accounts/\(seg(id))", json: patch) }
     func deleteAccount(_ id: String) async throws { try await perform("DELETE", "/accounts/\(seg(id))") }
     func syncAccount(_ id: String) async throws { try await perform("POST", "/accounts/\(seg(id))/sync") }
+    /// Download older mail: widen the sync window (0 days = everything the server still has) and start fetching now.
+    func downloadHistory(_ id: String, days: Int = 0) async throws -> Account {
+        try await call("POST", "/accounts/\(seg(id))/history", json: ["days": days])
+    }
 
     /* ───────── Sign in to a mailbox with Google / Microsoft (no password) ───────── */
 

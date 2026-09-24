@@ -35,8 +35,11 @@ struct ThreadView: View {
                                 AIAssistCard(message: latest, threadId: d.threadId, messageCount: d.messages.count).id(latest.id)
                                 EventSuggestionCard(message: latest).id("ev-" + latest.id)
                             }
-                            ForEach(Array(d.messages.enumerated()), id: \.element.id) { i, m in
-                                let open = expanded[m.id] ?? (i == d.messages.count - 1 || (!m.seen && i >= d.messages.count - 3))
+                            // Reading order is a display choice; the messages stay in date order everywhere else.
+                            let ordered = model.settings.reading.threadOrder == "oldest" ? d.messages : d.messages.reversed().map { $0 }
+                            ForEach(Array(ordered.enumerated()), id: \.element.id) { _, m in
+                                let age = d.messages.firstIndex { $0.id == m.id } ?? 0
+                                let open = expanded[m.id] ?? (age == d.messages.count - 1 || (!m.seen && age >= d.messages.count - 3))
                                 MessageCard(m: m, open: open) { expanded[m.id] = !open }
                             }
                             if let last = d.messages.last {
@@ -85,6 +88,13 @@ struct ThreadView: View {
                 }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 IconButton(symbol: "arrowshape.turn.up.right", help: "Forward") { model.compose = replyDraft(model, last, "forward") }
+            }
+            if (detail?.messages.count ?? 0) > 1 {
+                let newestFirst = model.settings.reading.threadOrder != "oldest"
+                IconButton(symbol: newestFirst ? "arrow.down.to.line" : "arrow.up.to.line",
+                           help: newestFirst ? "Newest message first — switch to oldest first" : "Oldest message first — switch to newest first") {
+                    model.updateSetting("reading", "threadOrder", newestFirst ? "oldest" : "newest")
+                }
             }
             Spacer()
             IconButton(symbol: "archivebox", help: "Archive") { model.act([threadId], "archive") }

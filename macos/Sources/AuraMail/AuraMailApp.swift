@@ -10,7 +10,7 @@ struct AuraMailApp: App {
         WindowGroup("AuraMail", id: "main") {
             RootView()
                 .environment(model)
-                .auraTheme(model.settings.appearance)
+                .auraTheme(model.appearance)
                 .frame(minWidth: 1020, minHeight: 640)
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in model.onForeground() }
         }
@@ -48,7 +48,7 @@ struct AuraMailApp: App {
         Settings {
             SettingsRootView()
                 .environment(model)
-                .auraTheme(model.settings.appearance)
+                .auraTheme(model.appearance)
         }
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentMinSize)

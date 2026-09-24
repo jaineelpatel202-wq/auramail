@@ -11,18 +11,25 @@ struct GlassPanel: ViewModifier {
     @Environment(\.aura) private var t
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: t.panelRadius(radius), style: .continuous)
         content
             .clipShape(shape)
             .background {
-                ZStack {
-                    shape.fill(.ultraThinMaterial)
-                    shape.fill(strong ? Color.glassStrong : t.glassFill)
+                if t.solid {
+                    // No material and no blur: an opaque panel, one hairline border and a single small shadow.
+                    shape.fill(strong ? Color.solidPanelStrong : Color.solidPanel)
+                        .overlay(shape.strokeBorder(Color.solidBorder, lineWidth: 1))
+                        .shadow(color: .black.opacity(shadow ? (t.dark ? 0.45 : 0.07) : 0), radius: 6, y: 2)
+                } else {
+                    ZStack {
+                        shape.fill(.ultraThinMaterial)
+                        shape.fill(strong ? Color.glassStrong : t.glassFill)
+                    }
+                    .overlay(shape.strokeBorder(Color.glassBorder, lineWidth: 1))
+                    .overlay(shape.stroke(Color.glassEdge, lineWidth: 0.5))
+                    .shadow(color: .black.opacity(shadow ? (t.dark ? 0.5 : 0.10) : 0), radius: 24, y: 12)
+                    .shadow(color: .black.opacity(shadow ? (t.dark ? 0.3 : 0.05) : 0), radius: 2, y: 1)
                 }
-                .overlay(shape.strokeBorder(Color.glassBorder, lineWidth: 1))
-                .overlay(shape.stroke(Color.glassEdge, lineWidth: 0.5))
-                .shadow(color: .black.opacity(shadow ? (t.dark ? 0.5 : 0.10) : 0), radius: 24, y: 12)
-                .shadow(color: .black.opacity(shadow ? (t.dark ? 0.3 : 0.05) : 0), radius: 2, y: 1)
             }
     }
 }

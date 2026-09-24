@@ -5,6 +5,7 @@ import WebKit
 
 /// Debug builds only: when AURAMAIL_SNAPSHOT_DIR is set, walk the app's screens and save PNGs of its own windows
 /// (no Screen Recording permission needed). AURAMAIL_SNAPSHOT_SET limits the walk: main, settings, sheets, dark or all (default).
+/// AURAMAIL_SNAPSHOT_SURFACE ("glass" / "solid") and AURAMAIL_SNAPSHOT_DARK force an appearance for the whole run.
 /// Appearance changes made here are local only — nothing is saved to the server. Compiled out of release builds.
 @MainActor
 enum DebugSnapshots {
@@ -16,7 +17,10 @@ enum DebugSnapshots {
         Task {
             try? await Task.sleep(for: .seconds(4))
             if let w = mainWindow { w.setFrame(NSRect(x: 60, y: 60, width: 1320, height: 840), display: true) }
-            try? await Task.sleep(for: .seconds(1))
+            forced = model
+            forcedSurface = env["AURAMAIL_SNAPSHOT_SURFACE"]
+            forcedDark = env["AURAMAIL_SNAPSHOT_DARK"] != nil
+            await applyForced()
 
             if model.phase != .signedIn {
                 await save(dir, "0-signed-out", main: true)
@@ -290,7 +294,22 @@ enum DebugSnapshots {
         return out
     }
 
+    /// An appearance forced from the environment for the whole run. The app refreshes its settings from the server
+    /// as it goes, which would otherwise put the saved appearance back between captures.
+    private static weak var forced: AppModel?
+    private static var forcedSurface: String?
+    private static var forcedDark = false
+
+    private static func applyForced() async {
+        if let model = forced {
+            if let forcedSurface { model.settings.appearance.surface = forcedSurface }
+            if forcedDark { model.settings.appearance.mode = "dark" }
+        }
+        try? await Task.sleep(for: .seconds(1))
+    }
+
     private static func save(_ dir: String, _ name: String, main: Bool) async {
+        await applyForced()
         let bodies = await bodySnapshots()
         guard let w = main ? mainWindow : settingsWindow ?? mainWindow else { return }
         // Include an attached sheet if one is showing.

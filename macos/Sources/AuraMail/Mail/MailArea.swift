@@ -81,6 +81,7 @@ struct ThreadListPanel: View {
             if !model.checked.isEmpty { BulkBar(movePicker: $movePicker).transition(.move(edge: .top).combined(with: .opacity)) }
             Rectangle().fill(Color.hairline).frame(height: 1)
             content
+            MailHistoryBar()
         }
         .animation(t.spring, value: model.checked.isEmpty)
         .sheet(isPresented: $model.labelPickerOpen) { LabelPickerSheet(ids: model.targets) }
@@ -160,6 +161,94 @@ struct ThreadListPanel: View {
                 }
                 .onChange(of: model.selectedThread) { _, id in if let id { withAnimation { proxy.scrollTo(id) } } }
             }
+        }
+    }
+}
+
+/* ───────── How much of the mailbox is actually here ───────── */
+
+/// A permanent line under the message list saying how much mail has been downloaded, and a way to fetch the rest.
+/// AuraMail only downloads a window of mail by default, so without this the older half of an account is simply
+/// missing with nothing on screen to explain it. It hides itself only when there is genuinely nothing left to fetch.
+struct MailHistoryBar: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.aura) private var t
+    @State private var busy = false
+
+    /// The accounts this list is showing: one for a folder, all of them for a unified mailbox.
+    private var accounts: [Account] {
+        let scoped: String? = {
+            if case .folder(let id) = model.mailbox { return model.folders.first { $0.id == id }?.accountId }
+            return nil
+        }()
+        return model.accounts.filter { ($0.syncEnabled ?? true) && (scoped == nil || $0.id == scoped) }
+    }
+
+    var body: some View {
+        let mine = accounts.compactMap { model.status($0.id) }
+        let pending = mine.reduce(0) { $0 + ($1.sync.historyPending ?? 0) }
+        let downloading = mine.contains { ($0.sync.historyRunning ?? false) || ($0.sync.inProgress && ($0.sync.historyPending ?? 0) > 0) }
+        let stored = mine.reduce(0) { $0 + ($1.sync.messagesStored ?? 0) }
+        let limited = accounts.filter { ($0.syncDays ?? 90) > 0 }
+
+        // Everything is here and set to stay that way.
+        if !accounts.isEmpty && (pending > 0 || !limited.isEmpty) {
+            let loadAll = !limited.isEmpty
+            HStack(spacing: 7) {
+                if downloading {
+                    ProgressView().controlSize(.small).scaleEffect(0.7).frame(width: 14, height: 14)
+                } else {
+                    Image(systemName: "arrow.down.circle").auraFont(12).foregroundStyle(.ink3)
+                }
+                let text = message(downloading: downloading, pending: pending, stored: stored, limited: limited)
+                Text(text)
+                    .auraFont(11.5).foregroundStyle(.ink2).lineLimit(1).truncationMode(.tail)
+                    .help(text)
+                Spacer(minLength: 4)
+                if loadAll || !downloading {
+                    Button(busy ? "Starting…" : loadAll ? "Load all mail" : "Resume") { run(loadAll: loadAll) }
+                        .buttonStyle(.plain)
+                        .auraFont(11.5, .semibold)
+                        .foregroundStyle(t.accentText)
+                        .disabled(busy)
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 6)
+            .overlay(alignment: .top) { Rectangle().fill(Color.hairline).frame(height: 1) }
+        }
+    }
+
+    private func message(downloading: Bool, pending: Int, stored: Int, limited: [Account]) -> String {
+        // The list pane narrows to 300pt, so these stay short; the full sentence is in the tooltip.
+        if downloading { return "Downloading older mail — \(stored.formatted()) so far" }
+        if pending > 0 { return "Older mail is still to download." }
+        if limited.count == 1 { return "Only the last \(windowName(limited[0].syncDays ?? 90)) is downloaded." }
+        return "Only recent mail is downloaded."
+    }
+
+    private func windowName(_ days: Int) -> String {
+        switch days {
+        case 7: return "week"
+        case 30: return "30 days"
+        case 90: return "3 months"
+        case 180: return "6 months"
+        case 365: return "year"
+        case 1825: return "5 years"
+        default: return "\(days.formatted()) days"
+        }
+    }
+
+    /// Accounts already set to all mail only need a nudge; the rest need their window opened up first.
+    private func run(loadAll: Bool) {
+        busy = true
+        let ids = accounts.map(\.id)
+        Task {
+            for id in ids {
+                if loadAll { _ = try? await model.api.downloadHistory(id) } else { try? await model.api.syncAccount(id) }
+            }
+            model.reloadAccounts()
+            model.reloadStatuses()
+            busy = false
         }
     }
 }
@@ -408,7 +497,7 @@ struct ThreadRow: View {
                 } else {
                     Avatar(address: m.isOutgoing ? (m.to.first ?? m.from) : m.from, size: theme.compact ? 30 : 36)
                 }
-                if unread { Circle().fill(theme.accent).frame(width: 10, height: 10).overlay(Circle().strokeBorder(Color.glassStrong, lineWidth: 2)).offset(x: -3, y: -2) }
+
             }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -447,9 +536,18 @@ struct ThreadRow: View {
         }
         .padding(.horizontal, 10).padding(.vertical, theme.rowPad)
         .background {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(selected || checked ? theme.accentSoft : hover ? Color.washHover : .clear)
-                .overlay { if selected || checked { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(theme.accent.opacity(0.35)) } }
+            let shape = RoundedRectangle(cornerRadius: theme.panelRadius(12), style: .continuous)
+            ZStack {
+                // Unread mail has to be obvious at a glance, so it carries three signals that survive any accent
+                // colour and either appearance: a wash, a hairline ring, and a rail down the leading edge.
+                if unread && !(selected || checked) {
+                    shape.fill(theme.accent.opacity(theme.dark ? 0.24 : 0.14))
+                        .overlay(shape.strokeBorder(theme.accent.opacity(theme.dark ? 0.42 : 0.28)))
+                        .overlay(alignment: .leading) { Rectangle().fill(theme.accent).frame(width: 3).clipShape(shape) }
+                }
+                shape.fill(selected || checked ? theme.accentSoft : hover ? Color.washHover : .clear)
+                    .overlay { if selected || checked { shape.strokeBorder(theme.accent.opacity(0.35)) } }
+            }
         }
         .contentShape(Rectangle())
         .onHover { hover = $0 }
