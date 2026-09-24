@@ -24,7 +24,10 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { Account, Address, MessageDetail } from '@shared/types';
-import { Avatar, Badge, IconButton, MenuItem, MenuSeparator, Popover } from '@/components/ui';
+import { Avatar, Badge, IconButton, MenuItem, MenuSeparator, Popover, Spinner } from '@/components/ui';
+import { useQuery } from '@tanstack/react-query';
+import { get } from '@/lib/api';
+import { qk } from '@/lib/queryKeys';
 import { useAccounts } from '@/lib/hooks';
 import { useComposer, useSettingsModal } from '@/lib/stores';
 import { cn, displayName, formatAddress, formatFullDate, formatListDate } from '@/lib/utils';
@@ -58,6 +61,16 @@ function names(list: Address[], max = 3) {
 function MessageCardImpl({ message: m, expanded, onToggle, account, commands, blockRemoteImages, bodyTheme, activeAttachmentId, onOpenAttachment, assist, folderName }: MessageCardProps) {
   const openComposer = useComposer((s) => s.openComposer);
   const [details, setDetails] = useState(false);
+  // Oversized messages, and history still arriving, are stored without a body so that opening a conversation never
+  // waits on the mail server. The one you actually open is fetched here, and only once.
+  const { data: fetched } = useQuery({
+    queryKey: qk.message(m.id),
+    queryFn: ({ signal }) => get<MessageDetail>(`/messages/${encodeURIComponent(m.id)}`, undefined, signal),
+    enabled: expanded && !!m.bodyPending,
+    staleTime: Infinity,
+  });
+  const body = m.bodyPending && fetched ? fetched : m;
+  const pendingBody = !!m.bodyPending && !fetched;
   const outgoing = m.isOutgoing;
   const { data: allAccounts } = useAccounts();
   // For mail sent between two of the user's own accounts, name the account it was sent FROM, not the mailbox it sits in.
@@ -225,7 +238,13 @@ function MessageCardImpl({ message: m, expanded, onToggle, account, commands, bl
       {assist && <div className="mx-0.5 mb-2.5 flex flex-col gap-2">{assist}</div>}
 
       <div className="mx-0.5">
-        <EmailBody message={m} blockRemoteImages={blockRemoteImages} bodyTheme={bodyTheme} />
+        {pendingBody ? (
+          <div className="flex items-center gap-2 py-6 text-[0.8125rem] text-fg-3">
+            <Spinner size={14} /> Downloading this message…
+          </div>
+        ) : (
+          <EmailBody message={body} blockRemoteImages={blockRemoteImages} bodyTheme={bodyTheme} />
+        )}
       </div>
 
       {attachments.length > 0 && (

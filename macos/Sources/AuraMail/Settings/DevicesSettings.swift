@@ -119,7 +119,7 @@ struct LockView: View {
                 Button("Sign out") { model.locked = false; model.logout() }.buttonStyle(.plain).auraFont(12.5, .medium).foregroundStyle(.ink2)
             }
             .padding(34)
-            .glass(26, strong: true)
+            .glass(26, strong: true, floating: true)
         }
         .background(WindowChrome(hideTitle: true))
         .onAppear { model.unlock() }

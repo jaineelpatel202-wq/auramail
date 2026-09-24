@@ -303,6 +303,9 @@ export function rowToDetail(userId: string, row: MessageRow): MessageDetail {
     references: meta.references,
     html: body.html,
     text: body.text,
+    // The body hasn't been downloaded yet (oversized message, or history still arriving): the client asks for it
+    // with GET /messages/:id when it needs to show it.
+    ...(row.body_enc == null ? { bodyPending: true } : {}),
     headers: meta.headers,
     security: meta.pgp ?? { pgp: row.is_encrypted ? 'encrypted' : 'none' },
   };

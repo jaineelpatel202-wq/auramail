@@ -9,10 +9,10 @@ struct MainView: View {
         @Bindable var model = model
         ZStack {
             AuraBackdrop().ignoresSafeArea()
-            HStack(spacing: 10) {
+            HStack(spacing: t.paneGap) {
                 AppSidebar()
                     .frame(width: 252)
-                    .glass(20)
+                    .glass(20, sidebar: true)
                 Group {
                     switch model.area {
                     case .mail: MailArea()
@@ -26,7 +26,7 @@ struct MainView: View {
                 }
                 .transition(.opacity)
             }
-            .padding(10)
+            .padding(t.paneInset)
             .ignoresSafeArea(.container, edges: .top)
             .animation(t.spring, value: model.area)
         }

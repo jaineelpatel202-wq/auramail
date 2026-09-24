@@ -234,6 +234,8 @@ final class APIClient: @unchecked Sendable {
     func signatures() async throws -> [Signature] { try await get("/signatures") }
     func threads(_ q: [String: String?]) async throws -> Page<ThreadSummary> { try await get("/messages", q) }
     func thread(_ id: String) async throws -> ThreadDetail { try await get("/threads/\(enc(id))") }
+    /// One message with its body, fetched from the mail server if it isn't stored yet.
+    func message(_ id: String) async throws -> MessageDetail { try await get("/messages/\(enc(id))") }
     func search(_ q: [String: String?]) async throws -> SearchResponse { try await get("/search", q) }
     func act(_ r: ActionRequest) async throws { _ = try await raw("POST", url("/messages/actions"), body: try encoder.encode(r)) }
     func sendMail(_ r: SendRequest) async throws -> SendResponse { try await send("POST", "/send", r) }

@@ -310,6 +310,8 @@ struct MessageDetail: Codable, Identifiable, Hashable {
     var labelIds: [String]?
     var html: String?
     var text: String?
+    /// The body has not been downloaded yet — ask for it with `api.message(id)` when it needs to be shown.
+    var bodyPending: Bool?
     var security: Security?
     var category: String?
     var isDraft: Bool?

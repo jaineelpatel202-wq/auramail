@@ -109,7 +109,7 @@ struct RootView: View {
                             Button("Sign in to another server") { model.api.clearSession(); model.phase = .signedOut }
                                 .buttonStyle(.plain).auraFont(12.5, .medium).foregroundStyle(t.accentText).padding(.bottom, 22)
                         }
-                        .frame(width: 440).glass(22)
+                        .frame(width: 440).glass(22, floating: true)
                     } else {
                         VStack(spacing: 14) {
                             AppIconView(size: 64)

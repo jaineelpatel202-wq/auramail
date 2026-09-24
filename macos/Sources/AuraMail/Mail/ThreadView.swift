@@ -154,6 +154,11 @@ struct MessageCard: View {
     @State private var showDetails = false
     @State private var previewURL: URL?
     @State private var showQuote = false
+    /// Filled in when this message's body had to be downloaded on open (oversized, or history still arriving).
+    @State private var fetched: MessageDetail?
+
+    /// The message to render: the one we were given, or the one we fetched its body for.
+    private var shown: MessageDetail { m.bodyPending == true ? (fetched ?? m) : m }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -191,7 +196,14 @@ struct MessageCard: View {
                     Label(pgp == "decrypted" ? "Decrypted with OpenPGP" : pgp == "signed" ? "Signed\(m.security?.signedBy.map { " by \($0)" } ?? "")" : "OpenPGP: \(pgp)", systemImage: "lock.fill")
                         .auraFont(12.5, .medium).foregroundStyle(theme.accentText).padding(.horizontal, 14).padding(.bottom, 6)
                 }
-                let prepared = EmailHTML.prepare(m)
+                if m.bodyPending == true && fetched == nil {
+                    HStack(spacing: 7) {
+                        ProgressView().controlSize(.small).scaleEffect(0.7).frame(width: 14, height: 14)
+                        Text("Downloading this message…").auraFont(12.5).foregroundStyle(.ink2)
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 18)
+                }
+                let prepared = EmailHTML.prepare(shown)
                 if prepared.hasRemote && !allowRemote && model.settings.reading.blockRemoteImages {
                     HStack {
                         Image(systemName: "photo.badge.exclamationmark")
@@ -206,7 +218,7 @@ struct MessageCard: View {
                              dark: theme.dark && model.settings.appearance.emailBodyTheme == "adaptive",
                              hideQuotes: EmailHTML.hasQuote(prepared.html) && !showQuote,
                              onMailto: { model.compose = mailtoDraft($0) }, height: $height)
-                    .frame(height: height)
+                    .frame(height: m.bodyPending == true && fetched == nil ? 0 : height)
                     .background(theme.dark && model.settings.appearance.emailBodyTheme == "adaptive" ? Color(hex: "1b1d25") : Color.white)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     .padding(.horizontal, 10)
@@ -230,10 +242,15 @@ struct MessageCard: View {
                 Spacer().frame(height: 10)
             }
         }
-        .background(Color.glassStrong, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.hairline))
-        .shadow(color: .black.opacity(0.06), radius: 10, y: 4)
+        .background(theme.solid ? Color.solidPanel : Color.glassStrong, in: RoundedRectangle(cornerRadius: theme.panelRadius(16, floating: true), style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: theme.panelRadius(16, floating: true), style: .continuous).strokeBorder(theme.solid ? Color.solidBorder : Color.hairline))
+        .shadow(color: .black.opacity(theme.solid ? 0 : 0.06), radius: 10, y: 4)
         .quickLookPreview($previewURL)
+        .task(id: TaskKey(id: m.id, open: open)) {
+            // Fetch the body only when the message is actually open, and only once.
+            guard open, m.bodyPending == true, fetched == nil else { return }
+            fetched = try? await model.api.message(m.id)
+        }
         .debugHook(model) { a in if a == "load-images" { allowRemote = true } }
     }
 
@@ -248,6 +265,12 @@ struct MessageCard: View {
             GridRow { Text(label).foregroundStyle(.ink3); Text(list.map(\.full).joined(separator: ", ")) }
         }
     }
+}
+
+/// Re-runs the body fetch when a different message lands in this card, or when it is opened.
+private struct TaskKey: Equatable {
+    let id: String
+    let open: Bool
 }
 
 /// Attachments open in Quick Look from a temporary file that is deleted when the preview closes or the app quits.

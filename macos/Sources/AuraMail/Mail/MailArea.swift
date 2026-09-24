@@ -19,8 +19,13 @@ struct MailArea: View {
                     .glass(20)
             }
             if !fullscreen {
-                // Drag to resize the list.
-                Rectangle().fill(Color.clear).frame(width: 10)
+                // Drag to resize the list. On the Mac surface the divider is a visible hairline with a wider grab
+                // area around it, the way a split view behaves.
+                ZStack {
+                    Color.clear
+                    if t.solid { Rectangle().fill(Color.solidBorder).frame(width: 1) }
+                }
+                    .frame(width: t.solid ? 7 : 10)
                     .contentShape(Rectangle())
                     .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
                     .gesture(DragGesture(minimumDistance: 1).onChanged { v in
@@ -536,7 +541,7 @@ struct ThreadRow: View {
         }
         .padding(.horizontal, 10).padding(.vertical, theme.rowPad)
         .background {
-            let shape = RoundedRectangle(cornerRadius: theme.panelRadius(12), style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: theme.rowRadius, style: .continuous)
             ZStack {
                 // Unread mail has to be obvious at a glance, so it carries three signals that survive any accent
                 // colour and either appearance: a wash, a hairline ring, and a rail down the leading edge.

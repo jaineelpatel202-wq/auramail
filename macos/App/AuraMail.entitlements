@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!--
+    Signed with the hardened runtime, but deliberately not sandboxed — the same as every build of this app so far.
+    Turning the sandbox on moves the sign-in token into a container, which signs you out once, and it has to be
+    tested against Quick Look previews and "Save As…" before it is worth doing. Kept as a deliberate next step.
+  -->
+  <key>com.apple.security.automation.apple-events</key><false/>
+</dict>
+</plist>

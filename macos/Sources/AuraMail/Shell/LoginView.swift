@@ -138,7 +138,7 @@ struct AuthScaffold<Content: View>: View {
                     content
                         .padding(26)
                         .frame(width: 400)
-                        .glass(24, strong: true)
+                        .glass(24, strong: true, floating: true)
                     Label("Your mail stays on your server. Nothing is stored on this Mac.", systemImage: "lock.fill")
                         .auraFont(12, .medium).foregroundStyle(.ink2)
                 }
@@ -151,16 +151,20 @@ struct AuthScaffold<Content: View>: View {
     }
 }
 
+/// The app's own mark, drawn to match the bundle icon (see scripts/make-icon.swift): an open envelope with the
+/// letter standing out of it, on the indigo tile.
 struct AppIconView: View {
     var size: CGFloat
     var body: some View {
-        RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-            .fill(LinearGradient(colors: [Color(hex: "6D5BF6"), Color(hex: "2F7BEA")], startPoint: .topLeading, endPoint: .bottomTrailing))
+        RoundedRectangle(cornerRadius: size * 0.2237, style: .continuous)
+            .fill(LinearGradient(colors: [Color(hex: "342D85"), Color(hex: "6130DC"), Color(hex: "595AFA")], startPoint: .top, endPoint: .bottom))
             .frame(width: size, height: size)
-            .overlay(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous).strokeBorder(.white.opacity(0.25), lineWidth: 1))
-            .overlay(Image(systemName: "envelope.fill").font(.system(size: size * 0.42)).foregroundStyle(.white))
-            .overlay(alignment: .topTrailing) {
-                Image(systemName: "sparkle").font(.system(size: size * 0.2, weight: .bold)).foregroundStyle(.white).padding(size * 0.12)
+            .overlay(alignment: .bottomLeading) {
+                Circle().fill(RadialGradient(colors: [Color(hex: "4DF2DB").opacity(0.75), .clear], center: .center, startRadius: 0, endRadius: size * 0.5))
+                    .frame(width: size, height: size).offset(x: -size * 0.28, y: size * 0.28)
             }
+            .overlay(Image(systemName: "envelope.open.fill").font(.system(size: size * 0.44)).foregroundStyle(.white))
+            .clipShape(RoundedRectangle(cornerRadius: size * 0.2237, style: .continuous))
+            .shadow(color: .black.opacity(0.28), radius: size * 0.06, y: size * 0.03)
     }
 }

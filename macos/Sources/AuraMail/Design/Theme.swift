@@ -51,6 +51,8 @@ extension ShapeStyle where Self == Color {
     static var solidPanel: Color { .dyn("ffffff", "14171e") }
     static var solidPanelStrong: Color { .dyn("ffffff", "191d26") }
     static var solidBorder: Color { .dyn("d9dee7", "262b36") }
+    /// A Mac sidebar sits a shade back from the content it lists.
+    static var solidSidebar: Color { .dyn("f1f3f7", "101319") }
 }
 
 /* ───────── Accent ───────── */
@@ -111,9 +113,17 @@ struct AuraTheme: Equatable {
         return .dyn("ffffff", "1a1c24", l, d)
     }
 
-    /// Panel corners. A Mac app has restrained corners — the big soft radii are what make a desktop window read as
-    /// a web page wearing a title bar, so the plain surface keeps panes at 8 and rows at 5.
-    func panelRadius(_ radius: CGFloat) -> CGFloat { solid ? (radius >= 16 ? 8 : 5) : radius }
+    /// Panel corners. The big soft radii are what make a desktop window read as a web page wearing a title bar, so
+    /// on the Mac surface a pane is square and sits flush, the way a native split view does. Things that genuinely
+    /// float — popovers, toasts, the sign-in card — keep a small radius (see `floating`).
+    func panelRadius(_ radius: CGFloat, floating: Bool = false) -> CGFloat { solid ? (floating ? 8 : 0) : radius }
+
+    /// Gap between top-level panes: a hairline of the window colour on the Mac surface, a real gutter on glass.
+    var paneGap: CGFloat { solid ? 1 : 10 }
+    /// Inset around the whole pane group.
+    var paneInset: CGFloat { solid ? 0 : 10 }
+    /// Selected/hover background corners inside a list.
+    var rowRadius: CGFloat { solid ? 4 : 12 }
 
     var spring: Animation? { reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.34, dampingFraction: 0.86) }
 

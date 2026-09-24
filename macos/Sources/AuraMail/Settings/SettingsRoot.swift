@@ -11,14 +11,14 @@ struct SettingsRootView: View {
             if model.locked {
                 LockView()
             } else if model.phase == .signedIn, model.user != nil {
-                HStack(spacing: 10) {
+                HStack(spacing: t.paneGap) {
                     SettingsSidebar()
                         .frame(width: 256)
-                        .glass(18)
+                        .glass(18, sidebar: true)
                     SettingsContent()
                         .glass(18)
                 }
-                .padding(10)
+                .padding(t.paneInset)
                 .ignoresSafeArea(.container, edges: .top)
             } else {
                 EmptyState(symbol: "person.crop.circle.badge.exclamationmark", title: "Sign in to change settings",

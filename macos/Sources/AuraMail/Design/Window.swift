@@ -49,7 +49,7 @@ struct ToastBubble: View {
                 }
                 .padding(.horizontal, 18).padding(.vertical, 11)
                 .frame(maxWidth: 560)
-                .glass(22, strong: true)
+                .glass(22, strong: true, floating: true)
                 .padding(.bottom, 22)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .id(toast.id)

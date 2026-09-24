@@ -8,18 +8,23 @@ struct GlassPanel: ViewModifier {
     var radius: CGFloat = 20
     var strong = false
     var shadow = true
+    /// Popovers, toasts and sign-in cards genuinely sit above the window; panes do not.
+    var floating = false
+    /// A sidebar, which on the Mac surface sits a shade back from the content beside it.
+    var sidebar = false
     @Environment(\.aura) private var t
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: t.panelRadius(radius), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: t.panelRadius(radius, floating: floating), style: .continuous)
         content
             .clipShape(shape)
             .background {
                 if t.solid {
-                    // No material and no blur: an opaque panel, one hairline border and a single small shadow.
-                    shape.fill(strong ? Color.solidPanelStrong : Color.solidPanel)
-                        .overlay(shape.strokeBorder(Color.solidBorder, lineWidth: 1))
-                        .shadow(color: .black.opacity(shadow ? (t.dark ? 0.45 : 0.07) : 0), radius: 6, y: 2)
+                    // No material, no blur. A pane is a flat opaque surface that meets its neighbours along a
+                    // hairline; only something that floats gets an edge and a shadow of its own.
+                    shape.fill(sidebar ? Color.solidSidebar : strong || floating ? Color.solidPanelStrong : Color.solidPanel)
+                        .overlay { if floating { shape.strokeBorder(Color.solidBorder, lineWidth: 1) } }
+                        .shadow(color: .black.opacity(floating && shadow ? (t.dark ? 0.5 : 0.14) : 0), radius: 14, y: 6)
                 } else {
                     ZStack {
                         shape.fill(.ultraThinMaterial)
@@ -35,8 +40,8 @@ struct GlassPanel: ViewModifier {
 }
 
 extension View {
-    func glass(_ radius: CGFloat = 20, strong: Bool = false, shadow: Bool = true) -> some View {
-        modifier(GlassPanel(radius: radius, strong: strong, shadow: shadow))
+    func glass(_ radius: CGFloat = 20, strong: Bool = false, shadow: Bool = true, floating: Bool = false, sidebar: Bool = false) -> some View {
+        modifier(GlassPanel(radius: radius, strong: strong, shadow: shadow, floating: floating, sidebar: sidebar))
     }
 
     /// Settings-style card: subtle fill + hairline border (web SettingsCard).

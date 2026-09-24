@@ -284,6 +284,8 @@ export interface MessageDetail extends MessageSummary {
   /** Sanitized HTML (scripts/handlers stripped server-side; client sanitizes again) */
   html: string | null;
   text: string | null;
+  /** The body has not been downloaded yet — ask for it with GET /messages/:id when you need to show it. */
+  bodyPending?: boolean;
   headers: Record<string, string>;
   security: { pgp: PgpState; signatureValid?: boolean; signedBy?: string };
 }
