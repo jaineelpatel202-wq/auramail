@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --import ./test/env.mjs --test \"test/**/*.test.ts\"",
     "reset-password": "tsx src/scripts/resetPassword.ts",
-    "dev:mail": "tsx src/scripts/devMailServer.ts"
+    "dev:mail": "tsx src/scripts/devMailServer.ts",
+    "seed:demo": "tsx src/scripts/seedDemo.ts"
   },
   "dependencies": {
     "chrono-node": "^2.10.1",
