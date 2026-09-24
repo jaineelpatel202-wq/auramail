@@ -11,10 +11,12 @@ import { forgetVectors } from './aura/vectors';
 import type { MessageRow } from '../store';
 
 export { generateDraft } from './draft';
-export { getSuggestions } from './suggestions';
+export { runReplyCommand, REPLY_COMMANDS } from './commands';
+export { getSuggestions, rememberSuggestionUsed } from './suggestions';
 export { rewrite, checkWriting, summarize } from './writingTools';
 export { ask, listConversations, getConversation, deleteConversation } from './ask';
 export { getAIStatus } from './providers';
+export { styleCard } from './style';
 export { clearCache } from './cache';
 export { detectEvent } from './event';
 export { addNote, deleteMemory, forgetAura, listLessons, listNotes, auraStats } from './aura/memory';

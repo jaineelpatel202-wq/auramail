@@ -7,6 +7,9 @@ import { encryptJson, tryDecryptJson } from '../../crypto/cipher';
 import { decodeMeta, hasReplyPrefix, normalizeSubject, type MessageRow, type StoredBody, type StoredMeta } from '../store';
 import { getSettings } from '../settings';
 import { bodyText, capText, contentTokens, firstName, GREETING_RE, SIGNOFF_RE, splitSentences, stripGreetingAndSignoff, stripQuotedAndSignature } from './text';
+import type { StyleCard, StyleCardAccount } from '@shared/types';
+import { listAccounts } from '../accounts';
+import { auraStats } from './aura/memory';
 import type { StyleHints } from './engine/compose';
 import { cosine, deleteVectors, indexMissing, loadVectors, relevance, tryEmbed } from './aura/vectors';
 
@@ -475,4 +478,37 @@ export async function similarRepliesSmart(userId: string, subject: string, text:
     .filter((x) => x.similarity > 0)
     .sort((a, b) => b.similarity - a.similarity)
     .slice(0, limit);
+}
+
+/**
+ * What AuraAI has worked out about how the user writes, per mailbox.
+ *
+ * `getStyleSummary` has never been exposed by a route, so a greeting learned wrongly — from a run of forwarded
+ * newsletters, say — was invisible and stayed wrong forever. Showing it is what makes the rest correctable.
+ */
+export function styleCard(userId: string): StyleCard {
+  const accounts = listAccounts(userId);
+  const out: StyleCardAccount[] = [];
+  const entry = (accountId: string, accountName: string, s: StyleSummary): StyleCardAccount => ({
+    accountId,
+    accountName,
+    samples: s.samples,
+    ...(s.greeting ? { greeting: s.greeting } : {}),
+    ...(s.signoff ? { signoff: s.signoff } : {}),
+    ...(s.signName ? { signName: s.signName } : {}),
+    ...(s.formality ? { formality: s.formality } : {}),
+    ...(s.avgWords ? { avgWords: s.avgWords } : {}),
+    ...(s.avgSentenceWords ? { avgSentenceWords: s.avgSentenceWords } : {}),
+    topPhrases: s.topPhrases.slice(0, 6),
+    updatedAt: s.updatedAt,
+  });
+  if (accounts.length > 1) out.push(entry('', 'All mailboxes', getStyleSummary(userId)));
+  for (const a of accounts) out.push(entry(a.id, a.displayName || a.email, getStyleSummary(userId, a.id)));
+  const profile = getProfile(userId, '');
+  const stats = auraStats(userId);
+  return {
+    accounts: out,
+    learnedFrom: { replies: profile?.pairs.length ?? 0, lessons: stats.lessons, notes: stats.notes },
+    learning: getSettings(userId).ai.learnFromSent,
+  };
 }

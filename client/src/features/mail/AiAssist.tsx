@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { AnimatePresence, motion } from 'motion/react';
 import { ChevronDown, ListChecks, PenLine, RotateCw, Sparkles, WandSparkles } from 'lucide-react';
-import type { AISuggestionsResponse, AISummary, MessageDetail, ReplySuggestion } from '@shared/types';
-import { Button, Skeleton } from '@/components/ui';
-import { errorMessage, post } from '@/lib/api';
+import { toast } from 'sonner';
+import type { AIDraftResponse, AISuggestionsResponse, AISummary, MessageDetail, ReplySuggestion } from '@shared/types';
+import { Button, Input, Skeleton, Spinner } from '@/components/ui';
+import { errorMessage, get, post } from '@/lib/api';
 import { useLocalStorage, useSettings } from '@/lib/hooks';
 import { qk } from '@/lib/queryKeys';
 import { useComposer } from '@/lib/stores';
@@ -12,12 +13,28 @@ import { cn } from '@/lib/utils';
 import { textToParagraphs } from './emailHtml';
 import { springs } from './motion';
 
+/** Key for the free-text run, so the spinner does not follow the text being typed. */
+const FREE_TEXT = '\u0000free-text';
+
 /** AI assist card shown at the top of the latest message: summary, reply suggestions, AI drafting. */
 export function AiAssist({ message, threadId, messageCount }: { message: MessageDetail; threadId: string; messageCount: number }) {
   const { data: settings } = useSettings();
   const openComposer = useComposer((s) => s.openComposer);
   const [open, setOpen] = useLocalStorage('am.mail.aiAssistOpen', true);
   const [summaryRequested, setSummaryRequested] = useState(false);
+  const [running, setRunning] = useState<string | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => () => void (mounted.current = false), []);
+  const [asking, setAsking] = useState(false);
+  const [ask, setAsk] = useState('');
+
+  /** The named things a reply can be told to do. Static on the server, so fetched once. */
+  const commands = useQuery({
+    queryKey: qk.aiCommands,
+    queryFn: () => get<{ id: string; label: string; hint: string; replyOnly: boolean }[]>('/ai/commands'),
+    staleTime: Infinity,
+    retry: false,
+  });
   const suggestionsEnabled = (settings?.ai.smartSuggestions ?? true) && !message.isOutgoing && !message.isDraft && !message.isSpam;
 
   const suggestions = useQuery({
@@ -37,8 +54,34 @@ export function AiAssist({ message, threadId, messageCount }: { message: Message
     retry: false,
   });
 
-  const applySuggestion = (s: ReplySuggestion) =>
+  const applySuggestion = (s: ReplySuggestion) => {
     openComposer({ mode: 'reply', relatedMessageId: message.id, accountId: message.accountId, html: textToParagraphs(s.text) });
+    // Park it so that whatever is finally sent — this text, or this text edited — becomes the lesson. Without
+    // this the suggestions taught nothing, however many of them were used.
+    void post('/ai/suggestions/used', { messageId: message.id, text: s.text }).catch(() => undefined);
+  };
+
+  /**
+   * A named command writes the reply in the user's voice; free text does the same from a plain instruction.
+   *
+   * `key` is what the spinner is keyed to, so it stays stable while the free-text box is being edited. A local
+   * model can take minutes, so if this card is gone by the time the answer lands — the user moved on — the
+   * composer must not spring open over whatever they are reading now.
+   */
+  const runCommand = async (command: string, key = command) => {
+    setRunning(key);
+    try {
+      const draft = await post<AIDraftResponse>('/ai/command', { messageId: message.id, accountId: message.accountId, command });
+      if (!mounted.current) return;
+      openComposer({ mode: 'reply', relatedMessageId: message.id, accountId: message.accountId, html: textToParagraphs(draft.text) });
+      setAsking(false);
+      setAsk('');
+    } catch (err) {
+      if (mounted.current) toast.error('Couldn’t write that reply', { description: errorMessage(err) });
+    } finally {
+      if (mounted.current) setRunning(null);
+    }
+  };
 
   const items = suggestions.data?.suggestions ?? [];
   const learnedCount = items.filter((s) => s.source === 'learned').length;
@@ -135,6 +178,53 @@ export function AiAssist({ message, threadId, messageCount }: { message: Message
                     </div>
                   )}
                   {learnedCount > 0 && <p className="px-0.5 text-[0.6875rem] text-fg-3">“Learned” suggestions come from how you replied to similar emails before.</p>}
+                </div>
+              )}
+
+              {/* Commands: tell the reply what to do, instead of writing it from nothing. They need no model and
+                  are not smart suggestions, so they stay when those are switched off. */}
+              {!message.isOutgoing && !message.isDraft && (
+                <div className="flex flex-col gap-1.5">
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                    {/* Every command is valid here: this card only appears on a message being read. */}
+                    {(commands.data ?? []).map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        title={c.hint}
+                        disabled={!!running}
+                        onClick={() => void runCommand(c.id)}
+                        className="inline-flex items-center gap-1 rounded-full border border-input-border bg-input px-2.5 py-1 text-xs font-medium text-fg-2 transition-colors hover:border-accent hover:bg-accent-soft hover:text-fg disabled:opacity-50"
+                      >
+                        {running === c.id ? <Spinner size={11} /> : null}
+                        {c.label}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => setAsking((v) => !v)}
+                      className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold text-accent-text hover:underline"
+                    >
+                      Tell it what to say…
+                    </button>
+                  </div>
+                  {asking && (
+                    <div className="flex items-center gap-2">
+                      <Input
+                        value={ask}
+                        autoFocus
+                        placeholder="e.g. tell them I’m on leave until the 4th"
+                        onChange={(e) => setAsk(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && ask.trim() && !running) void runCommand(ask.trim(), FREE_TEXT);
+                          if (e.key === 'Escape') setAsking(false);
+                        }}
+                      />
+                      <Button size="sm" variant="primary" loading={running === FREE_TEXT} disabled={!ask.trim() || !!running} onClick={() => void runCommand(ask.trim(), FREE_TEXT)}>
+                        Write it
+                      </Button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

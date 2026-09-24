@@ -22,6 +22,10 @@ import {
   listConversations,
   rewrite,
   summarize,
+  rememberSuggestionUsed,
+  runReplyCommand,
+  REPLY_COMMANDS,
+  styleCard,
 } from '../services/ai';
 import { requireMessage } from '../services/ai/context';
 import { deleteModel, downloadModel, fitsMachine, MODELS, type ModelId } from '../services/ai/runtime/models';
@@ -69,6 +73,52 @@ aiRouter.post(
   route(async (req, res) => {
     const { messageId } = parse(z.object({ messageId: id }), req.body);
     res.json(await getSuggestions(uid(req), messageId));
+  }),
+);
+
+/** The named things a reply can be told to do. Free text works too — this is the discoverable set. */
+aiRouter.get(
+  '/commands',
+  route((_req, res) => {
+    res.json(REPLY_COMMANDS);
+  }),
+);
+
+aiRouter.post(
+  '/command',
+  route(async (req, res) => {
+    const body = parse(
+      z.object({
+        command: z.string().min(1).max(2000),
+        messageId: opt(id),
+        accountId: opt(id),
+        mode: opt(z.enum(['new', 'reply', 'replyAll', 'forward'])),
+        currentDraft: opt(z.string().max(50_000)),
+      }),
+      req.body,
+    );
+    res.json(await runReplyCommand(uid(req), body));
+  }),
+);
+
+/** What AuraAI has learned about how you write — so a wrong greeting is visible instead of permanent. */
+aiRouter.get(
+  '/style',
+  route((req, res) => {
+    res.json(styleCard(uid(req)));
+  }),
+);
+
+/**
+ * A suggested reply was put into the composer. Parking it here is what lets the system learn: when the message is
+ * sent, whatever it was edited into becomes the lesson.
+ */
+aiRouter.post(
+  '/suggestions/used',
+  route((req, res) => {
+    const { messageId, text } = parse(z.object({ messageId: id, text: z.string().max(20_000) }), req.body);
+    rememberSuggestionUsed(uid(req), messageId, text);
+    res.json({ ok: true });
   }),
 );
 

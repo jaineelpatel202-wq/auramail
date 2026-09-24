@@ -11,6 +11,8 @@ import { capText, GREETING_RE, jaccard, splitSentences, stripGreetingAndSignoff 
 import { getProfile, getStyleSummary } from './style';
 import { buildAuraContext } from './aura/context';
 import { parseJsonLoose, SYSTEM_BASE, voiceBodyLine } from './prompts';
+import { rememberDraft } from './aura/memory';
+import { hashMessageId } from '../store';
 
 const MIN_SIMILARITY = 0.18;
 
@@ -143,4 +145,33 @@ export async function getSuggestions(userId: string, messageId: string): Promise
     return { value: final, cacheable };
   });
   return { suggestions: value, cached: hit };
+}
+
+
+/**
+ * The user picked one of these suggestions and put it in the composer.
+ *
+ * Park it the same way an AI draft is parked: when the message is sent, `learnFromSent` matches it and stores what
+ * was actually SENT as the lesson — so the edits made on the way out are the correction the system learns from.
+ * Without this the highest-volume surface in the app taught it nothing at all: `rememberDraft` had exactly one
+ * caller, "Draft reply with AI", and a reply written from a suggestion left no trace.
+ */
+export function rememberSuggestionUsed(userId: string, messageId: string, text: string): void {
+  const body = text.trim();
+  if (!body) return;
+  // loadMessageContext already checks the message belongs to this user (requireMessage) and hands back the
+  // decrypted detail, so there is no second lookup to make.
+  const ctx = loadMessageContext(userId, messageId, 0);
+  const d = ctx.detail;
+  rememberDraft(userId, d.accountId, {
+    mode: 'reply',
+    replyTo: d.id,
+    replyToHash: hashMessageId(userId, d.id),
+    subject: d.subject,
+    from: d.from.name || d.from.address,
+    fromAddress: d.from.address,
+    incomingText: capText(ctx.text, 1200),
+    text: body,
+    model: 'suggestion',
+  });
 }

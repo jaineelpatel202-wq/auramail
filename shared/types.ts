@@ -755,6 +755,32 @@ export interface ReplySuggestion {
 
 export interface AISuggestionsResponse { suggestions: ReplySuggestion[]; cached: boolean }
 
+/** What AuraAI has worked out about how one mailbox writes, so it can be seen and corrected. */
+export interface StyleCardAccount {
+  accountId: ID;
+  accountName: string;
+  /** How many sent messages this was learned from. 0 means nothing has been learned yet. */
+  samples: number;
+  greeting?: string;
+  signoff?: string;
+  signName?: string;
+  formality?: 'casual' | 'neutral' | 'formal';
+  avgWords?: number;
+  /** Mean words per sentence — short and punchy, or long and subordinate. */
+  avgSentenceWords?: number;
+  topPhrases: string[];
+  updatedAt: Millis;
+}
+
+export interface StyleCard {
+  /** One entry per linked mailbox, plus an 'all accounts' entry first when there is more than one. */
+  accounts: StyleCardAccount[];
+  /** Replies it can quote back to you, and lessons learned from what you actually sent. */
+  learnedFrom: { replies: number; lessons: number; notes: number };
+  /** False when learning from sent mail is switched off in settings. */
+  learning: boolean;
+}
+
 export type AIRewriteAction = 'improve' | 'shorten' | 'expand' | 'formal' | 'friendly' | 'fix_grammar' | 'continue';
 
 export interface AIRewriteRequest { text: string; action: AIRewriteAction; html?: boolean }

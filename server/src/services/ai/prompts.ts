@@ -26,17 +26,26 @@ export function styleLine(style: StyleSummary, tone: string, length: string): st
  * sentence rhythm, which is the strongest remaining signal of how someone writes.
  */
 export function voiceBodyLine(style: StyleSummary, tone: string, length: string): string {
-  const parts = [`Tone: ${tone}.`, `Length: ${length === 'short' ? '2-3 sentences' : length === 'long' ? 'up to 3 short paragraphs' : '1-2 short paragraphs'}.`];
-  if (style.samples > 0) {
-    if (style.avgSentenceWords) {
-      const rhythm = style.avgSentenceWords <= 12 ? 'short, direct sentences' : style.avgSentenceWords >= 22 ? 'longer, flowing sentences' : 'medium-length sentences';
-      parts.push(`Write in ${rhythm} (~${style.avgSentenceWords} words each).`);
-    }
-    if (style.formality) parts.push(`Register: ${style.formality}.`);
-    if (style.topPhrases.length) parts.push(`Wording they favour: ${style.topPhrases.slice(0, 4).map((p) => `"${p}"`).join(', ')}.`);
-  }
+  const parts = [`Tone: ${tone}.`, `Length: ${length === 'short' ? '2-3 sentences' : length === 'long' ? 'up to 3 short paragraphs' : '1-2 short paragraphs'}.`, ...voiceTraits(style)];
   parts.push('Write only the body — no greeting line and no sign-off; those are added separately.');
   return parts.join(' ');
+}
+
+/**
+ * How this person writes, without saying anything about greetings or sign-offs: rhythm, register and the wording
+ * they reach for. Shared by every prompt that should sound like them, whether it is writing a body from scratch
+ * or editing text they are about to send.
+ */
+export function voiceTraits(style: StyleSummary): string[] {
+  if (style.samples <= 0) return [];
+  const parts: string[] = [];
+  if (style.avgSentenceWords) {
+    const rhythm = style.avgSentenceWords <= 12 ? 'short, direct sentences' : style.avgSentenceWords >= 22 ? 'longer, flowing sentences' : 'medium-length sentences';
+    parts.push(`Write in ${rhythm} (~${style.avgSentenceWords} words each).`);
+  }
+  if (style.formality) parts.push(`Register: ${style.formality}.`);
+  if (style.topPhrases.length) parts.push(`Wording they favour: ${style.topPhrases.slice(0, 4).map((p) => `"${p}"`).join(', ')}.`);
+  return parts;
 }
 
 export function threadBlock(items: ThreadItem[]): string {

@@ -12,6 +12,7 @@ import type { SectionProps } from '../SettingsWindow';
 import { useAIStatus } from '../data';
 import { AutosaveInput, Callout, CopyField, LoadError, OptionCard, PasswordInput, RowsSkeleton, SectionPage, SettingRow, SettingsCard, SettingsGroup, ToggleRow } from '../components/kit';
 import { useSettingsPatch } from '../components/saveStatus';
+import { VoiceCard } from '../components/VoiceCard';
 import { AuraSection, GemmaPanel } from './AuraAI';
 
 type Provider = UserSettings['ai']['provider'];
@@ -221,6 +222,12 @@ export function AISection(_: SectionProps) {
           <ToggleRow icon={<Lightbulb className="size-[18px] text-fg-2" />} label="Smart reply suggestions" description="Offer quick replies under messages you read." checked={ai.smartSuggestions} onChange={(v) => save({ ai: { smartSuggestions: v } })} />
           <ToggleRow icon={<PenLine className="size-[18px] text-fg-2" />} label="Writing assistant" description="Spelling, grammar and clarity hints while you compose." checked={ai.writingAssist} onChange={(v) => save({ ai: { writingAssist: v } })} />
           <ToggleRow icon={<Paperclip className="size-[18px] text-fg-2" />} label="Read attachments for context" description="Let drafts and summaries use the text of PDFs, documents and spreadsheets." checked={ai.includeAttachments} onChange={(v) => save({ ai: { includeAttachments: v } })} />
+        </SettingsCard>
+      </SettingsGroup>
+
+      <SettingsGroup title="Your voice" description="What AuraAI has worked out from the mail you’ve sent.">
+        <SettingsCard>
+          <VoiceCard />
         </SettingsCard>
       </SettingsGroup>
 
