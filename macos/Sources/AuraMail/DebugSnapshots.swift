@@ -24,6 +24,11 @@ enum DebugSnapshots {
 
             if model.phase != .signedIn {
                 await save(dir, "0-signed-out", main: true)
+                if want("shortcuts") {
+                    model.shortcutsOpen = true
+                    try? await Task.sleep(for: .seconds(1.2))
+                    await save(dir, "0-shortcuts", main: true)
+                }
                 NSApp.terminate(nil)
                 return
             }

@@ -1,10 +1,11 @@
 /**
- * Encrypted response cache (token saver). Keyed by sha256(kind + provider + model + normalised inputs).
+ * Encrypted response cache (token saver). Keyed by an HMAC, under the user's own key, of
+ * (kind + provider + model + normalised inputs) — see cacheKey.
  * LRU-ish: ~2000 entries per user, least-recently-used rows pruned.
  */
 import crypto from 'node:crypto';
 import { db } from '../../db';
-import { encryptJson, tryDecryptJson } from '../../crypto/cipher';
+import { blindHash, encryptJson, tryDecryptJson } from '../../crypto/cipher';
 import { getSettings } from '../settings';
 
 const MAX_ENTRIES = 2000;
@@ -28,11 +29,15 @@ function normalize(value: unknown): unknown {
 /** Bump when prompts or the built-in engine change so stale cached outputs aren't served. */
 const ENGINE_VERSION = 'e3';
 
-export function cacheKey(kind: string, provider: string, model: string, inputs: unknown): string {
-  return crypto
-    .createHash('sha256')
-    .update(JSON.stringify([ENGINE_VERSION, kind, provider, model, normalize(inputs)]))
-    .digest('hex');
+/**
+ * Keyed with the user's own search key, not a bare SHA-256.
+ *
+ * An unkeyed hash of the inputs is a guess-and-check oracle: anyone holding a copy of the database can hash a
+ * guessed subject or a known template and see whether the row exists, without the encryption key. Every other
+ * content-derived value in the schema is an HMAC under the user's key; this one was the exception.
+ */
+export function cacheKey(userId: string, kind: string, provider: string, model: string, inputs: unknown): string {
+  return blindHash(userId, JSON.stringify([ENGINE_VERSION, kind, provider, model, normalize(inputs)]), 'aicache');
 }
 
 export function cacheEnabled(userId: string): boolean {
@@ -98,7 +103,7 @@ export async function cached<T>(
   inputs: unknown,
   compute: () => Promise<{ value: T; cacheable?: boolean }>,
 ): Promise<{ value: T; cached: boolean }> {
-  const key = cacheKey(kind, provider, model, inputs);
+  const key = cacheKey(userId, kind, provider, model, inputs);
   const hit = cacheGet<T>(userId, key);
   if (hit !== null) return { value: hit, cached: true };
   const { value, cacheable = true } = await compute();

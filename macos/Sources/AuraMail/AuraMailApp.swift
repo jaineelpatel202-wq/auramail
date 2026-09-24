@@ -37,6 +37,11 @@ struct AuraMailApp: App {
                 Divider()
                 Button("Sign Out") { model.logout() }.disabled(model.phase != .signedIn)
             }
+            CommandGroup(replacing: .help) {
+                Button("Keyboard Shortcuts") { model.shortcutsOpen = true }
+                    .keyboardShortcut("/", modifiers: .command)
+                    .disabled(model.phase != .signedIn)
+            }
         }
 
         MenuBarExtra(isInserted: Binding(get: { model.keepRunning && model.phase == .signedIn }, set: { _ in })) {

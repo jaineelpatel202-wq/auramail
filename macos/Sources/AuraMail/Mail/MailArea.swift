@@ -350,10 +350,11 @@ struct ThreadActionsMenu: View {
         let applied = Set(items.flatMap { $0.labelIds ?? [] })
         let isJunk = model.inTrashOrJunk && { if case .unified("junk") = model.mailbox { return true }; if case .folder(let id) = model.mailbox { return model.folder(id)?.specialUse == "junk" }; return false }()
         if !compact {
-            Button(anyUnread ? "Mark as Read" : "Mark as Unread") { model.act(ids, anyUnread ? "read" : "unread") }
-            Button(allFlagged ? "Unflag" : "Flag") { model.act(ids, allFlagged ? "unflag" : "flag") }
+            // The single-key shortcut is shown next to each action, which is how anyone ever learns them.
+            Button(anyUnread ? "Mark as Read  U" : "Mark as Unread  U") { model.act(ids, anyUnread ? "read" : "unread") }
+            Button(allFlagged ? "Unflag  S" : "Flag  S") { model.act(ids, allFlagged ? "unflag" : "flag") }
             Divider()
-            Button("Archive") { model.act(ids, "archive") }
+            Button("Archive  E") { model.act(ids, "archive") }
         }
         Button("Move to…") { if model.checked.isEmpty, let id = ids.first { model.selectedThread = id }; movePicker = true }
             .disabled(Set(items.map(\.latest.accountId)).count > 1)

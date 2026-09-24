@@ -218,6 +218,9 @@ final class AppModel {
         a.surface = surface
         return a
     }
+    /// The keyboard-shortcut reference (⌘/ or Help → Keyboard Shortcuts).
+    var shortcutsOpen = false
+
     /// The attachment being read beside the conversation, if any.
     var attachmentPreview: AttachmentTarget?
     /// Every real attachment in the open conversation, so the pane can step through them without reopening each one.

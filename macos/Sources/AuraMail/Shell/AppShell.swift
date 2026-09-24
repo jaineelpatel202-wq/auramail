@@ -30,6 +30,7 @@ struct MainView: View {
             .ignoresSafeArea(.container, edges: .top)
             .animation(t.spring, value: model.area)
         }
+        .sheet(isPresented: $model.shortcutsOpen) { ShortcutsSheet() }
         .sheet(item: $model.compose) { draft in ComposeView(draft: draft) }
         .sheet(item: $model.meeting) { req in MeetingSheet(initialAttendees: req.attendees) }
         .overlay(alignment: .bottom) { ToastBubble(toast: model.toast) { model.toast = nil } }
@@ -222,9 +223,12 @@ struct AppSidebar: View {
                 Button("Settings…") { openSettingsAt(model.settingsSection) }
                 Button("Profile & Password…") { openSettingsAt(.profile) }
                 Divider()
+                Button("Keyboard Shortcuts  ⌘/") { model.shortcutsOpen = true }
+                Divider()
                 Button("Sign Out") { model.logout() }
             } label: { Image(systemName: "ellipsis.circle").auraFont(15).foregroundStyle(.ink2) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            IconButton(symbol: "keyboard", help: "Keyboard shortcuts (⌘/)", size: 28) { model.shortcutsOpen = true }
             IconButton(symbol: "gearshape", help: "Settings (⌘,)", size: 28) { openSettingsAt(model.settingsSection) }
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
