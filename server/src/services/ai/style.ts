@@ -258,6 +258,9 @@ export function summarizeProfile(p: StyleProfile | null, updatedAt = Date.now())
   if (!p || p.counts.messages === 0) return { samples: 0, tone: 'professional', topPhrases: [], updatedAt };
   const c = p.counts;
   const avgWords = c.messages ? Math.round(c.words / c.messages) : 0;
+  // Already accumulated on every sample, never read until now: whether they write short punchy lines or long
+  // subordinate ones is the loudest "sounds like me" signal after the greeting.
+  const avgSentenceWords = c.sentences ? Math.round(c.words / c.sentences) : 0;
   const formalScore = c.formal - c.casual - c.contractions / Math.max(1, c.messages) * 0.3;
   const formality: StyleSummary['formality'] = formalScore > c.messages * 0.8 ? 'formal' : c.casual + c.exclamations > c.messages ? 'casual' : 'neutral';
   const tone: StyleSummary['tone'] = formality === 'formal' ? 'formal' : formality === 'casual' ? 'friendly' : avgWords > 0 && avgWords < 25 ? 'concise' : 'professional';
@@ -268,6 +271,7 @@ export function summarizeProfile(p: StyleProfile | null, updatedAt = Date.now())
     signName: topKey(p.signNames),
     formality,
     avgWords,
+    avgSentenceWords,
     tone,
     topPhrases: Object.entries(p.phrases)
       .filter(([, n]) => n >= 2)
@@ -448,9 +452,12 @@ export function indexReplyMemory(userId: string) {
  * Keyword similarity still counts, and is used alone when semantic memory is unavailable.
  */
 export async function similarRepliesSmart(userId: string, subject: string, text: string, limit = 3, accountId?: string): Promise<{ pair: ReplyPair; similarity: number; semantic: boolean }[]> {
-  const keyword = similarReplies(userId, subject, text, 50, accountId);
   const profile = getProfile(userId, '');
   if (!profile?.pairs.length) return [];
+  // Score every pair, not the lexical top 50. The blend below reads a lexical score for each pair it considers,
+  // so a shorter list left the other 350 at lexical 0 — and a reply that matched semantically but fell outside
+  // the lexical head was marked down by the whole 0.3 lexical term, which is exactly the reply worth surfacing.
+  const keyword = similarReplies(userId, subject, text, profile.pairs.length, accountId);
   indexReplyMemory(userId);
   const vectors = loadVectors(userId);
   const [q] = (vectors.size ? await tryEmbed(userId, [pairKeyText({ incomingSubject: subject, incomingText: capText(text, 1200) })]) : null) ?? [];

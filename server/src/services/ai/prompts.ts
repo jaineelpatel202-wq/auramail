@@ -17,6 +17,28 @@ export function styleLine(style: StyleSummary, tone: string, length: string): st
   return parts.join(' ');
 }
 
+/**
+ * The user's voice for the *body* of a message only — no greeting and no sign-off.
+ *
+ * `styleLine` cannot be used where the caller wraps the result itself: its first two sentences describe how the
+ * user greets and signs off, so a small model handed both that and "no greeting or sign-off" writes one anyway,
+ * and the caller then adds a second. This is the same learned profile with those two clauses withheld, plus the
+ * sentence rhythm, which is the strongest remaining signal of how someone writes.
+ */
+export function voiceBodyLine(style: StyleSummary, tone: string, length: string): string {
+  const parts = [`Tone: ${tone}.`, `Length: ${length === 'short' ? '2-3 sentences' : length === 'long' ? 'up to 3 short paragraphs' : '1-2 short paragraphs'}.`];
+  if (style.samples > 0) {
+    if (style.avgSentenceWords) {
+      const rhythm = style.avgSentenceWords <= 12 ? 'short, direct sentences' : style.avgSentenceWords >= 22 ? 'longer, flowing sentences' : 'medium-length sentences';
+      parts.push(`Write in ${rhythm} (~${style.avgSentenceWords} words each).`);
+    }
+    if (style.formality) parts.push(`Register: ${style.formality}.`);
+    if (style.topPhrases.length) parts.push(`Wording they favour: ${style.topPhrases.slice(0, 4).map((p) => `"${p}"`).join(', ')}.`);
+  }
+  parts.push('Write only the body — no greeting line and no sign-off; those are added separately.');
+  return parts.join(' ');
+}
+
 export function threadBlock(items: ThreadItem[]): string {
   if (!items.length) return '';
   return (

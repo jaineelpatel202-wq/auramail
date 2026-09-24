@@ -10,9 +10,7 @@ import { loadMessageContext, sha, userFirstName } from './context';
 import { capText, GREETING_RE, jaccard, splitSentences, stripGreetingAndSignoff } from './text';
 import { getProfile, getStyleSummary } from './style';
 import { buildAuraContext } from './aura/context';
-import { countMemory } from './aura/memory';
-import { loadVectors } from './aura/vectors';
-import { parseJsonLoose, SYSTEM_BASE } from './prompts';
+import { parseJsonLoose, SYSTEM_BASE, voiceBodyLine } from './prompts';
 
 const MIN_SIMILARITY = 0.18;
 
@@ -56,9 +54,15 @@ export async function getSuggestions(userId: string, messageId: string): Promise
     messageId,
     content: sha(ctx.text),
     tone: settings.ai.tone,
-    profile: profile ? `${profile.builtAt}:${profile.pairs.length}` : 'none',
-    style: [style.greeting, style.signoff, style.signName],
-    aura: [settings.ai.auraMemory, settings.ai.semanticMemory, countMemory(userId, 'lesson'), loadVectors(userId).size],
+    // v2: keyed on when the style profile was last rebuilt, not on counters that move every time the user sends
+    // an email or a background embedding batch lands. Those made every entry die within a few replies — silently,
+    // so a cache that looked healthy never actually hit. `builtAt` moves on every rebuild, which is the thing that
+    // genuinely changes the answer. Versioned here rather than by bumping ENGINE_VERSION, which is global and
+    // would throw away every user's drafts, summaries and answers on deploy.
+    v: 2,
+    profile: profile ? String(profile.builtAt) : 'none',
+    style: [style.greeting, style.signoff, style.signName, style.avgSentenceWords],
+    aura: [settings.ai.auraMemory, settings.ai.semanticMemory],
   };
 
   const { value, cached: hit } = await cached<ReplySuggestion[]>(userId, 'suggestions', resolved.isLLM ? resolved.provider.id : 'local', resolved.provider.model, inputs, async () => {
@@ -93,7 +97,8 @@ export async function getSuggestions(userId: string, messageId: string): Promise
       const r = await runAI(resolved, {
         llm: async (p) => {
           const raw = await p.generate({
-            system: `${SYSTEM_BASE} Suggest short email replies the user could send. Respond with JSON: {"replies":[{"label": "2-4 word label", "text": "reply body, 1-3 sentences, no greeting or sign-off"}]}`,
+            // The body is written in the user's own voice; the greeting and sign-off are their real ones, added below.
+            system: `${SYSTEM_BASE} Suggest short email replies the user could send. ${voiceBodyLine(style, settings.ai.tone, 'short')} Respond with JSON: {"replies":[{"label": "2-4 word label", "text": "reply body, 1-3 sentences, no greeting or sign-off"}]}`,
             prompt: `Email from ${d.from.name || d.from.address}, subject "${d.subject}":\n"""\n${capText(ctx.text, 1500)}\n"""\nGive 2 distinct replies.`,
             maxTokens: 260,
             temperature: 0.6,

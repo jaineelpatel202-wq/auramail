@@ -20,6 +20,8 @@ export interface StyleHints {
   signName?: string;
   formality?: 'casual' | 'neutral' | 'formal';
   avgWords?: number;
+  /** Mean words per sentence — short and punchy, or long and subordinate. */
+  avgSentenceWords?: number;
 }
 
 export interface ComposeInput {
