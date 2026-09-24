@@ -29,6 +29,13 @@ export interface ComposeInput {
   tone: Tone;
   length: Length;
   instruction?: string;
+  /**
+   * The instruction is the whole reply: do not also answer the questions in the incoming message.
+   *
+   * Without this a "Thank them" command on "Can you join the review on Thursday at 2pm?" replies with thanks AND
+   * an acceptance the user never gave — the engine deciding on their behalf.
+   */
+  instructionOnly?: boolean;
   currentDraft?: string;
   message?: {
     subject: string;
@@ -391,7 +398,7 @@ export function composeDraft(input: ComposeInput): ComposeOutput {
   }
 
   const answers: string[] = [];
-  for (const q of a.questions) {
+  for (const q of input.instructionOnly ? [] : a.questions) {
     const otherDated = a.sentences.find((s) => s !== q.sentence && a.dates.some((d) => d.sentence === s));
     for (const s of answerQuestion(q, tone, a, stance, deadlineFor(q.sentence) ?? (otherDated ? deadlineFor(otherDated) : undefined))) {
       if (!instr.some((i) => jaccard(i, s) > 0.5 || topicOverlap(i, q.sentence) >= 2)) answers.push(s);

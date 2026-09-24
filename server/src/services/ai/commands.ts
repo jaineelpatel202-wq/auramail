@@ -28,16 +28,23 @@ export interface ReplyCommand {
   instruction: string;
   /** Commands that only make sense as an answer to something. */
   replyOnly: boolean;
+  /**
+   * This command is the entire reply. The no-model engine otherwise answers every question in the incoming mail
+   * on top of the instruction, so "Thank them" on "Can you join Thursday at 2pm?" would send thanks *and* an
+   * acceptance the user never gave. Commands that do carry a stance (accept, decline, suggest a time) want that
+   * behaviour, because answering the question is the point.
+   */
+  whole?: boolean;
 }
 
 export const REPLY_COMMANDS: ReplyCommand[] = [
   { id: 'accept', label: 'Accept', hint: 'Agree to what they asked', instruction: 'Yes, that works for me.', replyOnly: true },
   { id: 'decline', label: 'Decline', hint: 'Say no, politely', instruction: "Unfortunately I can't do this.", replyOnly: true },
   { id: 'propose_time', label: 'Suggest a time', hint: 'Offer another time', instruction: "That time doesn't work for me, could we find another?", replyOnly: true },
-  { id: 'need_more_info', label: 'Ask for detail', hint: 'Ask what you need to know', instruction: 'Could you send me a little more detail before I answer?', replyOnly: true },
-  { id: 'acknowledge', label: 'Acknowledge', hint: 'Confirm it arrived', instruction: "Thanks, I've received this and will come back to you shortly.", replyOnly: true },
-  { id: 'thanks', label: 'Thank them', hint: 'Short thank-you', instruction: 'Thank you, that is much appreciated.', replyOnly: true },
-  { id: 'chase', label: 'Chase up', hint: 'Follow up on no reply', instruction: 'Just following up on my previous email.', replyOnly: false },
+  { id: 'need_more_info', label: 'Ask for detail', hint: 'Ask what you need to know', instruction: 'Could you send me a little more detail before I answer?', replyOnly: true, whole: true },
+  { id: 'acknowledge', label: 'Acknowledge', hint: 'Confirm it arrived', instruction: "Thanks, I've received this and will come back to you shortly.", replyOnly: true, whole: true },
+  { id: 'thanks', label: 'Thank them', hint: 'Short thank-you', instruction: 'Thank you, that is much appreciated.', replyOnly: true, whole: true },
+  { id: 'chase', label: 'Chase up', hint: 'Follow up on no reply', instruction: 'Just following up on my previous email.', replyOnly: false, whole: true },
 ];
 
 const byId = new Map(REPLY_COMMANDS.map((c) => [c.id, c]));
@@ -66,6 +73,7 @@ export function runReplyCommand(userId: string, req: ReplyCommandRequest): Promi
     ...(req.messageId ? { messageId: req.messageId } : {}),
     ...(req.accountId ? { accountId: req.accountId } : {}),
     instruction: known ? known.instruction : raw.slice(0, 2000),
+    ...(known?.whole ? { instructionOnly: true } : {}),
     ...(req.currentDraft ? { currentDraft: req.currentDraft } : {}),
   });
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { REPLY_COMMANDS } from '../src/services/ai/commands';
-import { instructionSentences, stanceFromInstruction } from '../src/services/ai/engine/compose';
+import { composeDraft, instructionSentences, stanceFromInstruction } from '../src/services/ai/engine/compose';
 import { styleCard } from '../src/services/ai/style';
 import { countMemory, rememberDraft } from '../src/services/ai/aura/memory';
 import { addAccount, makeUser } from './fixtures';
@@ -95,4 +95,31 @@ test('a mailbox that has never sent anything reports no voice, not the other mai
   assert.equal(row.greeting, undefined, 'and so no greeting may be claimed for it');
   assert.equal(row.signoff, undefined);
   assert.deepEqual(row.topPhrases, []);
+});
+
+test('a command that is the whole reply does not also answer for you', () => {
+  const message = {
+    subject: 'Review',
+    fromName: 'Sarah',
+    fromFirst: 'Sarah',
+    fromAddress: 's@example.nhs.uk',
+    date: Date.parse('2026-10-01T09:00:00Z'),
+    text: 'Can you join the review on Thursday at 2pm? Let me know.',
+    hasAttachments: false,
+    automated: false,
+  };
+  const write = (c: (typeof REPLY_COMMANDS)[number]) =>
+    (composeDraft({ mode: 'reply', tone: 'professional', length: 'short', instruction: c.instruction, instructionOnly: c.whole, message, attachments: [], style: {} } as never) as { text: string }).text;
+  const cmd = (id: string) => REPLY_COMMANDS.find((c) => c.id === id)!;
+
+  // The engine volunteers an answer to every question it finds. For a thank-you or an acknowledgement that means
+  // accepting a meeting the user never agreed to — the reply says two different things.
+  for (const id of ['thanks', 'acknowledge', 'need_more_info', 'chase']) {
+    const text = write(cmd(id));
+    assert.ok(!/\bI'll join\b|\bwon't be able to join\b/i.test(text), `"${id}" answered the invitation on the user's behalf: ${text}`);
+  }
+
+  // The stance commands are the opposite case: answering the question is the entire point.
+  assert.match(write(cmd('accept')), /I'll join/i);
+  assert.match(write(cmd('decline')), /won't be able to join/i);
 });

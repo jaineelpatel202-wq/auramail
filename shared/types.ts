@@ -726,6 +726,8 @@ export interface AIDraftRequest {
   messageId?: ID;
   accountId?: ID;
   instruction?: string;
+  /** The instruction is the entire reply — don't also answer the questions in the message being replied to. */
+  instructionOnly?: boolean;
   tone?: UserSettings['ai']['tone'];
   length?: 'short' | 'medium' | 'long';
   /** Attachment ids (of messageId) whose content should inform the draft */

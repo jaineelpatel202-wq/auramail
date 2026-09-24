@@ -110,6 +110,7 @@ export async function generateDraft(userId: string, req: AIDraftRequest): Promis
             tone,
             length,
             instruction: req.instruction,
+            ...(req.instructionOnly ? { instructionOnly: true } : {}),
             currentDraft: req.currentDraft,
             message: ctx
               ? {

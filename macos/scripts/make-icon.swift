@@ -9,9 +9,17 @@ import AppKit
 let out = CommandLine.arguments[1]
 let size = CGFloat(Int(CommandLine.arguments[2]) ?? 1024)
 
-let img = NSImage(size: NSSize(width: size, height: size))
-img.lockFocus()
-let ctx = NSGraphicsContext.current!
+// Draw into a bitmap of exactly `size` PIXELS. Going through NSImage.lockFocus() instead would use the display's
+// backing scale, so on a Retina Mac every icon came out at twice its nominal size and actool rejected the whole
+// set — leaving the app with no icon at all and no error loud enough to notice.
+let rep = NSBitmapImageRep(
+    bitmapDataPlanes: nil, pixelsWide: Int(size), pixelsHigh: Int(size),
+    bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+    colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+rep.size = NSSize(width: size, height: size)
+NSGraphicsContext.saveGraphicsState()
+let ctx = NSGraphicsContext(bitmapImageRep: rep)!
+NSGraphicsContext.current = ctx
 ctx.imageInterpolation = .high
 
 // Apple's grid: the art sits in the middle ~80% with a soft contact shadow under it.
@@ -94,8 +102,6 @@ NSGradient(starting: NSColor.white, ending: NSColor(srgbRed: 0.78, green: 0.86, 
 ctx.restoreGraphicsState()
 
 ctx.restoreGraphicsState()
-img.unlockFocus()
+NSGraphicsContext.restoreGraphicsState()
 
-let rep = NSBitmapImageRep(data: img.tiffRepresentation!)!
-rep.size = NSSize(width: size, height: size)
 try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: out))
