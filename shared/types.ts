@@ -46,6 +46,8 @@ export interface UserSettings {
     accent: AccentColor;
     backdrop: Backdrop;
     glass: 'subtle' | 'standard' | 'strong';
+    /** 'glass' is the frosted look; 'solid' is a flat, high-contrast theme with plain panels and no blur */
+    surface: 'glass' | 'solid';
     density: 'comfortable' | 'compact';
     fontSize: 'small' | 'medium' | 'large';
     reduceMotion: boolean;
@@ -61,6 +63,8 @@ export interface UserSettings {
     blockRemoteImages: boolean;
     /** 'split' shows the email beside the list; 'fullscreen' replaces the list with the email */
     openMode: 'split' | 'fullscreen';
+    /** which end of a conversation comes first: 'newest' puts the latest reply at the top */
+    threadOrder: 'newest' | 'oldest';
   };
   sidebar: {
     /** Pinned entries at the top of the mail side panel, in display order */

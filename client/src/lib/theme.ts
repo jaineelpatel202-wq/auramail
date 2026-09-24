@@ -15,10 +15,12 @@ export function applyAppearance(a: Appearance) {
   root.dataset.accent = a.accent;
   root.dataset.backdrop = a.backdrop;
   root.dataset.glass = a.glass;
+  root.dataset.surface = a.surface ?? 'glass';
   root.dataset.density = a.density;
   root.dataset.font = a.fontSize;
   const meta = document.querySelector('meta[name="theme-color"]');
-  meta?.setAttribute('content', dark ? '#07080c' : '#e9edf4');
+  const solid = (a.surface ?? 'glass') === 'solid';
+  meta?.setAttribute('content', dark ? (solid ? '#0b0d12' : '#07080c') : solid ? '#eef0f4' : '#e9edf4');
   try {
     localStorage.setItem('am-appearance', JSON.stringify(a));
   } catch {

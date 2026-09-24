@@ -1,4 +1,4 @@
-import { NavLink } from 'react-router';
+import { Link, NavLink } from 'react-router';
 import { motion } from 'motion/react';
 import { useState } from 'react';
 import { Activity, BookUser, CalendarDays, CalendarPlus, LayoutDashboard, Mail, PenSquare, Sparkles } from 'lucide-react';
@@ -22,7 +22,10 @@ export function NavRail() {
   const [meetingOpen, setMeetingOpen] = useState(false);
   return (
     <nav className="glass relative z-10 flex w-[76px] shrink-0 flex-col items-center gap-2 rounded-[var(--radius-xl)] py-4" aria-label="Primary">
-      <img src="/icon.svg" alt="AuraMail" className="mb-2 size-10 drop-shadow-[0_6px_14px_rgba(10,132,255,0.35)]" />
+      {/* The mark doubles as the way home, the way a site's logo does. */}
+      <Link to="/dashboard" className="mb-2 rounded-2xl transition-transform hover:scale-105 active:scale-95" title="Dashboard" aria-label="Go to the dashboard">
+        <img src="/icon.svg" alt="AuraMail" className="size-10 drop-shadow-[0_6px_14px_rgba(10,132,255,0.35)]" />
+      </Link>
       <button
         type="button"
         onClick={() => openComposer({ mode: 'new' })}

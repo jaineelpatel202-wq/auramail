@@ -3,6 +3,8 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertTriangle,
   Archive,
+  ArrowDownNarrowWide,
+  ArrowUpNarrowWide,
   ChevronLeft,
   CornerDownRight,
   Flag,
@@ -24,7 +26,7 @@ import {
 import type { Account, Folder, MessageDetail } from '@shared/types';
 import { ApiError, errorMessage } from '@/lib/api';
 import { Avatar, Badge, Button, Divider, EmptyState, IconButton, Popover, Skeleton, type BadgeTone } from '@/components/ui';
-import { useAccounts, useFolders, useLocalStorage, useSettings } from '@/lib/hooks';
+import { useAccounts, useFolders, useLocalStorage, useSettings, useUpdateSettings } from '@/lib/hooks';
 import { useComposer } from '@/lib/stores';
 import { CATEGORY_META, cn, displayName, formatListDate } from '@/lib/utils';
 import { AiAssist } from './AiAssist';
@@ -68,6 +70,7 @@ function previewLayout(width: number, height: number): 'side' | 'bottom' | 'over
 export function ThreadView({ threadId, focusMessageId, onlyMessageId, scopeFolderId, scopeKind, listItem, onClose, onBack, onBeforeRemove, fullscreen }: ThreadViewProps) {
   const { data: thread, isLoading, isError, error, refetch } = useThread(threadId);
   const { data: settings } = useSettings();
+  const updateSettings = useUpdateSettings();
   const { data: accounts } = useAccounts();
   const { data: folders } = useFolders();
   const commands = useMailCommands();
@@ -121,6 +124,7 @@ export function ThreadView({ threadId, focusMessageId, onlyMessageId, scopeFolde
   }, [thread, focusMessageId]);
 
   // Mark as read on open — only when the user opted in (default OFF), after the configured delay.
+  const newestFirst = (settings?.reading.threadOrder ?? 'newest') === 'newest';
   const markOnOpen = settings?.reading.markAsReadOnOpen ?? false;
   const delaySeconds = settings?.reading.markAsReadDelaySeconds ?? 0;
   const markedRef = useRef(false);
@@ -251,10 +255,17 @@ export function ThreadView({ threadId, focusMessageId, onlyMessageId, scopeFolde
     await commands.remove([target], action, { confirmed: true });
   };
 
-  // Collapse long middles ("5 earlier messages").
+  // Reading order. The messages themselves stay in date order everywhere else — this is only how they are laid out.
+  const ordered = newestFirst ? [...messages].reverse() : messages;
+
+  // Collapse long middles ("5 earlier messages"). Always keep the two latest and the one that started it, whichever
+  // end of the conversation they are rendered at.
   const hidden = new Set<number>();
-  if (!showAll && messages.length >= 5) {
-    for (let i = 1; i < messages.length - 2; i++) if (!isExpanded(messages[i].id)) hidden.add(i);
+  if (!showAll && ordered.length >= 5) {
+    const keep = new Set([messages[0]?.id, messages[messages.length - 1]?.id, messages[messages.length - 2]?.id]);
+    ordered.forEach((m, i) => {
+      if (!keep.has(m.id) && !isExpanded(m.id)) hidden.add(i);
+    });
     if (hidden.size < 2) hidden.clear();
   }
 
@@ -338,6 +349,14 @@ export function ThreadView({ threadId, focusMessageId, onlyMessageId, scopeFolde
           <LabelPicker applied={appliedLabels} partial={partialLabels} onToggle={(label, add) => target && void commands.setLabel([target], label.id, add)} />
         </Popover>
         <div className="ml-auto flex items-center gap-0.5">
+          {allMessages.length > 1 && (
+            <IconButton
+              label={newestFirst ? 'Newest message first — switch to oldest first' : 'Oldest message first — switch to newest first'}
+              onClick={() => updateSettings.mutate({ reading: { threadOrder: newestFirst ? 'oldest' : 'newest' } })}
+            >
+              {newestFirst ? <ArrowDownNarrowWide /> : <ArrowUpNarrowWide />}
+            </IconButton>
+          )}
           {canShowPanel && (
             <IconButton label={panelPref ? 'Hide conversation panel' : 'Show conversation panel'} active={panelPref} onClick={() => setPanelPref(!panelPref)}>
               {panelPref ? <PanelRightClose /> : <PanelRightOpen />}
@@ -397,7 +416,7 @@ export function ThreadView({ threadId, focusMessageId, onlyMessageId, scopeFolde
           )}
 
           <div className="flex flex-col gap-2.5">
-            {messages.map((m, i) => {
+            {ordered.map((m, i) => {
               if (hidden.has(i)) {
                 if (hidden.has(i - 1)) return null;
                 let run = 0;

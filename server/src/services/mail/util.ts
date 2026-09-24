@@ -42,6 +42,25 @@ export function toSeqSet(uids: number[]): string {
   return parts.join(',');
 }
 
+/**
+ * Run `fn` over every item with at most `limit` in flight, in order. Used where the work is a mix of CPU and I/O
+ * (parsing downloaded messages): strictly one at a time leaves the process idle waiting on itself.
+ */
+export async function mapLimit<T>(items: T[], limit: number, fn: (item: T, index: number) => Promise<void>): Promise<void> {
+  if (items.length <= 1 || limit <= 1) {
+    for (let i = 0; i < items.length; i++) await fn(items[i], i);
+    return;
+  }
+  let next = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const i = next++;
+      await fn(items[i], i);
+    }
+  });
+  await Promise.all(workers);
+}
+
 export function chunk<T>(items: T[], size: number): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));

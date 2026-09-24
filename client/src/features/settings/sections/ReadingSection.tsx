@@ -1,6 +1,7 @@
 import { useId } from 'react';
 import { ImageOff, MessagesSquare, Tag } from 'lucide-react';
 import type { UserSettings } from '@shared/types';
+import { SegmentedControl } from '@/components/ui';
 import { cn } from '@/lib/utils';
 import type { SectionProps } from '../SettingsWindow';
 import { LoadError, OptionCard, RangeControl, Reveal, RowsSkeleton, SectionPage, SettingRow, SettingsCard, SettingsGroup, ToggleRow } from '../components/kit';
@@ -65,6 +66,24 @@ export function ReadingSection(_: SectionProps) {
             description="Label messages that continue an existing conversation."
             checked={r.showFollowUpTags}
             onChange={(v) => save({ reading: { showFollowUpTags: v } })}
+          />
+          <SettingRow
+            label="Message order"
+            description={
+              (r.threadOrder ?? 'newest') === 'newest'
+                ? 'The latest reply sits at the top of the thread, so you see it the moment you open it.'
+                : 'The conversation reads from the beginning, with the latest reply at the bottom.'
+            }
+            control={
+              <SegmentedControl
+                value={r.threadOrder ?? 'newest'}
+                onChange={(v) => save({ reading: { threadOrder: v } })}
+                options={[
+                  { value: 'newest', label: 'Latest first' },
+                  { value: 'oldest', label: 'Oldest first' },
+                ]}
+              />
+            }
           />
         </SettingsCard>
       </SettingsGroup>

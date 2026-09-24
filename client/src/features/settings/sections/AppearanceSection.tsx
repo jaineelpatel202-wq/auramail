@@ -37,6 +37,11 @@ const MODES: { value: ThemeMode; label: string; hint: string }[] = [
   { value: 'system', label: 'Automatic', hint: 'Follows your device' },
 ];
 
+const SURFACES: { value: UserSettings['appearance']['surface']; label: string; hint: string }[] = [
+  { value: 'glass', label: 'Glass', hint: 'Frosted panels over a soft backdrop' },
+  { value: 'solid', label: 'Solid', hint: 'Plain panels, crisp edges, no blur' },
+];
+
 const GLASS: { value: UserSettings['appearance']['glass']; label: string; hint: string }[] = [
   { value: 'subtle', label: 'Subtle', hint: 'More solid, calmer' },
   { value: 'standard', label: 'Standard', hint: 'Balanced frost' },
@@ -52,6 +57,7 @@ export function AppearanceSection(_: SectionProps) {
   const isDark = useIsDark();
   if (!settings) return <SectionPage id="appearance">{error ? <LoadError error={error} onRetry={refetch} what="settings" /> : <RowsSkeleton />}</SectionPage>;
   const a = settings.appearance;
+  const surface = a.surface ?? 'glass';
   const accentLabel = ACCENTS.find((x) => x.value === a.accent)?.label;
 
   return (
@@ -132,6 +138,7 @@ export function AppearanceSection(_: SectionProps) {
             </div>
           }
         />
+        {surface === 'glass' && (
         <SettingRow
           label="Backdrop"
           description="The softly moving colors behind the glass."
@@ -164,8 +171,49 @@ export function AppearanceSection(_: SectionProps) {
             </div>
           }
         />
+        )}
       </SettingsCard>
 
+      <SettingsGroup title="Surface">
+        <div className="grid grid-cols-2 gap-3" role="radiogroup" aria-label="Surface style">
+          {SURFACES.map((t) => {
+            const selected = surface === t.value;
+            return (
+              <button key={t.value} type="button" role="radio" aria-checked={selected} onClick={() => save({ appearance: { surface: t.value } })} className="group flex flex-col items-center gap-2 text-center">
+                <span
+                  data-surface={t.value}
+                  className={cn(
+                    'relative block h-[84px] w-full overflow-hidden rounded-[14px] border transition-[box-shadow,border-color,transform] duration-200 group-active:scale-[0.98]',
+                    isDark && 'dark',
+                    selected ? 'border-accent shadow-[0_0_0_3px_var(--accent)]' : 'border-separator group-hover:shadow-[0_0_0_3px_var(--fill-active)]',
+                  )}
+                  style={{ background: 'var(--bg)' }}
+                >
+                  {t.value === 'glass' && (
+                    <>
+                      <span className="absolute -top-4 -left-3 size-16 rounded-full" style={{ background: 'var(--orb-1)' }} />
+                      <span className="absolute -right-2 -bottom-6 size-16 rounded-full" style={{ background: 'var(--orb-2)' }} />
+                    </>
+                  )}
+                  <span className="glass absolute inset-x-4 top-4 bottom-4 flex items-center gap-2 px-3" style={{ borderRadius: 'var(--radius)' }}>
+                    <span className="size-4 shrink-0 rounded-full bg-accent" />
+                    <span className="flex flex-1 flex-col gap-1">
+                      <span className="h-1.5 w-4/5 rounded-full bg-fg" />
+                      <span className="h-1.5 w-3/5 rounded-full bg-fg-3" />
+                    </span>
+                  </span>
+                </span>
+                <span>
+                  <span className={cn('block text-[0.8125rem] font-semibold', selected ? 'text-accent-text' : 'text-fg')}>{t.label}</span>
+                  <span className="block text-xs text-fg-3">{t.hint}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </SettingsGroup>
+
+      {surface === 'glass' && (
       <SettingsGroup title="Glass">
         <div className="grid grid-cols-3 gap-3" role="radiogroup" aria-label="Glass intensity">
           {GLASS.map((g) => {
@@ -204,6 +252,7 @@ export function AppearanceSection(_: SectionProps) {
           })}
         </div>
       </SettingsGroup>
+      )}
 
       <SettingsGroup title="Layout & text">
         <SettingsCard>

@@ -10,6 +10,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
     accent: 'blue',
     backdrop: 'aurora',
     glass: 'standard',
+    surface: 'glass',
     density: 'comfortable',
     fontSize: 'medium',
     reduceMotion: false,
@@ -22,6 +23,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
     showFollowUpTags: true,
     blockRemoteImages: false,
     openMode: 'split',
+    threadOrder: 'newest',
   },
   sidebar: {
     favorites: (['inbox', 'flagged', 'drafts', 'sent', 'junk', 'archive', 'trash'] as const).map((mailbox) => ({ kind: 'mailbox', mailbox })),
@@ -145,6 +147,8 @@ export function updateSettings(userId: string, patch: DeepPartial<UserSettings>)
   next.sending.undoSendSeconds = Math.max(0, Math.min(60, Math.round(next.sending.undoSendSeconds)));
   next.reading.markAsReadDelaySeconds = Math.max(0, Math.min(30, next.reading.markAsReadDelaySeconds));
   if (next.reading.openMode !== 'fullscreen') next.reading.openMode = 'split';
+  if (next.reading.threadOrder !== 'oldest') next.reading.threadOrder = 'newest';
+  if (next.appearance.surface !== 'solid') next.appearance.surface = 'glass';
   next.sidebar.favorites = sanitizeFavorites(next.sidebar.favorites);
   next.sync.initialDays = Math.max(1, Math.min(3650, Math.round(next.sync.initialDays)));
   next.sync.pollMinutes = Math.max(1, Math.min(120, Math.round(next.sync.pollMinutes)));

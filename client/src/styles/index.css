@@ -147,6 +147,57 @@
 .dark[data-glass='subtle'] { --glass: rgba(26, 28, 36, 0.86); }
 .dark[data-glass='strong'] { --glass: rgba(26, 28, 36, 0.58); }
 
+/*
+ * ── Solid surface ──
+ * A second, plainer theme for people who want a straightforward, businesslike mail client: opaque panels, a real
+ * border, one small shadow, tighter corners, and no blur or moving backdrop. It sits after the glass rules so it
+ * wins, and it drops backdrop-filter entirely, which also makes scrolling noticeably cheaper on weaker machines.
+ */
+[data-surface='solid'] {
+  --bg: #eef0f4;
+  --glass: #ffffff;
+  --glass-strong: #ffffff;
+  --glass-soft: #f7f8fa;
+  --glass-border: #d9dee7;
+  --glass-edge: transparent;
+  --glass-blur: 0px;
+  --glass-saturate: 100%;
+  --glass-shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 2px 6px -2px rgba(16, 24, 40, 0.08);
+  --glass-highlight: 0 0 0 0 transparent;
+
+  --fill: rgba(15, 23, 42, 0.04);
+  --fill-hover: rgba(15, 23, 42, 0.065);
+  --fill-active: rgba(15, 23, 42, 0.095);
+  --separator: #e4e8ee;
+  --input-bg: #ffffff;
+  --input-border: #cfd6e0;
+
+  --radius-sm: 6px;
+  --radius: 9px;
+  --radius-lg: 12px;
+  --radius-xl: 14px;
+
+  --orb-opacity: 0;
+}
+
+.dark[data-surface='solid'] {
+  --bg: #0b0d12;
+  --glass: #14171e;
+  --glass-strong: #191d26;
+  --glass-soft: #11141a;
+  --glass-border: #262b36;
+  --glass-edge: transparent;
+  --glass-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 2px 8px -2px rgba(0, 0, 0, 0.5);
+  --glass-highlight: 0 0 0 0 transparent;
+
+  --fill: rgba(255, 255, 255, 0.05);
+  --fill-hover: rgba(255, 255, 255, 0.08);
+  --fill-active: rgba(255, 255, 255, 0.12);
+  --separator: #232833;
+  --input-bg: #0f1218;
+  --input-border: #2c323e;
+}
+
 /* ── Density & font size ── */
 [data-density='compact'] { --row-py: 0.5rem; --pane-gap: 0.5rem; }
 html[data-font='small'] { font-size: 15px; }
@@ -296,9 +347,17 @@ html[data-font='large'] { font-size: 17.5px; }
   .text-balance {
     text-wrap: balance;
   }
+
+  [data-surface='solid'] .glass,
+  [data-surface='solid'] .glass-strong,
+  [data-surface='solid'] .glass-soft {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 
 /* ── Animated backdrop ── */
+/* The solid theme has no backdrop to show through, so the blur (and the orbs) would only cost frames. */
 .backdrop-orbs {
   position: fixed;
   inset: 0;
@@ -319,6 +378,9 @@ html[data-font='large'] { font-size: 17.5px; }
 .backdrop-orbs span:nth-child(2) { width: 38vw; height: 38vw; right: -10vw; top: 8vh; background: var(--orb-2); animation: orb-b 32s ease-in-out infinite alternate; }
 .backdrop-orbs span:nth-child(3) { width: 34vw; height: 34vw; left: 26vw; bottom: -16vw; background: var(--orb-3); animation: orb-c 36s ease-in-out infinite alternate; }
 .backdrop-orbs span:nth-child(4) { width: 24vw; height: 24vw; right: 18vw; bottom: 4vh; background: var(--orb-4); animation: orb-a 40s ease-in-out infinite alternate-reverse; }
+
+[data-surface='solid'] .backdrop-orbs { background: var(--bg); }
+[data-surface='solid'] .backdrop-orbs span { display: none; }
 
 @keyframes orb-a { 0% { transform: translate3d(0, 0, 0) scale(1); } 100% { transform: translate3d(8vw, 6vh, 0) scale(1.12); } }
 @keyframes orb-b { 0% { transform: translate3d(0, 0, 0) scale(1); } 100% { transform: translate3d(-10vw, 10vh, 0) scale(0.92); } }

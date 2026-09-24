@@ -22,16 +22,18 @@ import {
 import { ensureSpecialFolder, syncFolders } from './folders';
 import { parseHeadersOnly, parseMessageSource, rewriteCidLinks, type ParsedMessage, type StructureNode } from './parse';
 import { deleteMessageRows, flushEpoch, ownAddresses, priorInfo, rememberVanished, SyncAbortedError } from './rows';
-import { chunk, toSeqSet } from './util';
+import { chunk, mapLimit, toSeqSet } from './util';
 
 export const LARGE_MESSAGE_BYTES = 15 * 1024 * 1024;
 const MAX_NEW_PER_FOLDER = 2000;
-/** How much history one search-and-fetch round downloads per folder. */
-const BACKFILL_PER_PASS = 500;
+/** How much history one search-and-fetch round downloads per folder. The time budget below is the real limit. */
+const BACKFILL_PER_PASS = 1000;
 /** …and how long a folder may keep going before it hands the connection back to new mail and the other folders. */
 const BACKFILL_BUDGET_MS = 30_000;
-const BATCH_MAX_MESSAGES = 40;
-const BATCH_MAX_BYTES = 20 * 1024 * 1024;
+const BATCH_MAX_MESSAGES = 100;
+const BATCH_MAX_BYTES = 32 * 1024 * 1024;
+/** Messages parsed at once. Parsing is half CPU, half stream I/O, so a few in flight beats one at a time. */
+const PARSE_CONCURRENCY = 4;
 const DAY = 86_400_000;
 
 export interface SyncProgress {
@@ -286,26 +288,26 @@ async function fetchBatch(userId: string, client: ImapFlow, batch: Candidate[]):
     for await (const m of client.fetch(toSeqSet(small), { uid: true, source: true }, { uid: true })) {
       if (m.source) sources.push({ uid: m.uid, source: m.source });
     }
-    for (const s of sources) {
+    await mapLimit(sources, PARSE_CONCURRENCY, async (s) => {
       try {
         out.set(s.uid, await parseMessageSource(s.source, userId));
       } catch (err) {
         console.warn('[mail] failed to parse message uid', s.uid, (err as Error).message);
       }
-    }
+    });
   }
   if (large.length) {
     const heads: { uid: number; headers: Buffer; structure?: StructureNode }[] = [];
     for await (const m of client.fetch(toSeqSet(large), { uid: true, headers: true, bodyStructure: true }, { uid: true })) {
       if (m.headers) heads.push({ uid: m.uid, headers: m.headers, structure: m.bodyStructure as StructureNode | undefined });
     }
-    for (const h of heads) {
+    await mapLimit(heads, PARSE_CONCURRENCY, async (h) => {
       try {
         out.set(h.uid, await parseHeadersOnly(h.headers, h.structure));
       } catch (err) {
         console.warn('[mail] failed to parse headers uid', h.uid, (err as Error).message);
       }
-    }
+    });
   }
   return out;
 }
@@ -418,26 +420,36 @@ async function ingestUids(
   let done = 0;
   let lastPublish = Date.now();
   ctx.onProgress?.({ done, total: candidates.length, folder: folderName, phase });
-  for (const batch of batches) {
-    assertNotFlushed(ctx);
-    const parsedByUid = await fetchBatch(userId, client, batch);
-    const planned: Planned[] = [];
-    for (const cand of batch) {
-      const parsed = parsedByUid.get(cand.uid);
-      if (!parsed) continue;
-      planned.push(await plan(ctx, folder, cand, parsed, bulk));
+  // Ask the server for the next batch before storing this one. Downloading and storing used to take turns, each
+  // sitting idle while the other worked, which is much of why a first sync felt so slow.
+  let inFlight: Promise<Map<number, ParsedMessage>> | null = batches.length ? fetchBatch(userId, client, batches[0]) : null;
+  try {
+    for (let i = 0; i < batches.length; i++) {
+      const batch = batches[i];
+      assertNotFlushed(ctx);
+      const parsedByUid = await inFlight!;
+      inFlight = i + 1 < batches.length ? fetchBatch(userId, client, batches[i + 1]) : null;
+      const planned: Planned[] = [];
+      for (const cand of batch) {
+        const parsed = parsedByUid.get(cand.uid);
+        if (!parsed) continue;
+        planned.push(await plan(ctx, folder, cand, parsed, bulk));
+      }
+      assertNotFlushed(ctx);
+      await ingestPlanned(ctx, folder, planned, result, arrivals);
+      done += batch.length;
+      ctx.onProgress?.({ done, total: candidates.length, folder: folderName, phase });
+      if (result.inserted && Date.now() - lastPublish > 2_000) {
+        // Long (initial and history) syncs: let lists fill in progressively.
+        lastPublish = Date.now();
+        refreshFolderCounts([...result.touchedFolders]);
+        publish(userId, { type: 'mail:updated', accountId, folderIds: [...result.touchedFolders] });
+        publish(userId, { type: 'folders:updated', accountId });
+      }
     }
-    assertNotFlushed(ctx);
-    await ingestPlanned(ctx, folder, planned, result, arrivals);
-    done += batch.length;
-    ctx.onProgress?.({ done, total: candidates.length, folder: folderName, phase });
-    if (result.inserted && Date.now() - lastPublish > 2_000) {
-      // Long (initial and history) syncs: let lists fill in progressively.
-      lastPublish = Date.now();
-      refreshFolderCounts([...result.touchedFolders]);
-      publish(userId, { type: 'mail:updated', accountId, folderIds: [...result.touchedFolders] });
-      publish(userId, { type: 'folders:updated', accountId });
-    }
+  } finally {
+    // Never leave a prefetch dangling: on an error its rejection would surface with nobody waiting for it.
+    if (inFlight) await inFlight.catch(() => undefined);
   }
   return { stoppedAtWindow };
 }
@@ -645,97 +657,107 @@ async function ingestPlanned(ctx: SyncContext, folder: FolderRow, planned: Plann
   }
 
   planned.sort((a, b) => a.date - b.date);
-  for (const p of planned) {
-    const loc = finalLocation.get(p);
-    if (loc === 'skip') continue;
-    const target = loc ?? { folder, uid: p.cand.uid };
-    const meta: StoredMeta = p.parsed.meta;
+  // One transaction for the whole batch. Stored a message at a time, SQLite takes and releases the write lock for
+  // every single row; in a batch it does that once. Anything with an effect outside the database is deferred until
+  // the rows are actually committed, so a listener can never read a row that is about to roll back.
+  const afterCommit: (() => void)[] = [];
+  tx(() => {
+    for (const p of planned) {
+      const loc = finalLocation.get(p);
+      if (loc === 'skip') continue;
+      const target = loc ?? { folder, uid: p.cand.uid };
+      const meta: StoredMeta = p.parsed.meta;
 
-    // Merge with a locally stored copy that has no UID yet (appendAndStore without UIDPLUS / skipServerAppend)
-    if (meta.messageId && target.uid != null) {
-      const pending = db
-        .prepare<[string, string, string], { id: string }>('SELECT id FROM messages WHERE user_id = ? AND folder_id = ? AND uid IS NULL AND message_id_hash = ? LIMIT 1')
-        .get(userId, target.folder.id, hashMessageId(userId, meta.messageId));
-      if (pending) {
-        db.prepare('UPDATE messages SET uid = ?, seen = ?, flagged = ?, answered = ? WHERE id = ?').run(
-          target.uid,
-          p.cand.flags.has('\\seen') ? 1 : 0,
-          p.cand.flags.has('\\flagged') ? 1 : 0,
-          p.cand.flags.has('\\answered') ? 1 : 0,
-          pending.id,
-        );
-        result.changed.push(pending.id);
-        continue;
+      // Merge with a locally stored copy that has no UID yet (appendAndStore without UIDPLUS / skipServerAppend)
+      if (meta.messageId && target.uid != null) {
+        const pending = db
+          .prepare<[string, string, string], { id: string }>('SELECT id FROM messages WHERE user_id = ? AND folder_id = ? AND uid IS NULL AND message_id_hash = ? LIMIT 1')
+          .get(userId, target.folder.id, hashMessageId(userId, meta.messageId));
+        if (pending) {
+          db.prepare('UPDATE messages SET uid = ?, seen = ?, flagged = ?, answered = ? WHERE id = ?').run(
+            target.uid,
+            p.cand.flags.has('\\seen') ? 1 : 0,
+            p.cand.flags.has('\\flagged') ? 1 : 0,
+            p.cand.flags.has('\\answered') ? 1 : 0,
+            pending.id,
+          );
+          result.changed.push(pending.id);
+          continue;
+        }
       }
-    }
 
-    const targetSpecial = target.folder.special_use;
-    let ins: ReturnType<typeof insertMessage>;
-    try {
-      ins = insertMessage(userId, {
-        accountId,
-        folderId: target.folder.id,
-        uid: target.uid,
-        date: p.date,
-        size: p.cand.size,
-        seen: p.cand.flags.has('\\seen'),
-        flagged: p.cand.flags.has('\\flagged'),
-        answered: p.cand.flags.has('\\answered'),
-        isDraft: p.cand.flags.has('\\draft') || targetSpecial === 'drafts',
-        isOutgoing: p.isOutgoing,
-        isSpam: p.isSpam || targetSpecial === 'junk',
-        spamScore: p.spamScore,
-        category: p.category,
-        isEncrypted: p.parsed.isEncrypted,
-        meta,
-        body: p.parsed.body.html || p.parsed.body.text ? p.parsed.body : p.cand.size > LARGE_MESSAGE_BYTES ? null : p.parsed.body,
-      });
-    } catch (err) {
-      console.warn('[mail] insert failed', (err as Error).message);
-      continue;
-    }
-    if (!ins.inserted) continue;
-    result.inserted++;
-    result.touchedFolders.add(target.folder.id);
-    if (p.parsed.body.html && /cid:/i.test(p.parsed.body.html)) {
-      const html = rewriteCidLinks(p.parsed.body.html, ins.id, meta.attachments);
-      if (html !== p.parsed.body.html) updateMessageBody(userId, ins.id, { ...p.parsed.body, html });
-    }
-    if (p.diverts.length && !p.isSpam && targetSpecial !== 'junk' && targetSpecial !== 'trash') {
-      for (const d of p.diverts) {
-        void divertMessage(userId, ins.id, d.to, { id: d.filterId, name: d.filterName });
-      }
-    }
-    bus.emit('message:stored', {
-      userId,
-      accountId,
-      folderId: target.folder.id,
-      messageId: ins.id,
-      specialUse: targetSpecial,
-      isOutgoing: p.isOutgoing,
-      isNewArrival: p.isNewArrival,
-      category: p.category,
-      isSpam: p.isSpam || targetSpecial === 'junk',
-      suppressNotification: p.suppress,
-    });
-    if (p.isNewArrival && !p.isSpam && !p.suppress && INBOX_LIKE(targetSpecial)) {
-      const list = arrivals.get(target.folder.id) ?? [];
-      list.push({
-        preview: {
-          messageId: ins.id,
-          threadId: ins.threadId,
+      const targetSpecial = target.folder.special_use;
+      let ins: ReturnType<typeof insertMessage>;
+      try {
+        ins = insertMessage(userId, {
           accountId,
           folderId: target.folder.id,
-          from: meta.from,
-          subject: meta.subject,
-          snippet: meta.snippet,
+          uid: target.uid,
           date: p.date,
-          isFollowUp: ins.isFollowUp,
-        },
+          size: p.cand.size,
+          seen: p.cand.flags.has('\\seen'),
+          flagged: p.cand.flags.has('\\flagged'),
+          answered: p.cand.flags.has('\\answered'),
+          isDraft: p.cand.flags.has('\\draft') || targetSpecial === 'drafts',
+          isOutgoing: p.isOutgoing,
+          isSpam: p.isSpam || targetSpecial === 'junk',
+          spamScore: p.spamScore,
+          category: p.category,
+          isEncrypted: p.parsed.isEncrypted,
+          meta,
+          body: p.parsed.body.html || p.parsed.body.text ? p.parsed.body : p.cand.size > LARGE_MESSAGE_BYTES ? null : p.parsed.body,
+        });
+      } catch (err) {
+        console.warn('[mail] insert failed', (err as Error).message);
+        continue;
+      }
+      if (!ins.inserted) continue;
+      result.inserted++;
+      result.touchedFolders.add(target.folder.id);
+      if (p.parsed.body.html && /cid:/i.test(p.parsed.body.html)) {
+        const html = rewriteCidLinks(p.parsed.body.html, ins.id, meta.attachments);
+        if (html !== p.parsed.body.html) updateMessageBody(userId, ins.id, { ...p.parsed.body, html });
+      }
+      const stored = ins;
+      afterCommit.push(() => {
+        if (p.diverts.length && !p.isSpam && targetSpecial !== 'junk' && targetSpecial !== 'trash') {
+          for (const d of p.diverts) {
+            void divertMessage(userId, stored.id, d.to, { id: d.filterId, name: d.filterName });
+          }
+        }
+        bus.emit('message:stored', {
+          userId,
+          accountId,
+          folderId: target.folder.id,
+          messageId: stored.id,
+          specialUse: targetSpecial,
+          isOutgoing: p.isOutgoing,
+          isNewArrival: p.isNewArrival,
+          category: p.category,
+          isSpam: p.isSpam || targetSpecial === 'junk',
+          suppressNotification: p.suppress,
+        });
       });
-      arrivals.set(target.folder.id, list);
+      if (p.isNewArrival && !p.isSpam && !p.suppress && INBOX_LIKE(targetSpecial)) {
+        const list = arrivals.get(target.folder.id) ?? [];
+        list.push({
+          preview: {
+            messageId: ins.id,
+            threadId: ins.threadId,
+            accountId,
+            folderId: target.folder.id,
+            from: meta.from,
+            subject: meta.subject,
+            snippet: meta.snippet,
+            date: p.date,
+            isFollowUp: ins.isFollowUp,
+          },
+        });
+        arrivals.set(target.folder.id, list);
+      }
     }
-  }
+  });
+  for (const fn of afterCommit) fn();
 }
 
 /* ───────────────────────── account ───────────────────────── */

@@ -88,8 +88,16 @@ function MessageRowImpl({
         <div className="absolute inset-0 rounded-[16px] bg-fill-active" />
       ) : (
         <>
-          {/* unread rows carry a soft accent wash so they stand out from read mail at a glance */}
-          {unread && <div className="absolute inset-0 rounded-[16px] bg-[color-mix(in_srgb,var(--accent)_7%,transparent)] dark:bg-[color-mix(in_srgb,var(--accent)_14%,transparent)]" />}
+          {/*
+            Unread rows need to be obvious at a glance, so they carry three signals that survive any accent colour
+            and either theme: an accent wash, a hairline ring, and a solid rail down the leading edge. A wash alone
+            was too faint to see, especially in light mode.
+          */}
+          {unread && (
+            <div className="absolute inset-0 overflow-hidden rounded-[16px] bg-[color-mix(in_srgb,var(--accent)_14%,transparent)] shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--accent)_28%,transparent)] dark:bg-[color-mix(in_srgb,var(--accent)_24%,transparent)]">
+              <span className="absolute inset-y-0 left-0 w-[3px] bg-accent" />
+            </div>
+          )}
           <div className="absolute inset-0 rounded-[16px] bg-fill-hover opacity-0 transition-opacity duration-150 group-hover:opacity-100" />
         </>
       )}
@@ -101,15 +109,6 @@ function MessageRowImpl({
           transition={{ duration: 2.4, ease: 'easeOut', delay: 0.6 }}
         />
       )}
-
-      {/* unread dot */}
-      <span
-        className={cn(
-          'absolute left-[3px] top-[calc(var(--row-py)+13px)] size-[9px] rounded-full bg-accent shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_22%,transparent)] transition-transform duration-200',
-          unread ? 'scale-100' : 'scale-0',
-        )}
-        aria-hidden
-      />
 
       {/* avatar ⇄ checkbox */}
       {selectable ? (
@@ -146,7 +145,7 @@ function MessageRowImpl({
       <div className="relative min-w-0 flex-1">
         {/* line 1: sender · meta */}
         <div className="flex items-center gap-2">
-          <span className={cn('min-w-0 truncate text-[0.9375rem] leading-6', unread ? 'font-bold text-fg' : 'font-normal text-fg-2')}>
+          <span className={cn('min-w-0 truncate text-[0.9375rem] leading-6', unread ? 'font-bold text-fg' : 'font-medium text-fg-2')}>
             <Highlight text={who} terms={highlight} />
           </span>
           {item.messageCount > 1 && (
