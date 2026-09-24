@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { db } from '../src/db';
 import { getAccount, updateAccount } from '../src/services/accounts';
 import { planBackfill } from '../src/services/mail/sync';
-import { resetFolderHistory } from '../src/services/store';
+import { foldersNeedingHistory, resetFolderHistory } from '../src/services/store';
 import { statusFor } from '../src/services/mail/status';
 import { makeUser } from './fixtures';
 
@@ -109,4 +109,60 @@ test('status reports folders whose history is still coming, and only once they h
   assert.equal(statusFor(userId, accountId)!.sync.historyPending, 0);
   db.prepare("UPDATE folders SET special_use = 'inbox', selectable = 0 WHERE id = ?").run(folderId);
   assert.equal(statusFor(userId, accountId)!.sync.historyPending, 0, 'and neither do folders that cannot be opened');
+});
+
+test('only folders that have synced and still owe history are offered to the background walk', async () => {
+  const { userId, accountId, folderId } = await makeUser('bg@example.com');
+  const mark = (sql: string, ...args: (string | number | null)[]) => db.prepare(sql).run(...args, folderId);
+
+  assert.deepEqual(foldersNeedingHistory(userId, accountId), [], 'a folder that never synced has nothing to walk');
+
+  mark('UPDATE folders SET last_synced_at = ?, backfill_done = 0 WHERE id = ?', Date.now());
+  assert.deepEqual(foldersNeedingHistory(userId, accountId), [folderId]);
+
+  mark('UPDATE folders SET backfill_done = 1 WHERE id = ?');
+  assert.deepEqual(foldersNeedingHistory(userId, accountId), [], 'finished folders drop out');
+
+  // Gmail's All Mail is never synced on its own, and an unselectable folder cannot be opened at all.
+  mark("UPDATE folders SET backfill_done = 0, special_use = 'all' WHERE id = ?");
+  assert.deepEqual(foldersNeedingHistory(userId, accountId), []);
+  mark("UPDATE folders SET special_use = 'inbox', selectable = 0 WHERE id = ?");
+  assert.deepEqual(foldersNeedingHistory(userId, accountId), []);
+  mark('UPDATE folders SET selectable = 1 WHERE id = ?');
+  assert.deepEqual(foldersNeedingHistory(userId, accountId), [folderId]);
+});
+
+test('the walk stops between slices as soon as new mail is waiting', () => {
+  // planBackfill is pure, so the yield rule is checked the way the sync loop applies it: decide, ingest, then
+  // ask whether to carry on. What matters is that a yield never loses the cursor.
+  const server = range(1, 3000);
+  let newMailWaiting = false;
+  const have = new Set<number>();
+  let cursor = 3001;
+  let slices = 0;
+  while (true) {
+    const step = planBackfill(server, cursor, have, 500);
+    step.take.forEach((u) => have.add(u));
+    cursor = step.nextCursor;
+    slices++;
+    if (step.done) break;
+    if (newMailWaiting) break;
+    if (slices === 2) newMailWaiting = true; // new mail arrives mid-walk
+  }
+  assert.equal(slices, 3, 'it finished the slice in hand, then gave way');
+  assert.ok(have.size < 3000, 'and left the rest for later');
+
+  // Resuming from the saved cursor picks up exactly where it stopped, with nothing fetched twice.
+  const before = have.size;
+  while (true) {
+    const step = planBackfill(server, cursor, have, 500);
+    for (const u of step.take) {
+      assert.ok(!have.has(u), `uid ${u} was already downloaded`);
+      have.add(u);
+    }
+    cursor = step.nextCursor;
+    if (step.done) break;
+  }
+  assert.equal(have.size, 3000, 'everything arrives in the end');
+  assert.ok(have.size > before);
 });

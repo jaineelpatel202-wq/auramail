@@ -111,6 +111,19 @@ export function resetFolderHistory(userId: string, accountId: string) {
   db.prepare('UPDATE folders SET backfill_done = 0 WHERE user_id = ? AND account_id = ?').run(userId, accountId);
 }
 
+/** Folders that have synced at least once and still have history left to walk back through. */
+export function foldersNeedingHistory(userId: string, accountId: string): string[] {
+  return db
+    .prepare<[string, string], { id: string }>(
+      `SELECT id FROM folders
+       WHERE user_id = ? AND account_id = ? AND selectable = 1 AND (special_use IS NULL OR special_use <> 'all')
+         AND last_synced_at IS NOT NULL AND backfill_done = 0
+       ORDER BY CASE special_use WHEN 'inbox' THEN 0 WHEN 'sent' THEN 1 WHEN 'archive' THEN 2 ELSE 9 END, sort_order`,
+    )
+    .all(userId, accountId)
+    .map((r) => r.id);
+}
+
 export function refreshFolderCounts(folderIds: string[]) {
   const stmt = db.prepare(
     `UPDATE folders SET

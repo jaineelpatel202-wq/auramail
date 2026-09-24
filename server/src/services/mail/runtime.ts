@@ -6,7 +6,7 @@ import { db } from '../../db';
 import { publish } from '../../realtime/hub';
 import { getAccountWithSecret } from '../accounts';
 import { getSettings } from '../settings';
-import { refreshFolderCounts, type FolderRow } from '../store';
+import { foldersNeedingHistory, refreshFolderCounts, type FolderRow } from '../store';
 import { connectImap, createImapClient, safeClose, safeLogout, verifySmtp, pinEndpoint, type PinnedEndpoint } from './clients';
 import { BlockedHostError } from '../../lib/netguard';
 import { folderRowByPath } from './folders';
@@ -37,6 +37,8 @@ export class AccountRuntime {
   private pendingFull = false;
   private pendingFolders = new Set<string>();
   private running: Promise<void> | null = null;
+  /** The background walk through the archive, on its own connection so new mail never queues behind it. */
+  private history: Promise<void> | null = null;
   private smtpChecking: Promise<void> | null = null;
 
   constructor(
@@ -279,6 +281,7 @@ export class AccountRuntime {
         const res = await this.pool().use((client) =>
           syncAccount(this.userId, this.accountId, client, {
             folderIds,
+            scope: 'new',
             onProgress: (p) => {
               updateLive(this.userId, this.accountId, { progress: p });
               publish(this.userId, { type: 'sync:progress', accountId: this.accountId, ...p });
@@ -303,6 +306,57 @@ export class AccountRuntime {
         updateLive(this.userId, this.accountId, { lastError: message });
       } finally {
         updateLive(this.userId, this.accountId, { syncing: false, progress: null });
+      }
+    }
+    // New mail is up to date; the archive can have the spare connection now.
+    this.kickHistory();
+  }
+
+  /* ───────── history (background) ───────── */
+
+  /**
+   * Walk back through the archive on a second connection, and only while nothing newer is waiting. New mail is
+   * never queued behind it: a foreground sync takes its own connection, and this loop checks between slices and
+   * steps aside the moment one is requested.
+   */
+  private kickHistory() {
+    if (this.history || this.stopped) return;
+    this.history = this.drainHistory().finally(() => {
+      this.history = null;
+    });
+  }
+
+  private busyWithNewMail() {
+    return this.pendingFull || this.pendingFolders.size > 0;
+  }
+
+  private async drainHistory() {
+    while (!this.stopped) {
+      if (this.busyWithNewMail()) return;
+      const account = getAccountWithSecret(this.userId, this.accountId);
+      if (!account?.syncEnabled) return;
+      const folderIds = foldersNeedingHistory(this.userId, this.accountId);
+      if (!folderIds.length) return;
+      updateLive(this.userId, this.accountId, { historyActive: true });
+      try {
+        const res = await this.pool().use((client) =>
+          syncAccount(this.userId, this.accountId, client, {
+            folderIds,
+            scope: 'history',
+            shouldYield: () => this.busyWithNewMail(),
+            onProgress: (p) => {
+              updateLive(this.userId, this.accountId, { progress: p });
+              publish(this.userId, { type: 'sync:progress', accountId: this.accountId, ...p });
+            },
+          }),
+        );
+        if (!res.resync.length) return; // every folder reached the start of its window
+      } catch (err) {
+        if (err instanceof SyncAbortedError) continue;
+        console.warn(`[mail] history sync for account ${this.accountId}:`, (err as Error).message || err);
+        return;
+      } finally {
+        updateLive(this.userId, this.accountId, { historyActive: false, progress: null });
       }
     }
   }

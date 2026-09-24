@@ -21,6 +21,8 @@ export interface LiveStatus {
   lastSyncAt: number | null;
   nextSyncAt: number | null;
   progress: { done: number; total: number; folder: string; phase?: 'new' | 'older' } | null;
+  /** The background walk through the archive is running right now, on its own connection. */
+  historyActive: boolean;
 }
 
 const live = new Map<string, LiveStatus>();
@@ -45,6 +47,7 @@ function blank(): LiveStatus {
     lastSyncAt: null,
     nextSyncAt: null,
     progress: null,
+    historyActive: false,
   };
 }
 
@@ -163,7 +166,7 @@ function buildStatus(userId: string, account: Account, c: Counts | undefined): A
       messagesStored: c?.messages ?? 0,
       folderCount: c?.folders ?? 0,
       historyPending: c?.historyPending ?? 0,
-      historyRunning: s.syncing && s.progress?.phase === 'older',
+      historyRunning: s.historyActive,
     },
   };
 }

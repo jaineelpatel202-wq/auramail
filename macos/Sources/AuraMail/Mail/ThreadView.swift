@@ -40,7 +40,7 @@ struct ThreadView: View {
                             ForEach(Array(ordered.enumerated()), id: \.element.id) { _, m in
                                 let age = d.messages.firstIndex { $0.id == m.id } ?? 0
                                 let open = expanded[m.id] ?? (age == d.messages.count - 1 || (!m.seen && age >= d.messages.count - 3))
-                                MessageCard(m: m, open: open) { expanded[m.id] = !open }
+                                MessageCard(m: m, open: open, thread: d) { expanded[m.id] = !open }
                             }
                             if let last = d.messages.last {
                                 HStack(spacing: 8) {
@@ -148,6 +148,8 @@ struct MessageCard: View {
     @Environment(\.aura) private var theme
     let m: MessageDetail
     let open: Bool
+    /// The conversation this message belongs to, so its attachment chips can step through every file in the thread.
+    var thread: ThreadDetail?
     let toggle: () -> Void
     @State private var allowRemote = false
     @State private var height: CGFloat = 80
@@ -235,7 +237,7 @@ struct MessageCard: View {
                 if !files.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack {
-                            ForEach(files) { a in AttachmentChip(messageId: m.id, a: a, previewURL: $previewURL) }
+                            ForEach(files) { a in AttachmentChip(messageId: m.id, a: a, thread: thread, previewURL: $previewURL) }
                         }.padding(12)
                     }
                 }
@@ -278,6 +280,8 @@ struct AttachmentChip: View {
     @Environment(AppModel.self) private var model
     let messageId: String
     let a: AttachmentMeta
+    /// The whole conversation, so the pane can step between every file in it.
+    var thread: ThreadDetail?
     @Binding var previewURL: URL?
     @State private var busy = false
 
@@ -293,7 +297,8 @@ struct AttachmentChip: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
-            Button("Quick Look") { open() }
+            Button("Open in AuraMail") { open() }
+            Button("Open in Quick Look") { quickLook() }
             Button("Save As…") { save() }
             let providers = cloudProviders(model.integrations)
             if !providers.isEmpty {
@@ -313,7 +318,12 @@ struct AttachmentChip: View {
         return url
     }
 
+    /// Read the file beside the conversation rather than in a Quick Look window that floats over everything.
     private func open() {
+        model.openAttachment(AttachmentTarget(messageId: messageId, attachment: a), in: thread)
+    }
+
+    private func quickLook() {
         busy = true
         Task {
             defer { busy = false }

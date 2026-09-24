@@ -140,6 +140,11 @@ final class APIClient: @unchecked Sendable {
         return c.url!
     }
 
+    /// Decoded preview (Word → HTML, spreadsheets → rows), so the app can show a document without launching one.
+    func attachmentPreview(_ messageId: String, _ attachmentId: String) async throws -> AttachmentPreview {
+        try await get("/attachments/\(enc(messageId))/\(enc(attachmentId))/preview")
+    }
+
     func attachmentURL(_ messageId: String, _ attachmentId: String, disposition: String = "inline") -> URL {
         url("/attachments/\(enc(messageId))/\(enc(attachmentId))", ["disposition": disposition])
     }

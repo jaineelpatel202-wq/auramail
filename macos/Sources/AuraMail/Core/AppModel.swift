@@ -52,6 +52,8 @@ struct ComposeDraft: Identifiable, Hashable {
     var sign: Bool?
     /// Opens the AI panel (and generates right away when non-empty)
     var aiInstruction: String?
+    /// Show this attachment beside the editor, so the file being answered stays readable while the reply is written.
+    var viewAttachment: AttachmentTarget?
 
     init(mode: String = "new", accountId: String? = nil, to: [Address] = [], cc: [Address] = [], bcc: [Address] = [], subject: String = "", body: String = "",
          quotedHtml: String? = nil, relatedMessageId: String? = nil, forwardFrom: String? = nil, forwardAttachments: [AttachmentMeta] = [], rawHtml: String? = nil) {
@@ -145,7 +147,10 @@ final class AppModel {
     var listLoading = false
     var listError: String?
     var unreadOnly = false
-    var selectedThread: String?
+    var selectedThread: String? {
+        // A file belongs to the conversation it came from; leaving that conversation closes it.
+        didSet { if selectedThread != oldValue { attachmentPreview = nil; previewSiblings = [] } }
+    }
     /// Bumped whenever the open conversation should re-fetch.
     var threadReload = 0
 
@@ -213,6 +218,30 @@ final class AppModel {
         a.surface = surface
         return a
     }
+    /// The attachment being read beside the conversation, if any.
+    var attachmentPreview: AttachmentTarget?
+    /// Every real attachment in the open conversation, so the pane can step through them without reopening each one.
+    var previewSiblings: [AttachmentTarget] = []
+
+    /// Open an attachment in the pane beside the conversation, remembering the others in the thread.
+    func openAttachment(_ target: AttachmentTarget, in thread: ThreadDetail?) {
+        previewSiblings = (thread?.messages ?? []).flatMap { m in
+            m.attachments.filter { !$0.inline }.map { AttachmentTarget(messageId: m.id, attachment: $0) }
+        }
+        attachmentPreview = target
+    }
+
+    /// Reply to the message this file came from, keeping the file on screen next to the editor.
+    func replyWithAttachmentInView(messageId: String, attachment: AttachmentMeta) {
+        Task {
+            guard let detail = try? await api.message(messageId) else { return }
+            var draft = replyDraft(self, detail, settings.sending.defaultReply)
+            draft.viewAttachment = AttachmentTarget(messageId: messageId, attachment: attachment)
+            attachmentPreview = nil
+            compose = draft
+        }
+    }
+
     /// Opens (or brings back) the main window; set by a view that has the openWindow action.
     @ObservationIgnored var openMainWindow: (() -> Void)?
     func showMainWindow() {

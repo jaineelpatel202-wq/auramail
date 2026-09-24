@@ -48,7 +48,11 @@ struct MailShortcuts: NSViewRepresentable {
             case (36, _):
                 if model.selectedThread == nil, let first = ids.first { model.selectedThread = first } else { return false }
             case (53, _):
-                if !model.checked.isEmpty { model.checked = [] } else if model.selectedThread != nil { model.selectedThread = nil } else { return false }
+                // Esc closes the innermost thing first: the open file, then a selection, then the conversation.
+                if model.attachmentPreview != nil { model.attachmentPreview = nil }
+                else if !model.checked.isEmpty { model.checked = [] }
+                else if model.selectedThread != nil { model.selectedThread = nil }
+                else { return false }
             case (_, "e"): model.act(targets, "archive")
             case (51, _), (117, _), (_, "#"): deleteOrTrash(model, targets)
             case (_, "u"):

@@ -335,6 +335,20 @@ struct ThreadSummary: Codable, Identifiable, Hashable {
 
 struct ThreadDetail: Codable { let threadId: String; var subject: String; var messages: [MessageDetail] }
 
+/// Decoded preview of an attachment (GET /attachments/:messageId/:attachmentId/preview). Mirrors
+/// shared/types.ts `AttachmentPreview`: Word/RTF arrive as sanitized HTML, spreadsheets as rows.
+struct AttachmentPreview: Codable {
+    struct Sheet: Codable { var name: String; var rows: [[String]] }
+    var kind: String            // image | pdf | html | text | table | unsupported
+    var filename: String
+    var contentType: String
+    var size: Int
+    var html: String?
+    var text: String?
+    var sheets: [Sheet]?
+    var truncated: Bool?
+}
+
 struct Page<T: Codable>: Codable { var items: [T]; var nextCursor: String?; var total: Int? }
 
 struct SearchResponse: Codable { var items: [MessageSummary]; var total: Int; var nextCursor: String?; var tookMs: Double? }

@@ -53,6 +53,14 @@ export interface SyncContext {
   onProgress?: (p: SyncProgress) => void;
   /** Folders that need another sync pass (e.g. filter moves without UIDPLUS) */
   resync: Set<string>;
+  /**
+   * 'new' is the foreground pass — expunges, flags and mail that has just arrived, and nothing else.
+   * 'history' is the background walk back through the archive. They run on separate connections so that
+   * downloading years of old mail can never hold up an email that arrived a second ago.
+   */
+  scope: 'new' | 'history';
+  /** Checked between slices of history: true means new mail is waiting, so stop and give way. */
+  shouldYield?: () => boolean;
   /** flush epoch at sync start — if it changes, stop writing */
   epoch: number;
 }
@@ -497,8 +505,9 @@ export async function syncFolderMessages(ctx: SyncContext, folderId: string): Pr
     // 1) expunges
     const prev = lastSeen.get(folder.id);
     const unchanged = !!prev && prev.exists === mb.exists && prev.uidNext === uidNext && prev.uidValidity === uidValidity;
+    const foreground = ctx.scope === 'new';
     let serverUids: number[] | null = null;
-    if (!unchanged) {
+    if (foreground && !unchanged) {
       serverUids = mb.exists === 0 ? [] : await searchUids(client, { all: true });
       const present = new Set(serverUids);
       const gone = localRows.filter((r) => !present.has(r.uid));
@@ -515,12 +524,12 @@ export async function syncFolderMessages(ctx: SyncContext, folderId: string): Pr
 
     // 2) flags of known messages
     const continuingHistory = historyContinuation.delete(folder.id);
-    if (!(continuingHistory && unchanged)) result.changed.push(...(await refreshFlags(ctx, folder, mb, local, modseq)));
+    if (foreground && !(continuingHistory && unchanged)) result.changed.push(...(await refreshFlags(ctx, folder, mb, local, modseq)));
 
     // 3) new messages
     const windowFrom = windowStart(ctx);
     let newUids: number[] = [];
-    if (mb.exists > 0) {
+    if (foreground && mb.exists > 0) {
       if (isInitial || folder.uid_next == null) {
         const criteria = windowFrom == null ? { all: true } : { since: new Date(windowFrom) };
         newUids = (await searchUids(client, criteria)).filter((u) => !local.has(u));
@@ -539,7 +548,7 @@ export async function syncFolderMessages(ctx: SyncContext, folderId: string): Pr
     let cursor = lowest(folder.backfill_uid, lowestLocalUid(localRows), newUids[0]) ?? uidNext;
     let backfillDone = !!folder.backfill_done || mb.exists === 0;
     const deadline = Date.now() + BACKFILL_BUDGET_MS;
-    while (!backfillDone) {
+    while (!backfillDone && !foreground) {
       if (cursor <= 1) {
         backfillDone = true;
         break;
@@ -554,8 +563,9 @@ export async function syncFolderMessages(ctx: SyncContext, folderId: string): Pr
       cursor = step.nextCursor;
       // Done when nothing older is left, or when this slice ran off the end of the sync window.
       backfillDone = step.done || ranPastWindow;
-      // Otherwise hand the connection back for a moment, so new mail and the other folders aren't stuck behind the archive.
-      if (!backfillDone && Date.now() >= deadline) {
+      // Give way the moment new mail is waiting, and hand the connection back periodically regardless so the
+      // other folders get a turn.
+      if (!backfillDone && (ctx.shouldYield?.() || Date.now() >= deadline)) {
         historyContinuation.add(folder.id);
         ctx.resync.add(folder.id);
         break;
@@ -563,17 +573,25 @@ export async function syncFolderMessages(ctx: SyncContext, folderId: string): Pr
     }
 
     assertNotFlushed(ctx);
-    db.prepare('UPDATE folders SET uid_validity = ?, uid_next = ?, highest_modseq = ?, last_synced_at = ?, backfill_uid = ?, backfill_done = ? WHERE id = ?').run(
-      uidValidity,
-      Math.max(uidNext, folder.uid_next ?? 0),
-      modseq,
-      Date.now(),
-      cursor,
-      backfillDone ? 1 : 0,
-      folder.id,
-    );
-    const after = client.mailbox as MailboxObject | false;
-    lastSeen.set(folder.id, { exists: after ? after.exists : mb.exists, uidNext, uidValidity });
+    if (foreground) {
+      db.prepare('UPDATE folders SET uid_validity = ?, uid_next = ?, highest_modseq = ?, last_synced_at = ? WHERE id = ?').run(
+        uidValidity,
+        Math.max(uidNext, folder.uid_next ?? 0),
+        modseq,
+        Date.now(),
+        folder.id,
+      );
+    } else {
+      // A history pass owns only the walk cursor; it must not move uid_next or claim the folder was just synced.
+      db.prepare('UPDATE folders SET backfill_uid = ?, backfill_done = ? WHERE id = ?').run(cursor, backfillDone ? 1 : 0, folder.id);
+    }
+    if (foreground) {
+      // Only a foreground pass may record "nothing has changed since". A history pass sees the same mailbox but
+      // has not looked for new mail or expunges, so recording it here would let the next foreground pass skip
+      // both — and an email that arrived in between would never be fetched.
+      const after = client.mailbox as MailboxObject | false;
+      lastSeen.set(folder.id, { exists: after ? after.exists : mb.exists, uidNext, uidValidity });
+    }
   } finally {
     lock.release();
     // Publish whatever was stored even if the folder sync failed part-way (connection drop, flush…).
@@ -767,6 +785,10 @@ const FOLDER_PRIORITY: Partial<Record<SpecialUse, number>> = { inbox: 0, sent: 1
 export interface AccountSyncOptions {
   folderIds?: string[];
   onProgress?: (p: SyncProgress) => void;
+  /** 'new' (the default) is the foreground pass; 'history' only walks back through the archive. */
+  scope?: 'new' | 'history';
+  /** For a history pass: true when new mail is waiting and the walk should stop between slices. */
+  shouldYield?: () => boolean;
 }
 
 export interface AccountSyncResult {
@@ -787,11 +809,14 @@ export async function syncAccount(userId: string, accountId: string, client: Ima
     own: ownAddresses(userId),
     onProgress: opts.onProgress,
     resync: new Set(),
+    scope: opts.scope ?? 'new',
+    ...(opts.shouldYield ? { shouldYield: opts.shouldYield } : {}),
     epoch: flushEpoch(userId),
   };
   let targets = opts.folderIds?.length ? opts.folderIds : null;
   const haveFolders = listFolderRows(userId, accountId).length > 0;
-  if (!targets || !haveFolders) {
+  // Discovering folders is foreground work; a history pass takes the list as it finds it.
+  if ((!targets || !haveFolders) && ctx.scope === 'new') {
     await syncFolders(userId, accountId, client);
     targets = null;
   }

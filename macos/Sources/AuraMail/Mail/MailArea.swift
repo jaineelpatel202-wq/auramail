@@ -7,6 +7,9 @@ struct MailArea: View {
     @State private var listWidth: CGFloat = 380
     @State private var dragStart: CGFloat?
 
+    /// Wide enough for an A4 page at a readable size, without squeezing the conversation out.
+    private var previewWidth: CGFloat { 520 }
+
     var body: some View {
         let fullscreen = model.settings.reading.openMode == "fullscreen"
         HStack(spacing: 0) {
@@ -43,6 +46,16 @@ struct MailArea: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .glass(20)
+            }
+            // An attachment opens here, beside the conversation, rather than in a Quick Look window of its own.
+            if let target = model.attachmentPreview {
+                if t.solid { Rectangle().fill(Color.solidBorder).frame(width: 1) }
+                AttachmentPane(target: target, siblings: model.previewSiblings, onSelect: { model.attachmentPreview = $0 }) {
+                    model.attachmentPreview = nil
+                }
+                .frame(width: previewWidth)
+                .glass(20)
+                .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
     }

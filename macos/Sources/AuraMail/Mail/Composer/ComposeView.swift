@@ -49,8 +49,18 @@ struct ComposeView: View {
     private var isReply: Bool { draft.mode == "reply" || draft.mode == "replyAll" }
     private var signatures: [Signature] { model.signatures.filter { $0.accountId == nil || $0.accountId == accountId } }
 
+    /// The attachment shown beside the editor, if this reply was started from one.
+    @State private var viewing: AttachmentTarget?
+
     var body: some View {
         HStack(spacing: 0) {
+            // The file being answered, kept open beside the editor — the reason for reading it in the app at all.
+            if let target = viewing {
+                AttachmentPane(target: target, onClose: { viewing = nil })
+                    .frame(width: 460)
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+                Rectangle().fill(Color.hairline).frame(width: 1)
+            }
             VStack(spacing: 0) {
                 header
                 Rectangle().fill(Color.hairline).frame(height: 1)
@@ -72,9 +82,11 @@ struct ComposeView: View {
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
-        .frame(minWidth: aiOpen ? 1020 : 700, idealWidth: aiOpen ? 1080 : 780, minHeight: 600, idealHeight: 720)
-        .background(Color.glassStrong)
+        .frame(minWidth: (aiOpen ? 1020 : 700) + (viewing == nil ? 0 : 470),
+               idealWidth: (aiOpen ? 1080 : 780) + (viewing == nil ? 0 : 470), minHeight: 600, idealHeight: 720)
+        .background(theme.solid ? Color.solidPanel : Color.glassStrong)
         .animation(theme.spring, value: aiOpen)
+        .animation(theme.spring, value: viewing)
         .fileImporter(isPresented: $importer, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { urls.forEach(upload) }
         }
@@ -220,6 +232,7 @@ struct ComposeView: View {
     private func setup() {
         guard initialHTML == nil else { return }
         accountId = draft.accountId ?? model.settings.sending.defaultAccountId.flatMap { model.account($0)?.id } ?? model.accounts.first?.id
+        viewing = draft.viewAttachment
         to = draft.to; cc = draft.cc; bcc = draft.bcc
         showCc = !draft.cc.isEmpty || !draft.bcc.isEmpty
         subject = draft.subject
