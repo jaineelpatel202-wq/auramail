@@ -36,6 +36,10 @@ export interface FolderRow {
   total_count: number;
   unread_count: number;
   last_synced_at: number | null;
+  /** lowest UID the backfill has already considered; everything below it is still to download */
+  backfill_uid: number | null;
+  /** 1 once the folder's history has been walked back to the start of the sync window */
+  backfill_done: number;
 }
 
 export interface FolderData {
@@ -98,6 +102,15 @@ export function findSpecialFolder(userId: string, accountId: string, special: Sp
 }
 
 /** Recompute unread/total counters from stored messages (call after bulk flag/move changes). */
+/**
+ * Ask every folder of an account to walk back through its history again on the next sync — after the sync window
+ * changed, or when the user asks for the whole mailbox. The cursor is kept, so the walk resumes where it stopped
+ * rather than re-downloading what is already here.
+ */
+export function resetFolderHistory(userId: string, accountId: string) {
+  db.prepare('UPDATE folders SET backfill_done = 0 WHERE user_id = ? AND account_id = ?').run(userId, accountId);
+}
+
 export function refreshFolderCounts(folderIds: string[]) {
   const stmt = db.prepare(
     `UPDATE folders SET

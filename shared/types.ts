@@ -160,6 +160,7 @@ export interface Account {
   color: string;
   provider: string;
   syncEnabled: boolean;
+  /** How far back to download mail, in days. 0 means everything on the server. */
   syncDays: number;
   sortOrder: number;
   /** set when the mailbox is signed in with Google/Microsoft rather than a password */
@@ -629,9 +630,16 @@ export interface AccountStatus {
     lastSyncAt: Millis | null;
     nextSyncAt: Millis | null;
     inProgress: boolean;
-    progress: { done: number; total: number; folder: string } | null;
+    progress: { done: number; total: number; folder: string; phase?: 'new' | 'older' } | null;
     messagesStored: number;
     folderCount: number;
+    /**
+     * Older mail still to come: how many synced folders have not yet been walked back to the start of the sync
+     * window. 0 means every message inside the window has been downloaded.
+     */
+    historyPending: number;
+    /** true while a folder's older mail is actually being fetched right now */
+    historyRunning: boolean;
   };
 }
 
@@ -960,7 +968,7 @@ export type RealtimeEvent =
   | { type: 'folders:updated'; accountId: ID }
   | { type: 'accounts:updated' }
   | { type: 'status:updated'; status: AccountStatus }
-  | { type: 'sync:progress'; accountId: ID; done: number; total: number; folder: string }
+  | { type: 'sync:progress'; accountId: ID; done: number; total: number; folder: string; phase?: 'new' | 'older' }
   | { type: 'outbox:updated'; item: OutboxItem }
   | { type: 'notification:new'; notification: AppNotification }
   | { type: 'settings:updated'; settings: UserSettings }

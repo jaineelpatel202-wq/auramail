@@ -421,6 +421,12 @@ const MIGRATIONS: string[] = [
   CREATE UNIQUE INDEX idx_calendar_uid ON calendar_events(user_id, account_id, uid);
   CREATE INDEX idx_calendar_when ON calendar_events(user_id, starts_at);
   `,
+  /* v7 — downloading older mail: a per-folder cursor that walks backwards to the start of the sync window */ `
+  -- Everything below this UID is still to fetch. NULL until the first sync sets it.
+  ALTER TABLE folders ADD COLUMN backfill_uid INTEGER;
+  -- 1 once the walk has reached the start of the sync window (or the beginning of the mailbox).
+  ALTER TABLE folders ADD COLUMN backfill_done INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 export function migrate() {

@@ -10,6 +10,7 @@ import { assertMailHostsAllowed, createAccount, deleteAccount, listAccounts, mer
 import { requestSync, testConnection } from '../services/mail/engine';
 import { buildConsentUrl } from '../services/integrations';
 import { blobIdFor } from '../services/mail/rows';
+import { resetFolderHistory } from '../services/store';
 
 /** OWNER: Agent A (mail engine) — accounts CRUD, provider presets, connection tests, manual sync. */
 export const accountsRouter = Router();
@@ -40,6 +41,8 @@ const endpointPatch = z.object({
 });
 
 const color = z.string().regex(/^#[0-9a-fA-F]{3,8}$/, 'Color must be a hex value');
+/** How far back to download, in days. 0 asks for everything the server still has. */
+const syncDays = z.number().int().min(0).max(3650);
 const saveMode = z.enum(['auto', 'always', 'never']);
 
 const accountInput = z.object({
@@ -48,7 +51,7 @@ const accountInput = z.object({
   color: color.optional(),
   provider: z.string().trim().max(50).optional(),
   syncEnabled: z.boolean().optional(),
-  syncDays: z.number().int().min(1).max(3650).optional(),
+  syncDays: syncDays.optional(),
   saveCopyToSent: saveMode.optional(),
   imap: endpointRequired,
   smtp: endpointRequired,
@@ -60,7 +63,7 @@ const accountPatch = z.object({
   color: color.optional(),
   provider: z.string().trim().max(50).optional(),
   syncEnabled: z.boolean().optional(),
-  syncDays: z.number().int().min(1).max(3650).optional(),
+  syncDays: syncDays.optional(),
   saveCopyToSent: saveMode.optional(),
   sortOrder: z.number().int().min(0).max(10_000).optional(),
   imap: endpointPatch.optional(),
@@ -171,6 +174,26 @@ accountsRouter.delete(
     for (const m of localOnly) deleteBlob(userId, 'src', m.id);
     publish(userId, { type: 'accounts:updated' });
     res.json({ ok: true });
+  }),
+);
+
+/**
+ * Download older mail: widen the sync window (0 = everything the server still has) and start fetching right away.
+ * The walk resumes from wherever the last one stopped, so nothing already downloaded is fetched twice.
+ */
+accountsRouter.post(
+  '/:id/history',
+  route(async (req, res) => {
+    const userId = uid(req);
+    const accountId = String(req.params.id);
+    requireAccount(userId, accountId);
+    const { days } = parse(z.object({ days: syncDays.default(0) }), req.body ?? {});
+    const account = updateAccount(userId, accountId, { syncDays: days });
+    // updateAccount only resets the walk when the window actually changed; asking again should always restart it.
+    resetFolderHistory(userId, accountId);
+    await requestSync(userId, accountId);
+    publish(userId, { type: 'accounts:updated' });
+    res.json(account);
   }),
 );
 

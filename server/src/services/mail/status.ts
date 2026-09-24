@@ -20,7 +20,7 @@ export interface LiveStatus {
   smtpLatencyMs: number | null;
   lastSyncAt: number | null;
   nextSyncAt: number | null;
-  progress: { done: number; total: number; folder: string } | null;
+  progress: { done: number; total: number; folder: string; phase?: 'new' | 'older' } | null;
 }
 
 const live = new Map<string, LiveStatus>();
@@ -89,24 +89,47 @@ function schedulePublish(userId: string, accountId: string) {
   publishTimers.set(k, timer);
 }
 
-function counts(userId: string): Map<string, { messages: number; folders: number }> {
-  const out = new Map<string, { messages: number; folders: number }>();
+interface Counts {
+  messages: number;
+  folders: number;
+  /** synced folders whose history hasn't been walked back to the start of the sync window yet */
+  historyPending: number;
+}
+
+const blankCounts = (): Counts => ({ messages: 0, folders: 0, historyPending: 0 });
+
+function counts(userId: string): Map<string, Counts> {
+  const out = new Map<string, Counts>();
+  const upsert = (accountId: string, patch: Partial<Counts>) => {
+    const e = out.get(accountId) ?? blankCounts();
+    Object.assign(e, patch);
+    out.set(accountId, e);
+  };
   for (const r of db
     .prepare<[string], { account_id: string; n: number }>('SELECT account_id, COUNT(*) AS n FROM messages WHERE user_id = ? GROUP BY account_id')
     .all(userId)) {
-    out.set(r.account_id, { messages: r.n, folders: 0 });
+    upsert(r.account_id, { messages: r.n });
   }
   for (const r of db
     .prepare<[string], { account_id: string; n: number }>('SELECT account_id, COUNT(*) AS n FROM folders WHERE user_id = ? GROUP BY account_id')
     .all(userId)) {
-    const e = out.get(r.account_id) ?? { messages: 0, folders: 0 };
-    e.folders = r.n;
-    out.set(r.account_id, e);
+    upsert(r.account_id, { folders: r.n });
+  }
+  // Only folders that have synced at least once can say anything about their history.
+  for (const r of db
+    .prepare<[string], { account_id: string; n: number }>(
+      `SELECT account_id, COUNT(*) AS n FROM folders
+       WHERE user_id = ? AND selectable = 1 AND (special_use IS NULL OR special_use <> 'all')
+         AND last_synced_at IS NOT NULL AND backfill_done = 0
+       GROUP BY account_id`,
+    )
+    .all(userId)) {
+    upsert(r.account_id, { historyPending: r.n });
   }
   return out;
 }
 
-function buildStatus(userId: string, account: Account, c: { messages: number; folders: number } | undefined): AccountStatus {
+function buildStatus(userId: string, account: Account, c: Counts | undefined): AccountStatus {
   const s = live.get(key(userId, account.id)) ?? blank();
   let state: ImapState = s.watcherState;
   if (!account.syncEnabled) state = 'disabled';
@@ -139,6 +162,8 @@ function buildStatus(userId: string, account: Account, c: { messages: number; fo
       progress: s.syncing ? s.progress : null,
       messagesStored: c?.messages ?? 0,
       folderCount: c?.folders ?? 0,
+      historyPending: c?.historyPending ?? 0,
+      historyRunning: s.syncing && s.progress?.phase === 'older',
     },
   };
 }

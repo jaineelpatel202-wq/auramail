@@ -25,6 +25,7 @@ import { CATEGORY_META, cn } from '@/lib/utils';
 import { FolderPickerList } from './FolderPicker';
 import { LabelPicker } from './labels';
 import { MailboxIcon } from './icons';
+import { MailHistoryBar } from './MailHistoryBar';
 import type { ListItem } from './mailApi';
 import { CATEGORIES, isRecipientMailbox, showsCategories, type MailScope } from './mailRoutes';
 import { MessageRow, MessageRowSkeleton, type QuickAction } from './MessageRow';
@@ -247,11 +248,12 @@ export function MessageList(props: MessageListProps) {
                 <Spinner size={14} /> Loading more…
               </div>
             )}
-            {!hasNextPage && items.length > 12 && <div className="py-5 text-center text-xs text-fg-3">That's everything in {scope.title}</div>}
+            {!hasNextPage && items.length > 12 && <div className="py-5 text-center text-xs text-fg-3">That's everything downloaded in {scope.title}</div>}
           </>
         )}
       </div>
 
+      <MailHistoryBar accountId={scope.accountId ?? null} accountsById={accountsById} />
 
       <AnimatePresence>
         {visibleNew > 0 && (

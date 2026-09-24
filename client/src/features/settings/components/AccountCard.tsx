@@ -213,7 +213,11 @@ function GeneralTab({ account, update }: { account: Account; update: (body: Acco
       <SettingRow
         label="Download mail from"
         htmlFor={ids.days}
-        description="How far back AuraMail keeps a synced copy."
+        description={
+          account.syncDays === 0
+            ? 'Every message still on the server. Older mail keeps downloading in the background.'
+            : 'How far back AuraMail keeps a synced copy. Choose “All mail” to download the whole mailbox.'
+        }
         control={
           <Select id={ids.days} className="w-44" value={account.syncDays} onChange={(e) => update({ syncDays: Number(e.target.value) }, 'sync window').catch(() => undefined)}>
             {!SYNC_WINDOWS.some((w) => w.value === account.syncDays) && <option value={account.syncDays}>Last {account.syncDays} days</option>}

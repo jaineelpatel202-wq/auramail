@@ -225,6 +225,7 @@ export const SYNC_WINDOWS = [
   { value: 180, label: 'Last 6 months' },
   { value: 365, label: 'Last year' },
   { value: 1825, label: 'Last 5 years' },
+  { value: 0, label: 'All mail' },
 ];
 
 /* ───────── Connection checks ───────── */

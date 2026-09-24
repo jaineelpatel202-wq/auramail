@@ -5,6 +5,7 @@ import { newId } from '../lib/ids';
 import { bus } from '../lib/bus';
 import { HttpError } from '../lib/http';
 import { BlockedHostError, resolvePublicHost } from '../lib/netguard';
+import { resetFolderHistory } from './store';
 
 /** Decrypted account record including credentials. NEVER send to the client. */
 export interface AccountSecret {
@@ -174,6 +175,8 @@ export function updateAccount(userId: string, accountId: string, patch: AccountP
     accountId,
     userId,
   );
+  // A different sync window means there may be more history to fetch: let the walk resume from where it stopped.
+  if (patch.syncDays !== undefined && patch.syncDays !== current.syncDays) resetFolderHistory(userId, accountId);
   bus.emit('account:updated', { userId, accountId });
   return getAccount(userId, accountId)!;
 }

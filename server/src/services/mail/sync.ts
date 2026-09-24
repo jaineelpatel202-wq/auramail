@@ -26,6 +26,10 @@ import { chunk, toSeqSet } from './util';
 
 export const LARGE_MESSAGE_BYTES = 15 * 1024 * 1024;
 const MAX_NEW_PER_FOLDER = 2000;
+/** How much history one search-and-fetch round downloads per folder. */
+const BACKFILL_PER_PASS = 500;
+/** …and how long a folder may keep going before it hands the connection back to new mail and the other folders. */
+const BACKFILL_BUDGET_MS = 30_000;
 const BATCH_MAX_MESSAGES = 40;
 const BATCH_MAX_BYTES = 20 * 1024 * 1024;
 const DAY = 86_400_000;
@@ -34,6 +38,8 @@ export interface SyncProgress {
   done: number;
   total: number;
   folder: string;
+  /** 'older' while walking back through history, so the UI can say what the long download is */
+  phase?: 'new' | 'older';
 }
 
 export interface SyncContext {
@@ -69,8 +75,18 @@ interface LocalRow {
 /** In-memory snapshot of the last observed mailbox state, to skip expensive UID SEARCH ALL when nothing changed. */
 const lastSeen = new Map<string, { exists: number; uidNext: number; uidValidity: string }>();
 
+/**
+ * Folders whose next sync was queued only to carry on downloading history. Their flags were refreshed moments ago,
+ * so on an otherwise unchanged mailbox that work is skipped — on a server without CONDSTORE it would otherwise mean
+ * re-reading the flags of every message already stored, once per slice of history.
+ */
+const historyContinuation = new Set<string>();
+
 export function forgetFolderSnapshots(folderIds: string[]) {
-  for (const id of folderIds) lastSeen.delete(id);
+  for (const id of folderIds) {
+    lastSeen.delete(id);
+    historyContinuation.delete(id);
+  }
 }
 
 const INBOX_LIKE = (special: SpecialUse | null) => special === null || special === 'inbox';
@@ -305,6 +321,127 @@ export interface FolderSyncResult {
   touchedFolders: Set<string>;
 }
 
+export interface BackfillStep {
+  /** UIDs to download in this pass, oldest first */
+  take: number[];
+  /** where the next pass starts looking — always below the cursor it was given, so the walk terminates */
+  nextCursor: number;
+  /** nothing older is left to fetch in this folder */
+  done: boolean;
+}
+
+/**
+ * Choose the next slice of history: the newest UIDs still below the cursor that aren't already stored. Pure, so the
+ * rule that makes the walk finish — the cursor only ever moves down — can be checked without a mail server.
+ */
+export function planBackfill(found: number[], cursor: number, have: { has(uid: number): boolean }, limit = BACKFILL_PER_PASS): BackfillStep {
+  const older = [...new Set(found)].filter((u) => u > 0 && u < cursor && !have.has(u)).sort((a, b) => a - b);
+  const take = older.slice(-limit);
+  return { take, nextCursor: take.length ? take[0] : 1, done: older.length <= take.length };
+}
+
+/** Start of the sync window as an epoch, or null when the account is set to download everything. */
+function windowStart(ctx: SyncContext): number | null {
+  const days = ctx.account.syncDays;
+  return days > 0 ? Date.now() - days * DAY : null;
+}
+
+function lowestLocalUid(rows: LocalRow[]): number | undefined {
+  let min: number | undefined;
+  for (const r of rows) if (min === undefined || r.uid < min) min = r.uid;
+  return min;
+}
+
+/** Smallest of whichever values are actually numbers. */
+function lowest(...values: (number | null | undefined)[]): number | undefined {
+  let min: number | undefined;
+  for (const v of values) if (typeof v === 'number' && (min === undefined || v < min)) min = v;
+  return min;
+}
+
+interface IngestOutcome {
+  /** a message older than the sync window turned up, so there is no point walking further back */
+  stoppedAtWindow: boolean;
+}
+
+/**
+ * Download, classify and store a set of UIDs from one folder, in batches sized by message bytes. Used both for mail
+ * that has just arrived and for the walk back through history, which is the same work in the other direction.
+ */
+async function ingestUids(
+  ctx: SyncContext,
+  folder: FolderRow,
+  uids: number[],
+  isInitial: boolean,
+  result: FolderSyncResult,
+  arrivals: Map<string, Arrival[]>,
+  folderName: string,
+  phase: 'new' | 'older',
+  notBefore?: number | null,
+): Promise<IngestOutcome> {
+  const { client, userId } = ctx;
+  const accountId = ctx.account.id;
+  let candidates: Candidate[] = [];
+  for (const part of chunk(uids, 1000)) {
+    for await (const m of client.fetch(toSeqSet(part), { uid: true, flags: true, size: true, internalDate: true }, { uid: true })) {
+      const internal = m.internalDate ? new Date(m.internalDate).getTime() : null;
+      candidates.push({ uid: m.uid, size: m.size ?? 0, flags: flagsOf(m), internalDate: Number.isFinite(internal) ? internal : null });
+    }
+  }
+  // Some servers can't SEARCH by date and hand back the whole mailbox; drop anything outside the window here.
+  let stoppedAtWindow = false;
+  if (notBefore != null) {
+    const inside = candidates.filter((c) => c.internalDate == null || c.internalDate >= notBefore);
+    stoppedAtWindow = inside.length < candidates.length;
+    candidates = inside;
+  }
+  if (!candidates.length) return { stoppedAtWindow };
+  candidates.sort((a, b) => a.uid - b.uid);
+  // History is not news: mail pulled from the archive must never set off notifications or a "new mail" toast.
+  const bulk = isInitial || phase === 'older';
+
+  const batches: Candidate[][] = [];
+  let cur: Candidate[] = [];
+  let bytes = 0;
+  for (const c of candidates) {
+    const weight = c.size > LARGE_MESSAGE_BYTES ? 4096 : c.size;
+    if (cur.length && (cur.length >= BATCH_MAX_MESSAGES || bytes + weight > BATCH_MAX_BYTES)) {
+      batches.push(cur);
+      cur = [];
+      bytes = 0;
+    }
+    cur.push(c);
+    bytes += weight;
+  }
+  if (cur.length) batches.push(cur);
+
+  let done = 0;
+  let lastPublish = Date.now();
+  ctx.onProgress?.({ done, total: candidates.length, folder: folderName, phase });
+  for (const batch of batches) {
+    assertNotFlushed(ctx);
+    const parsedByUid = await fetchBatch(userId, client, batch);
+    const planned: Planned[] = [];
+    for (const cand of batch) {
+      const parsed = parsedByUid.get(cand.uid);
+      if (!parsed) continue;
+      planned.push(await plan(ctx, folder, cand, parsed, bulk));
+    }
+    assertNotFlushed(ctx);
+    await ingestPlanned(ctx, folder, planned, result, arrivals);
+    done += batch.length;
+    ctx.onProgress?.({ done, total: candidates.length, folder: folderName, phase });
+    if (result.inserted && Date.now() - lastPublish > 2_000) {
+      // Long (initial and history) syncs: let lists fill in progressively.
+      lastPublish = Date.now();
+      refreshFolderCounts([...result.touchedFolders]);
+      publish(userId, { type: 'mail:updated', accountId, folderIds: [...result.touchedFolders] });
+      publish(userId, { type: 'folders:updated', accountId });
+    }
+  }
+  return { stoppedAtWindow };
+}
+
 /**
  * Sync one folder. Caller provides an exclusive client. Safe to call repeatedly.
  */
@@ -365,78 +502,62 @@ export async function syncFolderMessages(ctx: SyncContext, folderId: string): Pr
     }
 
     // 2) flags of known messages
-    result.changed.push(...(await refreshFlags(ctx, folder, mb, local, modseq)));
+    const continuingHistory = historyContinuation.delete(folder.id);
+    if (!(continuingHistory && unchanged)) result.changed.push(...(await refreshFlags(ctx, folder, mb, local, modseq)));
 
     // 3) new messages
+    const windowFrom = windowStart(ctx);
     let newUids: number[] = [];
     if (mb.exists > 0) {
       if (isInitial || folder.uid_next == null) {
-        const days = ctx.account.syncDays > 0 ? ctx.account.syncDays : ctx.settings.sync.initialDays;
-        const since = new Date(Date.now() - days * DAY);
-        newUids = (await searchUids(client, { since })).filter((u) => !local.has(u));
+        const criteria = windowFrom == null ? { all: true } : { since: new Date(windowFrom) };
+        newUids = (await searchUids(client, criteria)).filter((u) => !local.has(u));
       } else if (!unchanged) {
         const from = folder.uid_next;
         newUids = (serverUids ?? (await searchUids(client, { uid: `${from}:*` }))).filter((u) => u >= from && !local.has(u));
       }
     }
-    newUids = [...new Set(newUids)].sort((a, b) => b - a).slice(0, MAX_NEW_PER_FOLDER).sort((a, b) => a - b);
+    // Take the newest first; anything left over is picked up below, walking backwards.
+    newUids = [...new Set(newUids)].sort((a, b) => a - b).slice(-MAX_NEW_PER_FOLDER);
+    if (newUids.length) await ingestUids(ctx, folder, newUids, isInitial, result, arrivals, decoded.name, 'new');
 
-    if (newUids.length) {
-      const candidates: Candidate[] = [];
-      for (const part of chunk(newUids, 1000)) {
-        for await (const m of client.fetch(toSeqSet(part), { uid: true, flags: true, size: true, internalDate: true }, { uid: true })) {
-          const internal = m.internalDate ? new Date(m.internalDate).getTime() : null;
-          candidates.push({ uid: m.uid, size: m.size ?? 0, flags: flagsOf(m), internalDate: Number.isFinite(internal) ? internal : null });
-        }
+    // 4) older mail — walk back towards the start of the sync window, a slice per pass.
+    // The first sync only reaches as far as one SEARCH and MAX_NEW_PER_FOLDER allow, so without this the rest of a
+    // large mailbox would never arrive: uid_next moves past it and later syncs only ever look forwards.
+    let cursor = lowest(folder.backfill_uid, lowestLocalUid(localRows), newUids[0]) ?? uidNext;
+    let backfillDone = !!folder.backfill_done || mb.exists === 0;
+    const deadline = Date.now() + BACKFILL_BUDGET_MS;
+    while (!backfillDone) {
+      if (cursor <= 1) {
+        backfillDone = true;
+        break;
       }
-      candidates.sort((a, b) => a.uid - b.uid);
-      const batches: Candidate[][] = [];
-      let cur: Candidate[] = [];
-      let bytes = 0;
-      for (const c of candidates) {
-        const weight = c.size > LARGE_MESSAGE_BYTES ? 4096 : c.size;
-        if (cur.length && (cur.length >= BATCH_MAX_MESSAGES || bytes + weight > BATCH_MAX_BYTES)) {
-          batches.push(cur);
-          cur = [];
-          bytes = 0;
-        }
-        cur.push(c);
-        bytes += weight;
-      }
-      if (cur.length) batches.push(cur);
-
-      let done = 0;
-      let lastPublish = Date.now();
-      ctx.onProgress?.({ done, total: candidates.length, folder: decoded.name });
-      for (const batch of batches) {
-        assertNotFlushed(ctx);
-        const parsedByUid = await fetchBatch(userId, client, batch);
-        const planned: Planned[] = [];
-        for (const cand of batch) {
-          const parsed = parsedByUid.get(cand.uid);
-          if (!parsed) continue;
-          planned.push(await plan(ctx, folder, cand, parsed, isInitial));
-        }
-        assertNotFlushed(ctx);
-        await ingestPlanned(ctx, folder, planned, result, arrivals);
-        done += batch.length;
-        ctx.onProgress?.({ done, total: candidates.length, folder: decoded.name });
-        if (result.inserted && Date.now() - lastPublish > 2_000) {
-          // Long (initial) syncs: let lists fill in progressively.
-          lastPublish = Date.now();
-          refreshFolderCounts([...result.touchedFolders]);
-          publish(userId, { type: 'mail:updated', accountId, folderIds: [...result.touchedFolders] });
-          publish(userId, { type: 'folders:updated', accountId });
-        }
+      assertNotFlushed(ctx);
+      const range = `1:${cursor - 1}`;
+      const criteria = windowFrom == null ? { uid: range } : { uid: range, since: new Date(windowFrom) };
+      const step = planBackfill(await searchUids(client, criteria), cursor, local);
+      const ranPastWindow = step.take.length
+        ? (await ingestUids(ctx, folder, step.take, isInitial, result, arrivals, decoded.name, 'older', windowFrom)).stoppedAtWindow
+        : false;
+      cursor = step.nextCursor;
+      // Done when nothing older is left, or when this slice ran off the end of the sync window.
+      backfillDone = step.done || ranPastWindow;
+      // Otherwise hand the connection back for a moment, so new mail and the other folders aren't stuck behind the archive.
+      if (!backfillDone && Date.now() >= deadline) {
+        historyContinuation.add(folder.id);
+        ctx.resync.add(folder.id);
+        break;
       }
     }
 
     assertNotFlushed(ctx);
-    db.prepare('UPDATE folders SET uid_validity = ?, uid_next = ?, highest_modseq = ?, last_synced_at = ? WHERE id = ?').run(
+    db.prepare('UPDATE folders SET uid_validity = ?, uid_next = ?, highest_modseq = ?, last_synced_at = ?, backfill_uid = ?, backfill_done = ? WHERE id = ?').run(
       uidValidity,
       Math.max(uidNext, folder.uid_next ?? 0),
       modseq,
       Date.now(),
+      cursor,
+      backfillDone ? 1 : 0,
       folder.id,
     );
     const after = client.mailbox as MailboxObject | false;

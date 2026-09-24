@@ -40,7 +40,7 @@ export function StatusPage() {
   });
 
   useRealtimeEvent('sync:progress', (e) => {
-    setProgress((p) => ({ ...p, [e.accountId]: { done: e.done, total: e.total, folder: e.folder, at: Date.now() } }));
+    setProgress((p) => ({ ...p, [e.accountId]: { done: e.done, total: e.total, folder: e.folder, phase: e.phase, at: Date.now() } }));
   });
 
   const putStatus = (next: AccountStatus) =>

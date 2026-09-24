@@ -11,6 +11,8 @@ export interface LiveProgress {
   done: number;
   total: number;
   folder: string;
+  /** 'older' while walking back through history — a long job worth naming */
+  phase?: 'new' | 'older';
   at: number;
 }
 
@@ -166,7 +168,8 @@ export function AccountStatusCard({
           <div className="flex flex-col gap-1.5 rounded-xl bg-fill px-3.5 py-3" role="progressbar" aria-label="Sync progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct ?? undefined}>
             <div className="flex items-center justify-between gap-3 text-xs">
               <span className="min-w-0 truncate font-medium text-fg-2">
-                Syncing{progress?.folder ? <span className="font-semibold text-fg"> {progress.folder}</span> : '…'}
+                {progress?.phase === 'older' ? 'Downloading older mail in' : 'Syncing'}
+                {progress?.folder ? <span className="font-semibold text-fg"> {progress.folder}</span> : '…'}
               </span>
               {progress && progress.total > 0 && (
                 <span className="shrink-0 font-semibold tabular-nums text-fg">
