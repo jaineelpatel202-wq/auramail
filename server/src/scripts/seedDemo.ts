@@ -5,14 +5,18 @@
  * a real mailbox to produce a screenshot — the mail in this app belongs to the person who received it, and a
  * marketing page is not a reason to publish it.
  *
- *   npm run seed:demo -w server -- --email demo@auramail.app --password 'Demo-Passw0rd'
+ *   AURAMAIL_DATA_DIR=/tmp/auramail-demo npm run seed:demo -w server
+ *   AURAMAIL_DATA_DIR=/tmp/auramail-demo npm run seed:demo -w server -- --remove
  *
- * Refuses to touch an existing user. Use AURAMAIL_DATA_DIR to keep it out of a real instance's database.
+ * It refuses to run against a database that already has users, because the default data directory is a real
+ * instance's and running this without AURAMAIL_DATA_DIR would drop a demo account into someone's live mailbox
+ * list. Pass --force if you really do mean that one.
  */
 import { db } from '../db';
 import { createAccount } from '../services/accounts';
 import { folderPathHash, insertMessage, refreshFolderCounts, type StoredMeta } from '../services/store';
-import { createUser, findUserRowByEmail } from '../services/users';
+import { createUser, deleteUser, findUserRowByEmail } from '../services/users';
+import { config } from '../config';
 import { encryptJson } from '../crypto/cipher';
 import { newId } from '../lib/ids';
 import type { Address, MailCategory } from '@shared/types';
@@ -121,13 +125,44 @@ const MAIL: Seed[] = [
   },
 ];
 
+function removeDemo(email: string): void {
+  const row = findUserRowByEmail(email.trim().toLowerCase());
+  if (!row) {
+    console.log(`No demo user for ${email} in ${config.dataDir} — nothing to remove.`);
+    return;
+  }
+  const counts = ['accounts', 'folders', 'messages'].map(
+    (t) => `${(db.prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE user_id = ?`).get(row.id) as { n: number }).n} ${t}`,
+  );
+  deleteUser(row.id);
+  console.log(`Removed the demo user ${email} (${counts.join(', ')}). No other account was touched.`);
+}
+
 async function main() {
   const email = arg('email', 'demo@auramail.app');
   const password = arg('password', 'Demo-Passw0rd-2026');
   const name = arg('name', 'Alex Morgan');
 
+  if (process.argv.includes('--remove')) {
+    removeDemo(email);
+    return;
+  }
+
+  // The default data directory belongs to a real instance. Seeding into it puts a demo mailbox in someone's
+  // account list, which is a confusing way to find out you forgot an environment variable.
+  const existing = (db.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n;
+  if (existing > 0 && !process.argv.includes('--force')) {
+    console.error(
+      `${config.dataDir} already holds ${existing} user${existing === 1 ? '' : 's'}.\n\n` +
+        `Seed somewhere of its own instead:\n` +
+        `  AURAMAIL_DATA_DIR=/tmp/auramail-demo npm run seed:demo -w server\n\n` +
+        `Pass --force only if you really do want a demo mailbox in this database.`,
+    );
+    process.exit(1);
+  }
+
   if (findUserRowByEmail(email.trim().toLowerCase())) {
-    console.error(`A user already exists for ${email}. Delete it first, or seed into a different AURAMAIL_DATA_DIR.`);
+    console.error(`A user already exists for ${email}. Remove it with --remove, or seed into a different AURAMAIL_DATA_DIR.`);
     process.exit(1);
   }
 
