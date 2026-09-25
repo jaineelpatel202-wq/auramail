@@ -71,7 +71,9 @@ export const DEFAULT_SETTINGS: UserSettings = {
     initialDays: 90,
     pollMinutes: 5,
   },
-  // Left unset until a browser tells us; readTimeZone() falls back to the server's own zone meanwhile.
+  // Empty until a browser tells us; readTimeZone() falls back to the server's own zone meanwhile. It has to be
+  // present here at all because mergeKnown only copies keys it finds in these defaults.
+  timeZone: '',
 };
 
 const cache = new Map<string, UserSettings>();
@@ -156,7 +158,7 @@ export function updateSettings(userId: string, patch: DeepPartial<UserSettings>)
   next.sync.pollMinutes = Math.max(1, Math.min(120, Math.round(next.sync.pollMinutes)));
   // An unrecognised zone name would make every time in the app wrong in a way nobody could explain, so a bad
   // one is dropped rather than stored.
-  if (next.timeZone !== undefined && (typeof next.timeZone !== 'string' || !isValidTimeZone(next.timeZone))) delete next.timeZone;
+  if (typeof next.timeZone !== 'string' || (next.timeZone !== '' && !isValidTimeZone(next.timeZone))) next.timeZone = '';
   if (!(['local', 'gemma', 'ollama', 'openai_compatible'] as string[]).includes(next.ai.provider)) next.ai.provider = 'local';
   if (!(['gemma3-1b', 'gemma4-e2b'] as string[]).includes(next.ai.gemmaModel)) next.ai.gemmaModel = 'gemma3-1b';
   db.prepare(

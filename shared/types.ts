@@ -136,8 +136,9 @@ export interface UserSettings {
    * A time written in an email is a wall-clock time in somebody's day, not an instant. Without knowing whose
    * day, a server in UTC reads "11:00" as 11:00 UTC and a reader in London sees it as 12:00. The browser sets
    * this from its own zone; it is stored because new-mail notifications run when no browser is there to ask.
+   * Empty means nothing has told us yet, and the server's own zone is used until something does.
    */
-  timeZone?: string;
+  timeZone: string;
 }
 
 export type FavoriteItem =
