@@ -223,23 +223,34 @@ final class APIClient: @unchecked Sendable {
     /* ───────────── Endpoints ───────────── */
 
     func authState() async throws -> AuthState { try await get("/auth/state") }
-    func login(email: String, password: String) async throws -> User {
+    /// What the password step produced: either you are in, or the server wants a second factor first.
+    enum LoginOutcome {
+        case signedIn(User)
+        /// `methods` are what this account has enrolled ("totp", "passkey"); `enrol` means it has none yet
+        /// and the server is insisting one is set up before letting them in.
+        case needsSecondFactor(methods: [String], enrol: Bool)
+    }
+
+    func login(email: String, password: String) async throws -> LoginOutcome {
         struct LoginResult: Decodable {
             struct Mfa: Decodable { let required: Bool; let enrol: Bool?; let methods: [String]? }
             let user: User?
             let mfa: Mfa?
         }
         let r: LoginResult = try await send("POST", "/auth/login", ["email": email, "password": password])
-        if let user = r.user { return user }
-        // The server is asking for a second factor. The Mac app has no screen for that yet, so say so plainly
-        // rather than failing to decode a user and reporting a server error.
+        if let user = r.user { return .signedIn(user) }
         if r.mfa?.required == true {
-            throw APIError(
-                status: 401,
-                message: "This account needs a second sign-in step. Sign in from AuraMail in your browser — the Mac app will support it shortly.",
-            )
+            return .needsSecondFactor(methods: r.mfa?.methods ?? [], enrol: r.mfa?.enrol ?? false)
         }
         throw APIError(status: 500, message: "The server did not return a user")
+    }
+
+    /// Finish signing in with a code from an authenticator app, or one of the recovery codes.
+    /// The server accepts either at the same endpoint and works out which it was given.
+    func verifySecondFactor(code: String) async throws -> (user: User, recoveryCodesLeft: Int?) {
+        struct R: Decodable { let user: User; let recoveryCodesLeft: Int? }
+        let r: R = try await send("POST", "/auth/2fa/verify", ["code": code])
+        return (r.user, r.recoveryCodesLeft)
     }
     func logout() async {
         _ = try? await raw("POST", url("/auth/logout"), body: Data("{}".utf8))

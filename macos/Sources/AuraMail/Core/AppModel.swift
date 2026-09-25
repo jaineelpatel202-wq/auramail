@@ -94,7 +94,7 @@ struct Toast: Identifiable, Equatable {
     static func == (a: Toast, b: Toast) -> Bool { a.id == b.id }
 }
 
-enum Phase { case loading, setup, signedOut, signedIn }
+enum Phase { case loading, setup, signedOut, secondFactor, signedIn }
 
 /// Top-level areas of the app shell. Only Mail is built today; the others arrive in a later update.
 enum AppArea: String, CaseIterable, Identifiable {
@@ -310,9 +310,36 @@ final class AppModel {
         enter(u)
     }
 
+    /// What the server asked for after the password was accepted, so the second-factor screen knows what
+    /// to offer. The half-finished session lives in the cookie jar; nothing here holds the password.
+    var pendingFactors: [String] = []
+    var pendingEnrol = false
+
     func login(email: String, password: String) async throws {
-        let u = try await api.login(email: email, password: password)
-        enter(u)
+        switch try await api.login(email: email, password: password) {
+        case .signedIn(let u):
+            enter(u)
+        case .needsSecondFactor(let methods, let enrol):
+            pendingFactors = methods
+            pendingEnrol = enrol
+            phase = .secondFactor
+        }
+    }
+
+    func submitSecondFactor(code: String) async throws -> Int? {
+        let (user, left) = try await api.verifySecondFactor(code: code)
+        pendingFactors = []
+        pendingEnrol = false
+        enter(user)
+        return left
+    }
+
+    /// Abandon a half-finished sign-in and go back to the password screen.
+    func cancelSecondFactor() {
+        pendingFactors = []
+        pendingEnrol = false
+        api.clearSession()
+        phase = .signedOut
     }
 
     func enter(_ u: User) {

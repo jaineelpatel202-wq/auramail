@@ -125,6 +125,7 @@ struct RootView: View {
                 .background(WindowChrome(hideTitle: true))
             case .setup: SetupView()
             case .signedOut: LoginView()
+            case .secondFactor: SecondFactorView()
             case .signedIn: if model.locked { LockView() } else { MainView() }
             }
         }
