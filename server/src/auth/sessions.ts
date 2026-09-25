@@ -12,9 +12,23 @@ declare global {
   namespace Express {
     interface Request {
       user?: User;
+      /**
+       * A sign-in that has passed the password but not the second factor.
+       *
+       * Deliberately NOT `req.user`: `loadSession` is the only thing that sets that, so everything downstream —
+       * requireAuth, requireAdmin, uid(), the SSE handler and every router — fails closed on a half-finished
+       * login without any of them being changed. Only the 2FA endpoints read this.
+       */
+      pending?: { sessionId: string; user: User; level: 'pending' | 'enrolling' };
     }
   }
 }
+
+/** How far through signing in a session is. Only 'full' is a signed-in session. */
+export type AuthLevel = 'pending' | 'enrolling' | 'full';
+
+/** A half-finished login is short-lived, so an abandoned one is swept up rather than sitting for a month. */
+const PENDING_TTL_MS = 10 * 60_000;
 
 const sha256 = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
 
@@ -28,30 +42,62 @@ export function deviceLabel(userAgent: string | undefined): string {
   return os ? `${browser} on ${os}` : browser;
 }
 
-export function createSession(res: Response, userId: string, req?: Request) {
+/**
+ * `__Host-` tells the browser to refuse the cookie unless it is secure, host-only and path `/` — which is exactly
+ * what this cookie is. It cannot be used without HTTPS, so a LAN or development instance keeps the plain name.
+ */
+export const sessionCookieName = () => (config.secureTransport ? `__Host-${config.sessionCookie}` : config.sessionCookie);
+
+/** The cookie under either name, because the prefix depends on how the instance is served. */
+function sessionToken(req: Request): string | undefined {
+  return req.cookies?.[sessionCookieName()] ?? req.cookies?.[config.sessionCookie];
+}
+
+export function createSession(res: Response, userId: string, req?: Request, level: AuthLevel = 'full'): string {
   const token = crypto.randomBytes(32).toString('base64url');
   const ts = Date.now();
   const label = deviceLabel(req?.get('user-agent'));
-  db.prepare('INSERT INTO sessions (id, user_id, created_at, expires_at, last_seen_at, label_enc) VALUES (?, ?, ?, ?, ?, ?)').run(
+  const ttl = level === 'full' ? config.sessionTtlMs : PENDING_TTL_MS;
+  db.prepare('INSERT INTO sessions (id, user_id, created_at, expires_at, last_seen_at, label_enc, auth_level, mfa_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
     sha256(token),
     userId,
     ts,
-    ts + config.sessionTtlMs,
+    ts + ttl,
     ts,
     encryptInstance(label),
+    level,
+    level === 'full' ? ts : null,
   );
-  res.cookie(config.sessionCookie, token, {
+  res.cookie(sessionCookieName(), token, {
     httpOnly: true,
     sameSite: 'lax',
     secure: config.secureTransport,
-    maxAge: config.sessionTtlMs,
+    maxAge: ttl,
     path: '/',
   });
+  return sha256(token);
+}
+
+/**
+ * The second factor passed: issue a NEW session rather than promoting the old row.
+ *
+ * Rotating the token is what stops a session fixed before the password from surviving into a signed-in one. The
+ * half-finished row and anything attached to it goes with it.
+ */
+export function promoteSession(req: Request, res: Response, userId: string): void {
+  const old = sessionToken(req);
+  const oldId = old ? sha256(old) : null;
+  createSession(res, userId, req, 'full');
+  if (oldId) {
+    db.prepare('DELETE FROM mfa_challenges WHERE session_id = ?').run(oldId);
+    db.prepare('DELETE FROM sessions WHERE id = ?').run(oldId);
+  }
 }
 
 export function destroySession(req: Request, res: Response) {
-  const token = req.cookies?.[config.sessionCookie];
+  const token = sessionToken(req);
   if (token) revokeSession(sha256(token));
+  res.clearCookie(sessionCookieName(), { path: '/' });
   res.clearCookie(config.sessionCookie, { path: '/' });
 }
 
@@ -108,13 +154,19 @@ export function revokeOtherSessions(userId: string, keepId: string | null): numb
   return ids.length;
 }
 
-/** Attaches req.user when a valid session cookie is present. Never rejects. */
+/**
+ * Attaches req.user when a valid, FULLY authenticated session cookie is present. Never rejects.
+ *
+ * This is the single choke point for the second factor. A session that has passed the password but not its
+ * second factor gets `req.pending` and no `req.user` at all, so every guard and every route behaves exactly as
+ * it would for a stranger — without any of them knowing that 2FA exists.
+ */
 export function loadSession(req: Request, _res: Response, next: NextFunction) {
-  const token = req.cookies?.[config.sessionCookie];
+  const token = sessionToken(req);
   if (!token) return next();
   const id = sha256(token);
-  const row = db.prepare<[string], { user_id: string; expires_at: number; last_seen_at: number }>(
-    'SELECT user_id, expires_at, last_seen_at FROM sessions WHERE id = ?',
+  const row = db.prepare<[string], { user_id: string; expires_at: number; last_seen_at: number; auth_level: AuthLevel }>(
+    'SELECT user_id, expires_at, last_seen_at, auth_level FROM sessions WHERE id = ?',
   ).get(id);
   if (!row) return next();
   const ts = Date.now();
@@ -124,11 +176,28 @@ export function loadSession(req: Request, _res: Response, next: NextFunction) {
   }
   const user = getUser(row.user_id);
   if (!user || user.disabled) return next();
+  if (row.auth_level !== 'full') {
+    // Not signed in. Deliberately no req.user, and no expiry slide — an abandoned half-login should die.
+    req.pending = { sessionId: id, user, level: row.auth_level };
+    return next();
+  }
   if (ts - row.last_seen_at > 60_000) {
     db.prepare('UPDATE sessions SET last_seen_at = ?, expires_at = ? WHERE id = ?').run(ts, ts + config.sessionTtlMs, id);
   }
   req.user = user;
   next();
+}
+
+/** The half-finished login, for the 2FA endpoints only. */
+export function requirePending(req: Request): { sessionId: string; user: User; level: 'pending' | 'enrolling' } {
+  if (!req.pending) throw new HttpError(401, 'Start signing in again');
+  return req.pending;
+}
+
+/** The session id of the current request, whichever stage it is at. */
+export function currentSessionIdFor(req: Request): string | null {
+  const token = sessionToken(req);
+  return token ? sha256(token) : null;
 }
 
 export function requireAuth(req: Request, _res: Response, next: NextFunction) {

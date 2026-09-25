@@ -10,6 +10,7 @@ import { qk } from '@/lib/queryKeys';
 import { cn, formatFullDate, timeAgo } from '@/lib/utils';
 import type { SectionProps } from '../SettingsWindow';
 import { AutosaveInput, PasswordInput, SectionPage, SettingRow, SettingsCard, SettingsGroup } from '../components/kit';
+import { TwoFactorSettings } from '../components/TwoFactorSettings';
 import { trackSave } from '../components/saveStatus';
 
 export function passwordStrength(pw: string): { score: 0 | 1 | 2 | 3 | 4; label: string; problem: string | null } {
@@ -96,6 +97,8 @@ export function ProfileSection(_: SectionProps) {
       </SettingsGroup>
 
       <ChangePasswordCard email={user.email} />
+
+      <TwoFactorSettings />
     </SectionPage>
   );
 }

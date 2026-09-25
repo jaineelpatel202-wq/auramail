@@ -224,8 +224,22 @@ final class APIClient: @unchecked Sendable {
 
     func authState() async throws -> AuthState { try await get("/auth/state") }
     func login(email: String, password: String) async throws -> User {
-        let r: UserEnvelope = try await send("POST", "/auth/login", ["email": email, "password": password])
-        return r.user
+        struct LoginResult: Decodable {
+            struct Mfa: Decodable { let required: Bool; let enrol: Bool?; let methods: [String]? }
+            let user: User?
+            let mfa: Mfa?
+        }
+        let r: LoginResult = try await send("POST", "/auth/login", ["email": email, "password": password])
+        if let user = r.user { return user }
+        // The server is asking for a second factor. The Mac app has no screen for that yet, so say so plainly
+        // rather than failing to decode a user and reporting a server error.
+        if r.mfa?.required == true {
+            throw APIError(
+                status: 401,
+                message: "This account needs a second sign-in step. Sign in from AuraMail in your browser — the Mac app will support it shortly.",
+            )
+        }
+        throw APIError(status: 500, message: "The server did not return a user")
     }
     func logout() async {
         _ = try? await raw("POST", url("/auth/logout"), body: Data("{}".utf8))

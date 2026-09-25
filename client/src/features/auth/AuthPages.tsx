@@ -8,6 +8,8 @@ import { errorMessage, post } from '@/lib/api';
 import { qk } from '@/lib/queryKeys';
 import { useSettingsModal } from '@/lib/stores';
 import { AuthLayout } from './AuthLayout';
+import { TwoFactorChallenge, type MfaChallenge } from './TwoFactor';
+import { TwoFactorEnrolment } from './TwoFactorEnrolment';
 
 export function LoginPage() {
   const qc = useQueryClient();
@@ -16,14 +18,21 @@ export function LoginPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [challenge, setChallenge] = useState<MfaChallenge | null>(null);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
     setLoading(true);
     try {
-      const { user } = await post<{ user: User }>('/auth/login', { email, password });
-      qc.setQueryData<AuthState>(qk.auth, { setupRequired: false, user });
+      // The password alone may not be enough: the server answers with a challenge instead of a user.
+      const result = await post<{ user?: User; mfa?: MfaChallenge }>('/auth/login', { email, password });
+      if (result.mfa) {
+        setChallenge(result.mfa);
+        setPassword('');
+        return;
+      }
+      qc.setQueryData<AuthState>(qk.auth, { setupRequired: false, user: result.user! });
       navigate('/mail', { replace: true });
     } catch (err) {
       setError(errorMessage(err));
@@ -31,6 +40,17 @@ export function LoginPage() {
       setLoading(false);
     }
   };
+
+  if (challenge) {
+    return challenge.enrol ? (
+      <TwoFactorEnrolment onDone={(user) => {
+        qc.setQueryData<AuthState>(qk.auth, { setupRequired: false, user });
+        navigate('/mail', { replace: true });
+      }} />
+    ) : (
+      <TwoFactorChallenge challenge={challenge} onCancel={() => setChallenge(null)} />
+    );
+  }
 
   return (
     <AuthLayout title="Welcome back" subtitle="Sign in to your unified, encrypted inbox.">

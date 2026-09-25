@@ -427,6 +427,68 @@ const MIGRATIONS: string[] = [
   -- 1 once the walk has reached the start of the sync window (or the beginning of the mailbox).
   ALTER TABLE folders ADD COLUMN backfill_done INTEGER NOT NULL DEFAULT 0;
   `,
+  /* v8 — two-factor authentication: passkeys, authenticator codes and recovery codes */ `
+  -- A session is only a signed-in session once its second factor is done. 'pending' has a password and nothing
+  -- else; 'enrolling' is a first sign-in that must set a factor up before it can go anywhere.
+  ALTER TABLE sessions ADD COLUMN auth_level TEXT NOT NULL DEFAULT 'pending';
+  ALTER TABLE sessions ADD COLUMN mfa_at INTEGER;
+  -- Everyone signed in right now stays signed in: without this the migration is a mass logout.
+  UPDATE sessions SET auth_level = 'full';
+
+  CREATE TABLE user_mfa (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,                       -- 'passkey' | 'totp'
+    -- Passkeys are looked up by credential id before the user is known, so it is hashed with the instance key
+    -- rather than a user key. NULL for TOTP.
+    credential_hash TEXT,
+    data_enc TEXT NOT NULL,                   -- {label, publicKey, transports} or {secret}
+    -- Replay protection for TOTP lives in the clear so it can be compared and swapped in one statement.
+    last_step INTEGER,
+    created_at INTEGER NOT NULL,
+    last_used_at INTEGER
+  );
+  CREATE INDEX idx_user_mfa_user ON user_mfa(user_id, kind);
+  CREATE UNIQUE INDEX idx_user_mfa_credential ON user_mfa(credential_hash) WHERE credential_hash IS NOT NULL;
+
+  -- Single-use codes for the day the phone is lost. Hashed, never recoverable, shown once.
+  CREATE TABLE mfa_recovery_codes (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    code_hash TEXT NOT NULL,
+    used_at INTEGER,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX idx_mfa_recovery_user ON mfa_recovery_codes(user_id, used_at);
+
+  -- A WebAuthn challenge is valid once, for one session, for a short time.
+  CREATE TABLE mfa_challenges (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    purpose TEXT NOT NULL,                    -- 'register' | 'authenticate'
+    challenge TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+  );
+  CREATE INDEX idx_mfa_challenges_session ON mfa_challenges(session_id);
+
+  -- Set the first time a factor is confirmed and never cleared, so clearing someone's factors cannot quietly
+  -- turn 2FA off for them.
+  ALTER TABLE users ADD COLUMN mfa_enforced INTEGER NOT NULL DEFAULT 0;
+
+  -- Who did what to whom. Plaintext on purpose: an audit trail nobody can read is not an audit trail.
+  CREATE TABLE auth_audit (
+    id TEXT PRIMARY KEY,
+    user_id TEXT,
+    actor_id TEXT,
+    event TEXT NOT NULL,
+    detail TEXT,
+    ip TEXT,
+    at INTEGER NOT NULL
+  );
+  CREATE INDEX idx_auth_audit_user ON auth_audit(user_id, at DESC);
+  CREATE INDEX idx_auth_audit_at ON auth_audit(at DESC);
+  `,
 ];
 
 export function migrate() {

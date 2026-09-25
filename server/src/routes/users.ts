@@ -4,6 +4,7 @@ import { db } from '../db';
 import { HttpError, parse, route } from '../lib/http';
 import { createSession, requireAdmin, uid } from '../auth/sessions';
 import { checkNewPassword } from '../auth/passwords';
+import { auditAuth, authLog, clearFactors, recentMfaReset } from '../auth/mfa';
 import { createUser, deleteUser, getUserRow, listUsers, updateUser } from '../services/users';
 
 /** OWNER: Agent D (platform). Admin-only user management. */
@@ -76,10 +77,52 @@ usersRouter.patch(
     }
     if (body.password !== undefined) await assertStrong(body.password);
 
+    /*
+     * Setting someone else's password is an account takeover unless it is watched.
+     *
+     * Two calls — clear the second factor, then set a password — turned an administrator into that person, with
+     * no trace and no notice. The factor reset is now recorded and leaves a cooling-off period during which the
+     * password cannot also be changed, so the takeover cannot be completed in one sitting and the owner's own
+     * sign-in still asks for a factor they control.
+     */
+    if (body.password !== undefined && !self) {
+      const recent = recentMfaReset(id);
+      if (recent) throw new HttpError(409, `This user's sign-in methods were reset ${recent}. Setting their password is blocked until that has been reviewed.`);
+      auditAuth('admin.password-set', { userId: id, actorId: uid(req), ip: req.ip ?? null });
+    }
+
     const user = await updateUser(id, body);
     // updateUser revokes sessions on password change — keep the acting admin signed in when editing themselves.
     if (self && body.password) createSession(res, id, req);
+    if (body.disabled !== undefined) auditAuth(body.disabled ? 'admin.disabled' : 'admin.enabled', { userId: id, actorId: uid(req), ip: req.ip ?? null });
     res.json(user);
+  }),
+);
+
+/**
+ * Clear someone's second factors, for the person who has lost their phone and their recovery codes.
+ *
+ * It deliberately does NOT switch the requirement off: their next sign-in has to enrol a new factor. And it is
+ * written to the audit trail, which blocks an administrator from also setting their password for a while — the
+ * two together are a takeover, either one alone is a rescue.
+ */
+usersRouter.post(
+  '/:id/mfa/reset',
+  route((req, res) => {
+    const id = String(req.params.id);
+    const row = getUserRow(id);
+    if (!row) throw new HttpError(404, 'User not found');
+    const cleared = clearFactors(id);
+    auditAuth('admin.mfa-reset', { userId: id, actorId: uid(req), ip: req.ip ?? null, detail: `${cleared} removed` });
+    res.json({ ok: true, cleared, note: 'They will be asked to set up a new sign-in method next time they sign in.' });
+  }),
+);
+
+/** The sign-in events for one user, most recent first — who signed in, from where, and what an admin changed. */
+usersRouter.get(
+  '/:id/auth-log',
+  route((req, res) => {
+    res.json(authLog(String(req.params.id)));
   }),
 );
 
