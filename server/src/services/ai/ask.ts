@@ -285,11 +285,12 @@ function retrieve(userId: string, state: AskState, accountId: string | null, fol
   if (state.hasAttachment) parsed.hasAttachment = true;
   parsed.empty = false;
   const rows = executeSearch(userId, parsed, { scope: accountId ? 'account' : 'all', accountId: accountId ?? undefined, restrictTo: candidates });
-  // Without any constraint, don't scan the whole mailbox: most recent 200 are plenty
-  const limited = candidates ? rows : rows.slice(0, 200);
-  // Plaintext columns only (no decryption) — counts over thousands of matches stay cheap
+  // Plaintext columns only (no decryption) — counts over thousands of matches stay cheap, which is exactly why
+  // this runs over EVERY match. It used to run over the first 200, and the count was reported from that: a
+  // mailbox with 250 matching emails was told "I found 200 emails", a wrong number stated as a fact. Capping
+  // belongs on the expensive work further down, not on arithmetic.
   const light = new Map<string, { thread_id: string; is_outgoing: number; is_spam: number; is_draft: number }>();
-  const ids = limited.map((r) => r.id);
+  const ids = rows.map((r) => r.id);
   for (let i = 0; i < ids.length; i += 900) {
     const chunk = ids.slice(i, i + 900);
     const found = db
@@ -298,7 +299,7 @@ function retrieve(userId: string, state: AskState, accountId: string | null, fol
     for (const f of found) light.set(f.id, f);
   }
   let all: Hit[] = [];
-  for (const r of limited) {
+  for (const r of rows) {
     const l = light.get(r.id);
     if (!l || l.is_spam || l.is_draft) continue;
     all.push({ id: r.id, date: r.date, threadId: l.thread_id, isOutgoing: !!l.is_outgoing });

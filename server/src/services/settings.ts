@@ -3,6 +3,7 @@ import { db } from '../db';
 import { decryptJson, encryptJson } from '../crypto/cipher';
 import { HttpError } from '../lib/http';
 import { publish } from '../realtime/hub';
+import { isValidTimeZone } from './calendar/ics';
 
 export const DEFAULT_SETTINGS: UserSettings = {
   appearance: {
@@ -70,6 +71,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
     initialDays: 90,
     pollMinutes: 5,
   },
+  // Left unset until a browser tells us; readTimeZone() falls back to the server's own zone meanwhile.
 };
 
 const cache = new Map<string, UserSettings>();
@@ -152,6 +154,9 @@ export function updateSettings(userId: string, patch: DeepPartial<UserSettings>)
   next.sidebar.favorites = sanitizeFavorites(next.sidebar.favorites);
   next.sync.initialDays = Math.max(1, Math.min(3650, Math.round(next.sync.initialDays)));
   next.sync.pollMinutes = Math.max(1, Math.min(120, Math.round(next.sync.pollMinutes)));
+  // An unrecognised zone name would make every time in the app wrong in a way nobody could explain, so a bad
+  // one is dropped rather than stored.
+  if (next.timeZone !== undefined && (typeof next.timeZone !== 'string' || !isValidTimeZone(next.timeZone))) delete next.timeZone;
   if (!(['local', 'gemma', 'ollama', 'openai_compatible'] as string[]).includes(next.ai.provider)) next.ai.provider = 'local';
   if (!(['gemma3-1b', 'gemma4-e2b'] as string[]).includes(next.ai.gemmaModel)) next.ai.gemmaModel = 'gemma3-1b';
   db.prepare(
@@ -165,4 +170,17 @@ export function updateSettings(userId: string, patch: DeepPartial<UserSettings>)
 
 export function forgetSettings(userId: string) {
   cache.delete(userId);
+}
+
+/**
+ * The zone to read a time written in an email as.
+ *
+ * A browser sets `timeZone` on first load. Until then the server's own zone is the best guess available — which
+ * is right when someone runs AuraMail on their own machine, and wrong by whatever the offset is when they run
+ * it on a host in another country. That is why the browser overwrites it.
+ */
+export function readTimeZone(userId: string): string {
+  const tz = getSettings(userId).timeZone;
+  if (tz && isValidTimeZone(tz)) return tz;
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 }

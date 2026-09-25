@@ -85,7 +85,7 @@ function unescapeText(value: string): string {
  * Wall-clock time in an IANA zone → epoch ms, using Intl rather than a timezone library: format a first guess in that
  * zone, measure how far off it is, and correct. Two passes settle the DST boundary cases.
  */
-function zonedToUtc(y: number, mo: number, d: number, h: number, mi: number, s: number, tz: string): number {
+export function zonedToUtc(y: number, mo: number, d: number, h: number, mi: number, s: number, tz: string): number {
   let guess = Date.UTC(y, mo - 1, d, h, mi, s);
   for (let i = 0; i < 2; i++) {
     const parts = new Intl.DateTimeFormat('en-GB', {
@@ -107,7 +107,7 @@ function zonedToUtc(y: number, mo: number, d: number, h: number, mi: number, s: 
   return guess;
 }
 
-function isValidTimeZone(tz: string): boolean {
+export function isValidTimeZone(tz: string): boolean {
   try {
     new Intl.DateTimeFormat('en-GB', { timeZone: tz });
     return true;

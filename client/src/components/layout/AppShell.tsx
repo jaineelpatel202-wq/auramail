@@ -8,16 +8,32 @@ import { ComposerHost } from '@/features/compose/ComposerHost';
 import { AdminSettingsModal } from '@/features/settings/AdminSettingsModal';
 import { NotificationsBridge } from '@/features/notifications/NotificationsBridge';
 import { connectRealtime } from '@/lib/realtime';
-import { useSettings } from '@/lib/hooks';
+import { useSettings, useUpdateSettings } from '@/lib/hooks';
 import { applyAppearance } from '@/lib/theme';
 
 export function AppShell() {
   const location = useLocation();
   const { data: settings } = useSettings();
+  const updateSettings = useUpdateSettings();
 
   useEffect(() => {
     connectRealtime();
   }, []);
+
+  /*
+   * Tell the server which time zone to read the times in your mail as.
+   *
+   * A time written in an email — "Friday at 11:00" — is a wall-clock time in your day, not an instant. The
+   * server has to turn it into one to put it in your calendar, and without this it uses its own zone: on a host
+   * keeping UTC, an 11:00 appointment appeared at 12:00 for a reader in British Summer Time. New-mail
+   * notifications do that work when no browser is open, so it is stored rather than sent with each request.
+   */
+  useEffect(() => {
+    if (!settings) return;
+    const browser = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (browser && settings.timeZone !== browser) updateSettings.mutate({ timeZone: browser });
+    // Only when the stored zone differs: travelling with the laptop should update it, a re-render should not.
+  }, [settings?.timeZone]);
 
   useEffect(() => {
     if (settings) applyAppearance(settings.appearance);

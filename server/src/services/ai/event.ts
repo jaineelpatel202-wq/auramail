@@ -8,6 +8,8 @@
  * before the suggestion is offered, whenever a model is available.
  */
 import * as chrono from 'chrono-node';
+import { isValidTimeZone, zonedToUtc } from '../calendar/ics';
+import { readTimeZone } from '../settings';
 import type { CalendarEventDraft } from '@shared/types';
 import { getMessageRow, decodeMeta, normalizeSubject, type StoredBody } from '../store';
 import { tryDecryptJson } from '../../crypto/cipher';
@@ -63,6 +65,24 @@ export interface EventSource {
   messageId?: string;
   /** newsletters, no-reply senders, promotions — their dates are almost never the reader's appointments */
   automated?: boolean;
+  /**
+   * The reader's IANA zone. "11:00" in an email is a wall-clock time in somebody's day, not an instant: read in
+   * the wrong zone it lands an hour out for a reader in British Summer Time on a server keeping UTC, which is
+   * exactly how an 11:00 appointment turned up in the calendar at 12:00.
+   */
+  timeZone?: string;
+}
+
+/**
+ * Re-read a date chrono produced as wall-clock time in the READER's zone.
+ *
+ * chrono parses "11:00" against whatever zone the Node process happens to keep, so the same email gives a
+ * different instant on a laptop in London and a host in Frankfurt. The digits it read are right; only the zone
+ * they were read in is wrong. So take the components back out and rebuild the instant in the reader's zone.
+ */
+function inReaderZone(d: Date, tz: string | undefined): Date {
+  if (!tz || !isValidTimeZone(tz)) return d;
+  return new Date(zonedToUtc(d.getFullYear(), d.getMonth() + 1, d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds(), tz));
 }
 
 /** Phrases that mean somebody is actually being scheduled, rather than a date merely being mentioned. */
@@ -120,7 +140,7 @@ export function detectEvent(src: EventSource, now = Date.now()): CalendarEventDr
   // Something already over is a record, not a plan
   if (best.r.start.date().getTime() < now - 24 * 3_600_000) return null;
 
-  const start = best.r.start.date();
+  const start = inReaderZone(best.r.start.date(), src.timeZone);
   const location = findLocation(best.sentence) ?? findLocation(body);
   let title = subjectClean || capText(best.sentence, 60);
   if (!hasTime && !best.fromSubject) {
@@ -133,13 +153,16 @@ export function detectEvent(src: EventSource, now = Date.now()): CalendarEventDr
   const description = [src.fromName ? `From ${src.fromName}` : '', topSentences(splitSentences(stripGreetingAndSignoff(body)), 2).join(' ')].filter(Boolean).join(' — ');
 
   if (!hasTime) {
-    const day = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+    // The calendar day comes from what chrono read, not from the shifted instant: "Friday the 2nd" is the 2nd
+    // wherever you are, and re-reading a midday default in a zone thirteen hours away would move it to the 1st.
+    const raw = best.r.start.date();
+    const day = new Date(raw.getFullYear(), raw.getMonth(), raw.getDate());
     const next = new Date(day.getTime());
     next.setDate(next.getDate() + 1);
     const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     return { title, start: ymd(day), end: ymd(next), allDay: true, location, description: capText(description, 500), sourceMessageId: src.messageId };
   }
-  let end = best.r.end?.date();
+  let end = best.r.end ? inReaderZone(best.r.end.date(), src.timeZone) : undefined;
   if (!end || end.getTime() <= start.getTime()) {
     const mins = durationMinutes(best.sentence) ?? durationMinutes(body) ?? 60;
     end = new Date(start.getTime() + Math.max(5, Math.min(mins, 24 * 60)) * 60_000);
@@ -159,7 +182,7 @@ export async function extractCalendarEventImpl(userId: string, messageId: string
   const body = tryDecryptJson<StoredBody | null>(userId, row.body_enc, null);
   const text = body ? bodyText(body) : meta.snippet;
   const automated = isNoReplyAddress(meta.from.address) || !!meta.headers['list-unsubscribe'] || !!meta.headers['list-id'] || row.category === 'promotions';
-  const event = detectEvent({ subject: meta.subject, text, date: row.date, fromName: meta.from.name || meta.from.address, messageId, automated });
+  const event = detectEvent({ subject: meta.subject, text, date: row.date, fromName: meta.from.name || meta.from.address, messageId, automated, timeZone: readTimeZone(userId) });
   const confirmed = event && (await confirmWithAI(userId, meta.subject, text, event)) ? event : null;
   if (body) {
     if (memo.size > 2000) memo.delete(memo.keys().next().value as string);
