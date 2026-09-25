@@ -1,17 +1,17 @@
 import { useEffect, useId, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { AnimatePresence, motion } from 'motion/react';
-import { Check, Copy, Pencil, RefreshCw, ShieldCheck, Trash2, UserPlus, Users as UsersIcon } from 'lucide-react';
+import { Check, Copy, RefreshCw, ShieldAlert, ShieldCheck, UserPlus } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Role, User, UserInput, UserPatch } from '@shared/types';
-import { Avatar, Badge, Button, EmptyState, Field, IconButton, Input, Modal, SegmentedControl, Switch, useConfirm } from '@/components/ui';
-import { del, errorMessage, patch, post } from '@/lib/api';
+import { Avatar, Badge, Button, EmptyState, Field, IconButton, Input, Modal, SegmentedControl, Switch } from '@/components/ui';
+import { errorMessage, patch, post } from '@/lib/api';
+import { AdminUsers } from '../components/AdminUsers';
 import { useCurrentUser } from '@/lib/hooks';
 import { qk } from '@/lib/queryKeys';
-import { cn, isValidEmail, timeAgo } from '@/lib/utils';
+import { cn, isValidEmail } from '@/lib/utils';
 import type { SectionProps } from '../SettingsWindow';
-import { useUsers } from '../data';
-import { Callout, copyText, LoadError, PasswordInput, ROW_SEPARATOR, RowsSkeleton, SectionPage, SettingsCard, spring } from '../components/kit';
+import { Callout, copyText, PasswordInput, SectionPage, SettingsCard, spring } from '../components/kit';
 import { passwordStrength, StrengthMeter } from './ProfileSection';
 
 export function generatePassword(length = 14) {
@@ -39,7 +39,6 @@ export function generatePassword(length = 14) {
 export function UsersSection(_: SectionProps) {
   const me = useCurrentUser();
   const isAdmin = me?.role === 'admin';
-  const users = useUsers(isAdmin);
   const [createOpen, setCreateOpen] = useState(false);
   const [editing, setEditing] = useState<User | null>(null);
 
@@ -53,8 +52,6 @@ export function UsersSection(_: SectionProps) {
     );
   }
 
-  const list = [...(users.data ?? [])].sort((a, b) => (a.id === me?.id ? -1 : b.id === me?.id ? 1 : a.name.localeCompare(b.name)));
-
   return (
     <SectionPage
       id="users"
@@ -65,99 +62,21 @@ export function UsersSection(_: SectionProps) {
       }
     >
       <Callout icon={<ShieldCheck />} tone="success" title="Every user is fully separate">
-        Each person gets their own linked accounts, mail, contacts, filters, AI data and settings — encrypted with a key unique to them. Administrators can’t read other users’ mail.
+        Each person gets their own linked accounts, mail, contacts, filters, AI data and settings, encrypted with a key unique to them. Nothing here shows you anyone’s mail — only how much of it there is.
+      </Callout>
+      <Callout icon={<ShieldAlert />} tone="warning" title="An administrator can still reach a mailbox">
+        This server holds every user’s encryption key, so anyone who can set a password and sign in as someone can
+        read their mail. Suspending an account does not change that; only deleting it does. Making that
+        impossible means tying the key to the user’s own password, which is a deliberate change with a cost —
+        mail would stop arriving while they are signed out.
       </Callout>
 
-      {users.isLoading ? (
-        <RowsSkeleton rows={3} />
-      ) : users.error ? (
-        <LoadError error={users.error} onRetry={() => users.refetch()} what="users" />
-      ) : list.length === 0 ? (
-        <SettingsCard>
-          <EmptyState icon={<UsersIcon />} title="No users" className="py-12" />
-        </SettingsCard>
-      ) : (
-        <SettingsCard>
-          <div className="hidden grid-cols-[minmax(0,1fr)_110px_100px_130px_76px] gap-4 px-4 pt-3 pb-2 text-[0.6875rem] font-semibold tracking-[0.02em] text-fg-3 md:grid" aria-hidden>
-            <span>User</span>
-            <span>Role</span>
-            <span>Status</span>
-            <span>Last sign-in</span>
-            <span />
-          </div>
-          <ul aria-label="Users">
-            <AnimatePresence initial={false}>
-              {list.map((u) => (
-                <UserRow key={u.id} user={u} isMe={u.id === me?.id} onEdit={() => setEditing(u)} />
-              ))}
-            </AnimatePresence>
-          </ul>
-        </SettingsCard>
-      )}
+      {/* The panel below is the whole list: search, what each person holds, and every action including delete. */}
+      <AdminUsers onEdit={(u) => setEditing(u as unknown as User)} />
 
       <CreateUserModal open={createOpen} onClose={() => setCreateOpen(false)} />
       <EditUserModal user={editing} isMe={editing?.id === me?.id} onClose={() => setEditing(null)} />
     </SectionPage>
-  );
-}
-
-function UserRow({ user, isMe, onEdit }: { user: User; isMe: boolean; onEdit: () => void }) {
-  const qc = useQueryClient();
-  const confirm = useConfirm();
-  const remove = async () => {
-    const ok = await confirm({
-      title: `Delete ${user.name}?`,
-      description: `This permanently deletes ${user.email}’s sign-in and all of their data on this server — linked accounts, downloaded mail, contacts and settings. Mail on their providers isn’t touched.`,
-      confirmLabel: 'Delete user',
-      danger: true,
-    });
-    if (!ok) return;
-    try {
-      await del(`/users/${user.id}`);
-      qc.setQueryData<User[]>(qk.users, (prev) => prev?.filter((u) => u.id !== user.id));
-      toast.success('User deleted', { description: user.email });
-    } catch (err) {
-      toast.error('Couldn’t delete the user', { description: errorMessage(err) });
-    }
-  };
-
-  return (
-    <motion.li layout="position" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, height: 0 }} transition={spring} className={ROW_SEPARATOR}>
-      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 px-4 py-3 md:grid-cols-[minmax(0,1fr)_110px_100px_130px_76px]">
-        <div className="flex min-w-0 items-center gap-3">
-          <Avatar name={user.name} email={user.email} size={36} />
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="truncate text-sm font-semibold text-fg">{user.name}</span>
-              {isMe && <Badge tone="accent">You</Badge>}
-            </div>
-            <div className="truncate text-[0.8125rem] text-fg-2">{user.email}</div>
-          </div>
-        </div>
-        <div className="hidden md:block">
-          <Badge tone={user.role === 'admin' ? 'accent' : 'neutral'}>{user.role === 'admin' ? 'Admin' : 'User'}</Badge>
-        </div>
-        <div className="hidden md:block">
-          <span className={cn('inline-flex items-center gap-1.5 text-[0.8125rem] font-medium', user.disabled ? 'text-danger' : 'text-fg-2')}>
-            <span className={cn('size-2 rounded-full', user.disabled ? 'bg-danger' : 'bg-success')} />
-            {user.disabled ? 'Disabled' : 'Active'}
-          </span>
-        </div>
-        <div className="hidden text-[0.8125rem] text-fg-2 md:block">{user.lastLoginAt ? timeAgo(user.lastLoginAt) : <span className="text-fg-3">Never</span>}</div>
-        <div className="flex items-center justify-end gap-0.5">
-          <IconButton label={`Edit ${user.name}`} size="sm" onClick={onEdit}>
-            <Pencil />
-          </IconButton>
-          <IconButton label={isMe ? 'You can’t delete yourself' : `Delete ${user.name}`} size="sm" onClick={remove} disabled={isMe} className="hover:text-danger!">
-            <Trash2 />
-          </IconButton>
-        </div>
-        <div className="col-span-2 flex flex-wrap items-center gap-2 text-xs text-fg-3 md:hidden">
-          <Badge tone={user.role === 'admin' ? 'accent' : 'neutral'}>{user.role === 'admin' ? 'Admin' : 'User'}</Badge>
-          <span>{user.disabled ? 'Disabled' : 'Active'}</span>·<span>{user.lastLoginAt ? `Signed in ${timeAgo(user.lastLoginAt)}` : 'Never signed in'}</span>
-        </div>
-      </div>
-    </motion.li>
   );
 }
 
@@ -207,6 +126,8 @@ function CreateUserModal({ open, onClose }: { open: boolean; onClose: () => void
       const user = await post<User>('/users', { ...form, name: form.name.trim(), email: form.email.trim() });
       qc.setQueryData<User[]>(qk.users, (prev) => (prev ? [...prev, user] : [user]));
       qc.invalidateQueries({ queryKey: qk.users });
+      // The admin panel is keyed separately, so it needs telling too or the new person doesn't appear.
+      qc.invalidateQueries({ queryKey: qk.adminUsers });
       setCreated({ user, password: form.password });
     } catch (err) {
       setError(errorMessage(err));
@@ -344,6 +265,7 @@ function EditUserModal({ user, isMe, onClose }: { user: User | null; isMe: boole
     try {
       const next = await patch<User>(`/users/${user.id}`, body);
       qc.setQueryData<User[]>(qk.users, (prev) => prev?.map((u) => (u.id === next.id ? next : u)));
+      qc.invalidateQueries({ queryKey: qk.adminUsers });
       if (isMe) qc.invalidateQueries({ queryKey: qk.auth });
       toast.success('User updated', { description: body.password ? 'The new password is active immediately.' : next.email });
       onClose();

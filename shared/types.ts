@@ -22,6 +22,18 @@ export interface User {
   lastLoginAt: Millis | null;
 }
 
+/** A user as the admin panel sees them: the account, what it holds, and how well protected it is. */
+export interface AdminUser extends User {
+  /** Why the account was suspended, and by whom. */
+  suspension?: { at: Millis; by: ID | null; reason: string | null };
+  /** Second factors enrolled, and whether one is required. */
+  mfa: { factors: number; required: boolean; recoveryCodes: number };
+  /** What this user holds. Counts only — no subject, address or body is ever read for this. */
+  usage: { accounts: number; messages: number; storageBytes: number };
+  /** Devices currently signed in. */
+  sessions: number;
+}
+
 export interface AuthState {
   setupRequired: boolean;
   user: User | null;

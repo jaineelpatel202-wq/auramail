@@ -29,6 +29,8 @@ export const qk = {
   aiSuggestions: (id: string) => ['ai', 'suggestions', id] as const,
   aiEvent: (messageId: string) => ['ai', 'event', messageId] as const,
   twoFactor: ['auth', '2fa'] as const,
+  adminUsers: ['admin', 'users'] as const,
+  adminAuthLog: (id: string) => ['admin', 'auth-log', id] as const,
   aiCommands: ['ai', 'commands'] as const,
   aiStyle: ['ai', 'style'] as const,
   askConversations: ['ask', 'conversations'] as const,

@@ -5,6 +5,7 @@ import { HttpError, parse, route } from '../lib/http';
 import { createSession, requireAdmin, uid } from '../auth/sessions';
 import { checkNewPassword } from '../auth/passwords';
 import { auditAuth, authLog, clearFactors, recentMfaReset } from '../auth/mfa';
+import { clearSuspension, instanceSummary, listAdminUsers, recordSuspension, signOutEverywhere } from '../services/admin';
 import { createUser, deleteUser, getUserRow, listUsers, updateUser } from '../services/users';
 
 /** OWNER: Agent D (platform). Admin-only user management. */
@@ -25,6 +26,26 @@ function otherActiveAdmins(excludeId: string): number {
     db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND disabled = 0 AND id != ?").get(excludeId) as { n: number }
   ).n;
 }
+
+/** Everyone on the instance, with what they hold and how protected they are. Never any mail content. */
+usersRouter.get(
+  '/admin',
+  route((_req, res) => {
+    res.json({ users: listAdminUsers(), summary: instanceSummary() });
+  }),
+);
+
+/** End every session a user has, without touching their password. */
+usersRouter.post(
+  '/:id/sign-out',
+  route((req, res) => {
+    const id = String(req.params.id);
+    if (!getUserRow(id)) throw new HttpError(404, 'User not found');
+    const ended = signOutEverywhere(id);
+    auditAuth('admin.signed-out', { userId: id, actorId: uid(req), ip: req.ip ?? null, detail: `${ended} session(s)` });
+    res.json({ ok: true, ended });
+  }),
+);
 
 usersRouter.get(
   '/',
@@ -62,6 +83,8 @@ usersRouter.patch(
         password: z.string().max(200).optional(),
         role: roleSchema.optional(),
         disabled: z.boolean().optional(),
+        /** Why the account is being suspended — recorded so the decision has an author and a reason. */
+        reason: z.string().trim().max(500).optional(),
       }),
       req.body ?? {},
     );
@@ -94,7 +117,11 @@ usersRouter.patch(
     const user = await updateUser(id, body);
     // updateUser revokes sessions on password change — keep the acting admin signed in when editing themselves.
     if (self && body.password) createSession(res, id, req);
-    if (body.disabled !== undefined) auditAuth(body.disabled ? 'admin.disabled' : 'admin.enabled', { userId: id, actorId: uid(req), ip: req.ip ?? null });
+    if (body.disabled !== undefined) {
+      if (body.disabled) recordSuspension(id, uid(req), body.reason ?? null);
+      else clearSuspension(id);
+      auditAuth(body.disabled ? 'admin.disabled' : 'admin.enabled', { userId: id, actorId: uid(req), ip: req.ip ?? null, ...(body.reason ? { detail: body.reason } : {}) });
+    }
     res.json(user);
   }),
 );

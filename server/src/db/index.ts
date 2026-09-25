@@ -489,6 +489,11 @@ const MIGRATIONS: string[] = [
   CREATE INDEX idx_auth_audit_user ON auth_audit(user_id, at DESC);
   CREATE INDEX idx_auth_audit_at ON auth_audit(at DESC);
   `,
+  /* v9 — suspending an account is a decision, so it records who made it, when and why */ `
+  ALTER TABLE users ADD COLUMN disabled_at INTEGER;
+  ALTER TABLE users ADD COLUMN disabled_by TEXT;
+  ALTER TABLE users ADD COLUMN disabled_reason TEXT;
+  `,
 ];
 
 export function migrate() {
