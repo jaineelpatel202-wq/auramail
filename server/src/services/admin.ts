@@ -8,6 +8,8 @@
  */
 import type { AdminUser } from '@shared/types';
 import { db } from '../db';
+import { closeUserStreams } from '../realtime/hub';
+import { removeAllSubscriptions } from './notifications/push';
 import { listUsers } from './users';
 
 interface Counts {
@@ -81,6 +83,12 @@ export function clearSuspension(userId: string) {
 /**
  * End every session a user has, everywhere, without changing their password.
  *
+ * Deleting the session rows is not enough on its own. An open /api/events stream authenticates once, when it
+ * connects, and is then held in a map for as long as the socket lives — so a browser whose session has just
+ * been deleted carries on receiving every new message's sender, subject and snippet. The same is true of a
+ * push subscription, which is registered against the user and not against a session. An operator clicking this
+ * is usually responding to a device they no longer trust, so all three have to go together.
+ *
  * Everything goes — half-finished sign-ins and expired rows included — but the number returned is the count of
  * real devices, so the confirmation an operator reads matches the number the panel just showed them.
  */
@@ -90,6 +98,8 @@ export function signOutEverywhere(userId: string): number {
     .get(userId, Date.now())!.n;
   db.prepare('DELETE FROM push_devices WHERE session_id IN (SELECT id FROM sessions WHERE user_id = ?)').run(userId);
   db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+  removeAllSubscriptions(userId);
+  closeUserStreams(userId);
   return devices;
 }
 

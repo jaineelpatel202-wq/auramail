@@ -65,11 +65,13 @@ export function AdminUsers({ onEdit }: { onEdit?: (u: AdminUser) => void }) {
   const confirm = useConfirm();
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<'all' | 'admins' | 'suspended' | 'unprotected'>('all');
-  const [open, setOpen] = useState<AdminUser | null>(null);
+  // The id, not the row: holding the object would freeze the modal on the values it had when it was opened,
+  // so an action would report success while the panel behind it went on showing the old counts.
+  const [openId, setOpenId] = useState<string | null>(null);
   const [suspending, setSuspending] = useState<AdminUser | null>(null);
   const [reason, setReason] = useState('');
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: qk.adminUsers,
     queryFn: () => get<AdminPayload>('/users/admin'),
     staleTime: 15_000,
@@ -77,11 +79,16 @@ export function AdminUsers({ onEdit }: { onEdit?: (u: AdminUser) => void }) {
 
   const refresh = () => void qc.invalidateQueries({ queryKey: qk.adminUsers });
 
+  /** Every way out of the suspend dialog, so a reason typed for one person can never be applied to the next. */
+  const closeSuspend = () => {
+    setSuspending(null);
+    setReason('');
+  };
+
   const suspend = useMutation({
     mutationFn: (v: { id: string; disabled: boolean; reason?: string }) => patch(`/users/${v.id}`, { disabled: v.disabled, ...(v.reason ? { reason: v.reason } : {}) }),
     onSuccess: (_r, v) => {
-      setSuspending(null);
-      setReason('');
+      closeSuspend();
       refresh();
       toast.success(v.disabled ? 'Account suspended' : 'Account restored');
     },
@@ -92,6 +99,7 @@ export function AdminUsers({ onEdit }: { onEdit?: (u: AdminUser) => void }) {
     mutationFn: (v: { id: string; what: 'sign-out' | 'mfa-reset' }) => post<{ ended?: number; cleared?: number }>(`/users/${v.id}/${v.what === 'sign-out' ? 'sign-out' : 'mfa/reset'}`, {}),
     onSuccess: (r, v) => {
       refresh();
+      void qc.invalidateQueries({ queryKey: qk.adminAuthLog(v.id) });
       toast.success(
         v.what === 'sign-out' ? `Signed out of ${r.ended ?? 0} device${r.ended === 1 ? '' : 's'}` : 'Sign-in methods cleared — they must set up a new one',
         v.what === 'mfa-reset' ? { description: 'Their password cannot be changed by an administrator for 24 hours.' } : undefined,
@@ -103,7 +111,7 @@ export function AdminUsers({ onEdit }: { onEdit?: (u: AdminUser) => void }) {
   const remove = useMutation({
     mutationFn: (u: AdminUser) => del(`/users/${u.id}`),
     onSuccess: (_r, u) => {
-      setOpen(null);
+      setOpenId(null);
       refresh();
       // The plain user list feeds the rest of settings; it would otherwise still show the person.
       void qc.invalidateQueries({ queryKey: qk.users });
@@ -134,6 +142,20 @@ export function AdminUsers({ onEdit }: { onEdit?: (u: AdminUser) => void }) {
     });
   }, [data, query, filter]);
 
+  if (error) {
+    return (
+      <div className="flex flex-col items-start gap-3 rounded-[12px] border border-separator px-4 py-5">
+        <div>
+          <p className="text-[0.9375rem] font-semibold text-fg">Couldn’t load the user list</p>
+          <p className="text-[0.8125rem] text-fg-2">{errorMessage(error)}</p>
+        </div>
+        <Button size="sm" variant="secondary" onClick={() => void refetch()}>
+          Try again
+        </Button>
+      </div>
+    );
+  }
+
   if (isLoading || !data) {
     return (
       <div className="flex flex-col gap-2 px-4 py-4">
@@ -143,6 +165,9 @@ export function AdminUsers({ onEdit }: { onEdit?: (u: AdminUser) => void }) {
       </div>
     );
   }
+
+  // Read back from the freshly-fetched list, so every refetch reaches the open modal.
+  const open = data.users.find((u) => u.id === openId) ?? null;
 
   const s = data.summary;
 
@@ -184,7 +209,7 @@ export function AdminUsers({ onEdit }: { onEdit?: (u: AdminUser) => void }) {
           <li key={u.id}>
             <button
               type="button"
-              onClick={() => setOpen(u)}
+              onClick={() => setOpenId(u.id)}
               className="flex w-full items-center gap-3 rounded-[12px] border border-separator px-3.5 py-3 text-left transition-colors hover:bg-fill-hover"
             >
               <span className="min-w-0 flex-1">
@@ -218,9 +243,9 @@ export function AdminUsers({ onEdit }: { onEdit?: (u: AdminUser) => void }) {
 
       <UserDetail
         user={open}
-        onClose={() => setOpen(null)}
+        onClose={() => setOpenId(null)}
         onSuspend={(u) => {
-          setOpen(null);
+          setOpenId(null);
           if (u.disabled) suspend.mutate({ id: u.id, disabled: false });
           else setSuspending(u);
         }}
@@ -228,15 +253,12 @@ export function AdminUsers({ onEdit }: { onEdit?: (u: AdminUser) => void }) {
         onDelete={confirmDelete}
         isSelf={open?.id === me?.id}
         busy={act.isPending}
-        {...(onEdit ? { onEdit: (u: AdminUser) => { setOpen(null); onEdit(u); } } : {})}
+        {...(onEdit ? { onEdit: (u: AdminUser) => { setOpenId(null); onEdit(u); } } : {})}
       />
 
       <Modal
         open={!!suspending}
-        onClose={() => {
-          setSuspending(null);
-          setReason('');
-        }}
+        onClose={closeSuspend}
         title={`Suspend ${suspending?.name ?? ''}`}
         description="They can't sign in and their mail stops syncing. Nothing is deleted, and you can undo this at any time."
       >
@@ -245,7 +267,7 @@ export function AdminUsers({ onEdit }: { onEdit?: (u: AdminUser) => void }) {
             <Input id="suspend-reason" autoFocus value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. left the organisation" />
           </Field>
           <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => setSuspending(null)}>
+            <Button variant="ghost" onClick={closeSuspend}>
               Cancel
             </Button>
             <Button variant="danger" loading={suspend.isPending} onClick={() => suspending && suspend.mutate({ id: suspending.id, disabled: true, reason })}>

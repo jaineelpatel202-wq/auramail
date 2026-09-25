@@ -13,6 +13,7 @@ import {
 import * as OTPAuth from 'otpauth';
 import { markMfaEnforced, recoveryVerify, regenerateRecoveryCodes, totpBegin, totpConfirm } from '../src/auth/mfa';
 import { updateUser } from '../src/services/users';
+import { publish, sseHandler } from '../src/realtime/hub';
 import { addAccount, addMail, makeUser } from './fixtures';
 
 /** A valid code from the authenticator app, for the step happening now. */
@@ -197,4 +198,57 @@ test('the admin service never reads an encrypted column', () => {
   for (const stmt of sql) {
     assert.ok(!/_enc\b/.test(stmt), `admin.ts reads an encrypted column: ${stmt}`);
   }
+});
+
+/** Just enough of an Express req/res pair for the SSE hub to hold on to. */
+function openStream(userId: string) {
+  const written: string[] = [];
+  let onClose = () => {};
+  const res = {
+    set: () => {},
+    flushHeaders: () => {},
+    write: (chunk: string) => written.push(chunk),
+    end: () => {
+      onClose();
+    },
+  };
+  const req = { user: { id: userId }, on: (ev: string, fn: () => void) => { if (ev === 'close') onClose = fn; } };
+  sseHandler(req as never, res as never);
+  return { written, live: () => written.some((w) => w.includes('mail:new')) };
+}
+
+test('signing someone out cuts their live mail feed, not just their session row', async () => {
+  const { userId } = await makeUser('stream@example.com');
+  addSession(userId);
+  const stream = openStream(userId);
+
+  // Before: an open tab is fed every new message.
+  publish(userId, { type: 'mail:new', messages: [] } as never);
+  assert.ok(stream.live(), 'the stream should be receiving mail to begin with');
+
+  signOutEverywhere(userId);
+
+  // After: nothing more reaches it. An /api/events connection authenticates once, at connect time, so
+  // deleting the session row on its own would leave sender, subject and snippet flowing to a device the
+  // operator believes they have just cut off.
+  const before = stream.written.length;
+  publish(userId, { type: 'mail:new', messages: [] } as never);
+  assert.equal(stream.written.length, before, 'a signed-out device is still being sent mail');
+});
+
+test('signing someone out also drops their push subscriptions', async () => {
+  const { userId } = await makeUser('push@example.com');
+  addSession(userId);
+  db.prepare('INSERT INTO push_subscriptions (id, user_id, endpoint_hash, data_enc, created_at) VALUES (?, ?, ?, ?, ?)').run(
+    newId(),
+    userId,
+    newId(),
+    'x',
+    Date.now(),
+  );
+
+  signOutEverywhere(userId);
+  // A subscription is registered against the user, not the session, so the browser would otherwise keep
+  // popping notifications carrying the subject line of every new message.
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM push_subscriptions WHERE user_id = ?').get(userId).n, 0);
 });
