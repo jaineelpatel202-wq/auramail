@@ -6,6 +6,7 @@ import {
   authLog,
   auditAuth,
   clearFactors,
+  enrolmentPlan,
   hasFactor,
   listFactors,
   markMfaEnforced,
@@ -122,4 +123,51 @@ test('a user with no factors is not asked for one until they have set one up', a
   assert.equal(mfaRequired(userId), false);
   assert.equal(hasFactor(userId), false);
   assert.equal(recoveryCodesLeft(userId), 0);
+});
+
+/* ───────────── Enrolling after an administrator's rescue ───────────── */
+
+/**
+ * The rescue for a lost phone must not become a lockout.
+ *
+ * `mfa_enforced` is deliberately never cleared — that is the property that stops a rescue quietly downgrading
+ * an account to a password alone. The enrolment that follows therefore has to work for somebody who is already
+ * marked as requiring two-factor, which is exactly what the old "is this their first ever factor?" test got
+ * wrong: it answered no, did nothing, and never signed them in.
+ */
+test('the enrolment after a rescue signs the person in', async () => {
+  const { userId: id } = await makeUser();
+  const { secret } = totpBegin(id, 'rescued@example.com');
+  totpConfirm(id, secret, codeFor(secret), 'Old phone');
+  markMfaEnforced(id);
+  regenerateRecoveryCodes(id);
+
+  // An administrator clears everything: the lost-phone rescue.
+  clearFactors(id);
+  assert.ok(mfaRequired(id), 'the requirement must survive the rescue');
+  assert.equal(recoveryCodesLeft(id), 0, 'the rescue takes the old codes with it');
+
+  // She is at the sign-in screen, password accepted, enrolling a replacement.
+  const plan = enrolmentPlan(id, false);
+  assert.equal(plan.signIn, true, 'she must be signed in, or the rescue is a permanent lockout');
+  assert.equal(plan.issueCodes, true, 'she holds no recovery codes and must be given a fresh set');
+});
+
+test('enrolling a second factor from Settings neither signs you in again nor voids your codes', async () => {
+  const { userId: id } = await makeUser();
+  const { secret } = totpBegin(id, 'settings@example.com');
+  totpConfirm(id, secret, codeFor(secret), 'Phone');
+  markMfaEnforced(id);
+  const codes = regenerateRecoveryCodes(id);
+
+  const plan = enrolmentPlan(id, true);
+  assert.equal(plan.signIn, false, 'she already has a session');
+  assert.equal(plan.issueCodes, false, 'regenerating would silently void the codes she has written down');
+  assert.equal(recoveryCodesLeft(id), codes.length);
+});
+
+test('a first-ever enrolment signs you in and hands over codes', async () => {
+  const { userId: id } = await makeUser();
+  const plan = enrolmentPlan(id, false);
+  assert.deepEqual(plan, { issueCodes: true, signIn: true });
 });

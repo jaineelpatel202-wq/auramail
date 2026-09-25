@@ -19,6 +19,7 @@ import {
   regenerateRecoveryCodes,
   totpBegin,
   totpConfirm,
+  enrolmentPlan,
   recoveryCodesLeft,
   recoveryVerify,
   totpVerify,
@@ -239,20 +240,26 @@ authRouter.post(
 );
 
 /**
- * The first factor makes the requirement stick, hands over the recovery codes (once), and — when this was a
- * forced enrolment mid-login — finishes signing the person in.
+ * Enrolment finished: make the requirement stick, hand over recovery codes if they have none, and — when this
+ * was a forced enrolment mid-login — finish signing the person in.
+ *
+ * These are two separate questions and they used to be one flag. The old code asked "is this their first ever
+ * factor?", and did nothing at all if it was not. But `mfa_enforced` is deliberately never cleared — not even
+ * by an administrator's rescue — so after a rescue the answer was always "no". Someone who had lost their
+ * phone would be made to enrol at the next sign-in, set up a new authenticator, have it accepted and stored…
+ * and then not be signed in, because the session was never promoted. The next attempt did the same thing.
+ * The rescue for a lockout locked them out permanently.
  */
 function finishEnrolment(req: Request, res: Response, userId: string): { recoveryCodes?: string[]; user?: unknown } {
-  const firstEver = !mfaRequired(userId);
-  if (!firstEver) return {};
   markMfaEnforced(userId);
-  const recoveryCodes = regenerateRecoveryCodes(userId);
-  if (!req.user) {
+  const plan = enrolmentPlan(userId, !!req.user);
+  const codes = plan.issueCodes ? { recoveryCodes: regenerateRecoveryCodes(userId) } : {};
+  if (plan.signIn) {
     promoteSession(req, res, userId);
     touchLogin(userId);
-    return { recoveryCodes, user: getUser(userId)! };
+    return { ...codes, user: getUser(userId)! };
   }
-  return { recoveryCodes };
+  return codes;
 }
 
 authRouter.get(

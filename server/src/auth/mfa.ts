@@ -393,3 +393,23 @@ export function authLog(userId: string, limit = 100): AuthLogEntry[] {
     .all(userId, limit)
     .map((r) => ({ event: r.event, detail: r.detail, ip: r.ip, actorId: r.actor_id, at: r.at }));
 }
+
+/**
+ * What finishing an enrolment should do: hand over recovery codes, sign them in, or both.
+ *
+ * It lives here, apart from the route, because the bug it replaces was a silent lockout and silent lockouts
+ * need a test. The route used to ask a single question — "is this their first ever factor?" — and do nothing
+ * when the answer was no. Since `mfa_enforced` is never cleared, not even by an administrator's rescue, the
+ * answer after a rescue was always no, and the person enrolling a replacement phone was never signed in.
+ *
+ * @param signedIn whether the person already has a full session (enrolling from Settings), as opposed to
+ *   being held at the sign-in screen waiting for this factor.
+ */
+export function enrolmentPlan(userId: string, signedIn: boolean): { issueCodes: boolean; signIn: boolean } {
+  return {
+    // Only when they hold none. Regenerating on top of codes they already have would void those silently.
+    issueCodes: recoveryCodesLeft(userId) === 0,
+    // Any enrolment that happened mid-login finishes that login, first factor or fifth.
+    signIn: !signedIn,
+  };
+}
