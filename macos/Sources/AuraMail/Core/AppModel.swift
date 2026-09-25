@@ -496,6 +496,38 @@ final class AppModel {
         }
     }
 
+    /// Fold the counts an action returned into the sidebar, without asking the server again.
+    func applyFolderCounts(_ counts: [ActionResult.FolderCount]?) {
+        guard let counts, !counts.isEmpty else { return }
+        var byId: [String: ActionResult.FolderCount] = [:]
+        for c in counts { byId[c.id] = c }
+        folders = folders.map { f in
+            guard let c = byId[f.id], c.unreadCount != f.unreadCount || c.totalCount != f.totalCount else { return f }
+            var f = f
+            f.unreadCount = c.unreadCount
+            f.totalCount = c.totalCount
+            return f
+        }
+    }
+
+    /*
+     * A quiet catch-up, well behind the user.
+     *
+     * Almost always it changes nothing — the optimistic update and the server agree. It is here for what this
+     * app cannot work out alone: a thread action touching messages it never loaded, a rule firing on the
+     * server, another device acting at the same moment. Coalesced, so holding a key down over a dozen
+     * conversations costs one reload rather than a dozen.
+     */
+    private var reconcileTask: Task<Void, Never>?
+    func scheduleReconcile() {
+        reconcileTask?.cancel()
+        reconcileTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(1200))
+            guard !Task.isCancelled else { return }
+            self?.refresh()
+        }
+    }
+
     func refresh() {
         if mailbox == .outbox { loadOutbox(); return }
         if inDrafts { loadServerDrafts() }
@@ -554,14 +586,17 @@ final class AppModel {
         }
         Task {
             do {
-                try await api.act(ActionRequest(action: action, threadIds: ids, folderId: folderId, labelId: labelId, category: category))
+                let result = try await api.act(ActionRequest(action: action, threadIds: ids, folderId: folderId, labelId: labelId, category: category))
                 let n = ids.count > 1 ? "\(ids.count) conversations " : ""
                 let msg = ["archive": "archived", "trash": "moved to Trash", "delete": "deleted permanently", "spam": "marked as junk",
                            "not_spam": "moved to Inbox", "move": "moved", "label": "labelled", "unlabel": "label removed",
                            "categorize": "recategorized"][action]
                 if let msg { show(n.isEmpty ? msg.prefix(1).uppercased() + msg.dropFirst() : n + msg) }
                 if !removes.contains(action) { threadReload += 1 }
-                refresh()
+                // The badges come back with the result; reloading the whole list to learn them was a round trip
+                // spent on something the server had already told us.
+                applyFolderCounts(result?.folders)
+                scheduleReconcile()
             } catch {
                 threads = before
                 show(error.localizedDescription)

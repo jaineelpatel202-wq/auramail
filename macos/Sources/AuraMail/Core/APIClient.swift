@@ -267,7 +267,12 @@ final class APIClient: @unchecked Sendable {
     /// One message with its body, fetched from the mail server if it isn't stored yet.
     func message(_ id: String) async throws -> MessageDetail { try await get("/messages/\(enc(id))") }
     func search(_ q: [String: String?]) async throws -> SearchResponse { try await get("/search", q) }
-    func act(_ r: ActionRequest) async throws { _ = try await raw("POST", url("/messages/actions"), body: try encoder.encode(r)) }
+    /// The result carries the folder counts the action changed, so nothing has to be refetched to update badges.
+    @discardableResult
+    func act(_ r: ActionRequest) async throws -> ActionResult? {
+        let data = try await raw("POST", url("/messages/actions"), body: try encoder.encode(r))
+        return try? decoder.decode(ActionResult.self, from: data)
+    }
     func sendMail(_ r: SendRequest) async throws -> SendResponse { try await send("POST", "/send", r) }
     func cancelSend(_ id: String) async throws -> CancelSendResponse {
         try decoder.decode(CancelSendResponse.self, from: try await raw("POST", url("/send/\(enc(id))/cancel"), body: Data("{}".utf8)))

@@ -242,6 +242,13 @@ struct Folder: Codable, Identifiable, Hashable {
     var selectable: Bool
 }
 
+/// What an action did, and the folder counts it changed — so the badges need no extra round trip.
+struct ActionResult: Codable {
+    struct FolderCount: Codable { let id: String; let unreadCount: Int; let totalCount: Int }
+    let affected: Int
+    let folders: [FolderCount]
+}
+
 struct MailLabel: Codable, Identifiable, Hashable {
     let id: String
     var name: String
