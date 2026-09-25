@@ -2,8 +2,9 @@
  * OWNER: Agent A (mail engine). Keep these exports & signatures — other modules import them.
  */
 import type { ImapFlow } from 'imapflow';
-import type { MailCategory, MessageActionRequest, SpecialUse } from '@shared/types';
+import type { MailCategory, MessageActionRequest, MessageActionResult, SpecialUse } from '@shared/types';
 import { db, placeholders, tx } from '../../db';
+import { actingSession } from '../../lib/actingSession';
 import { readBlob, writeBlob } from '../../crypto/blobs';
 import { bus } from '../../lib/bus';
 import { HttpError } from '../../lib/http';
@@ -135,14 +136,21 @@ function publishUpdates(userId: string, rows: { account_id: string }[], folderId
   }
   const accounts = new Set([...rows.map((r) => r.account_id), ...folderAccounts.keys()]);
   for (const accountId of accounts) {
-    publish(userId, {
-      type: 'mail:updated',
-      accountId,
-      folderIds: folderAccounts.get(accountId) ?? [],
-      messageIds: messageIds.length <= 500 ? messageIds : undefined,
-    });
+    // Everyone but the tab that did this: it applied the change already, and a refetch it does not need is
+    // the difference between an action that feels instant and one that visibly lags.
+    const except = { exceptSession: actingSession() };
+    publish(
+      userId,
+      {
+        type: 'mail:updated',
+        accountId,
+        folderIds: folderAccounts.get(accountId) ?? [],
+        messageIds: messageIds.length <= 500 ? messageIds : undefined,
+      },
+      except,
+    );
     // Sidebar unread/total counters live on folders.
-    if (countsChanged) publish(userId, { type: 'folders:updated', accountId });
+    if (countsChanged) publish(userId, { type: 'folders:updated', accountId }, except);
   }
 }
 
@@ -347,7 +355,23 @@ export async function discardServerDraft(userId: string, messageId: string): Pro
 }
 
 /** Apply a user action (read/unread/flag/move/archive/trash/delete/spam/not_spam/categorize) locally AND on the IMAP server. */
-export async function applyMessageAction(userId: string, req: MessageActionRequest): Promise<{ affected: number }> {
+/**
+ * Apply an action and hand back the folder counts it changed.
+ *
+ * The counts ride along because otherwise the client has to go and ask for them, and asking costs a round trip
+ * it cannot hide. They are maintained columns on `folders`, so this is one indexed read of a table with tens of
+ * rows — cheaper than the request it saves by an order of magnitude.
+ */
+export async function applyMessageAction(userId: string, req: MessageActionRequest): Promise<MessageActionResult> {
+  const affected = await applyMessageActionInner(userId, req);
+  const folders = db
+    .prepare<[string], { id: string; unread_count: number; total_count: number }>('SELECT id, unread_count, total_count FROM folders WHERE user_id = ?')
+    .all(userId)
+    .map((f) => ({ id: f.id, unreadCount: f.unread_count, totalCount: f.total_count }));
+  return { ...affected, folders };
+}
+
+async function applyMessageActionInner(userId: string, req: MessageActionRequest): Promise<{ affected: number }> {
   if (req.action === 'categorize' && (!req.category || !CATEGORIES.includes(req.category))) throw new HttpError(400, 'A valid category is required');
   if ((req.action === 'label' || req.action === 'unlabel') && !req.labelId) throw new HttpError(400, 'labelId is required');
   let destForMove: FolderRow | undefined;

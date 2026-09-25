@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import type { MessageActionRequest, MessageListQuery } from '@shared/types';
 import { uid } from '../auth/sessions';
+import { asActingSession } from '../lib/actingSession';
 import { HttpError, parse, qBool, route } from '../lib/http';
 import { listMessageSummaries, listThreadSummaries } from '../services/mail/listing';
 import { applyMessageAction, ensureMessageBody } from '../services/mail/operations';
@@ -52,7 +53,9 @@ messagesRouter.post(
   '/actions',
   route(async (req, res) => {
     const body = parse(actionBody, req.body) as MessageActionRequest;
-    res.json(await applyMessageAction(uid(req), body));
+    // Marked as this tab's own doing, so the live event does not come straight back and make it reload
+    // everything it has already updated.
+    res.json(await asActingSession(req.sessionId, () => applyMessageAction(uid(req), body)));
   }),
 );
 

@@ -13,6 +13,13 @@ declare global {
     interface Request {
       user?: User;
       /**
+       * Which session this request arrived on.
+       *
+       * Used to keep a live event from bouncing back to the tab that caused it: that tab has already applied
+       * the change and does not need telling, and telling it costs a refetch of everything.
+       */
+      sessionId?: string;
+      /**
        * A sign-in that has passed the password but not the second factor.
        *
        * Deliberately NOT `req.user`: `loadSession` is the only thing that sets that, so everything downstream —
@@ -185,6 +192,7 @@ export function loadSession(req: Request, _res: Response, next: NextFunction) {
     db.prepare('UPDATE sessions SET last_seen_at = ?, expires_at = ? WHERE id = ?').run(ts, ts + config.sessionTtlMs, id);
   }
   req.user = user;
+  req.sessionId = id;
   next();
 }
 

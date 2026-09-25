@@ -7,6 +7,7 @@ import type {
   Folder,
   IntegrationsState,
   MessageActionRequest,
+  MessageActionResult,
   MessageDetail,
   MessageListQuery,
   MessageListResponse,
@@ -233,6 +234,32 @@ function applyOptimistic(qc: QueryClient, req: MessageActionRequest) {
   if (removing) qc.setQueriesData({ queryKey: qk.searchAll }, (data: unknown) => withoutRemoved(req, data));
 }
 
+/** Fold the counts the server just returned into the cached folder list, so no one has to go and ask. */
+function patchFolderCounts(qc: QueryClient, folders: MessageActionResult['folders'] | undefined) {
+  if (!folders?.length) return;
+  const byId = new Map(folders.map((f) => [f.id, f]));
+  qc.setQueryData<Folder[]>(qk.folders, (prev) =>
+    prev?.map((f) => {
+      const next = byId.get(f.id);
+      return next && (next.unreadCount !== f.unreadCount || next.totalCount !== f.totalCount) ? { ...f, ...next } : f;
+    }),
+  );
+}
+
+/*
+ * A quiet catch-up, well behind the user.
+ *
+ * Almost always it changes nothing: the optimistic patch and the server agree. It exists for the cases the
+ * client cannot work out on its own — a thread action that touched messages this browser had never loaded, a
+ * rule that fired on the server, another device acting at the same time. Coalesced, so holding `e` down over a
+ * dozen messages still costs one reconcile rather than a dozen.
+ */
+let reconcileTimer: ReturnType<typeof setTimeout> | undefined;
+function scheduleReconcile(qc: QueryClient) {
+  clearTimeout(reconcileTimer);
+  reconcileTimer = setTimeout(() => void invalidateMail(qc), 1200);
+}
+
 function invalidateMail(qc: QueryClient) {
   return Promise.all([
     qc.invalidateQueries({ queryKey: qk.messagesAll }),
@@ -292,9 +319,19 @@ async function send(qc: QueryClient, reqs: MessageActionRequest[], opts: { optim
   }
   const settle = trackRemovals(qc, removals);
   try {
-    await Promise.all(reqs.map((r) => post<{ affected: number }>('/messages/actions', r)));
-    // Keep hiding until the lists have reloaded from the server, which now agrees.
-    void invalidateMail(qc).finally(settle);
+    const results = await Promise.all(reqs.map((r) => post<MessageActionResult>('/messages/actions', r)));
+    /*
+     * The server has agreed, so the optimistic view is now the true one — nothing further needs to be waited on.
+     *
+     * This used to hold the removed rows hidden until a full reload of the lists came back, and refetch the
+     * folder badges and the open conversation besides. Four round trips for a mark-as-read, six for an archive,
+     * every one of them on the critical path: fine against localhost, a visible stall against a server 200ms
+     * away. The counts now ride back with the result, and the reconcile happens quietly afterwards instead of
+     * being the thing you are waiting for.
+     */
+    patchFolderCounts(qc, results[results.length - 1]?.folders);
+    settle();
+    scheduleReconcile(qc);
     return true;
   } catch (err) {
     settle();

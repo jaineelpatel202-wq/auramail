@@ -248,6 +248,19 @@ export interface Folder {
   selectable: boolean;
 }
 
+/**
+ * What an action did, and the counts it changed.
+ *
+ * The folder counts ride back with the result so the client does not have to go and ask. An action used to cost
+ * four round trips — the action itself, then refetches of the list, the folder badges and the open conversation
+ * — because the response said only how many rows were touched, and the client had no way to learn the rest.
+ */
+export interface MessageActionResult {
+  affected: number;
+  /** Every folder of this user, with its counts as they now stand. Small, and read from maintained columns. */
+  folders: { id: ID; unreadCount: number; totalCount: number }[];
+}
+
 /* ────────────────────────────── Messages & threads ────────────────────────────── */
 
 export interface Address { name: string; address: string }
