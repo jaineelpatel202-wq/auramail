@@ -31,6 +31,19 @@ const buttonSizes: Record<ButtonSize, string> = {
   lg: 'h-11 px-5 text-[0.9375rem] gap-2 rounded-xl',
 };
 
+/**
+ * The button's own styling, for the few things that must be an anchor rather than a button — a download, where
+ * the browser's own download manager should take over. Shared so an <a> cannot drift away from the real thing.
+ */
+export function buttonClasses(variant: ButtonVariant = 'secondary', size: ButtonSize = 'md', className?: string) {
+  return cn(
+    'inline-flex items-center justify-center font-medium whitespace-nowrap select-none transition-[background,box-shadow,transform,filter] duration-150 active:scale-[0.98] disabled:opacity-50 disabled:active:scale-100',
+    buttonVariants[variant],
+    buttonSizes[size],
+    className,
+  );
+}
+
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
   { variant = 'secondary', size = 'md', loading, icon, iconRight, className, children, disabled, type = 'button', ...rest },
   ref,
@@ -40,12 +53,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       ref={ref}
       type={type}
       disabled={disabled || loading}
-      className={cn(
-        'inline-flex items-center justify-center font-medium whitespace-nowrap select-none transition-[background,box-shadow,transform,filter] duration-150 active:scale-[0.98] disabled:opacity-50 disabled:active:scale-100',
-        buttonVariants[variant],
-        buttonSizes[size],
-        className,
-      )}
+      className={buttonClasses(variant, size, className)}
       {...rest}
     >
       {loading ? <Loader2 className="size-4 animate-spin" /> : icon}

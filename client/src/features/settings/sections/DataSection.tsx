@@ -1,9 +1,9 @@
 import { useEffect, useId, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Bell, BookUser, Bomb, MailX, Sparkles, TriangleAlert, type LucideIcon } from 'lucide-react';
+import { Bell, BookUser, Bomb, Download, MailX, Sparkles, TriangleAlert, type LucideIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import type { FlushRequest, FlushScope } from '@shared/types';
-import { Button, Field, Input, Modal } from '@/components/ui';
+import { Button, buttonClasses, Field, Input, Modal } from '@/components/ui';
 import { errorMessage, post } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import type { SectionProps } from '../SettingsWindow';
@@ -66,6 +66,12 @@ export function DataSection(_: SectionProps) {
         Flushing only affects <span className="font-medium text-fg">your</span> data on this AuraMail server. Messages stored at Gmail, Outlook or your other providers are never deleted.
       </Callout>
 
+      <SettingsGroup title="Your data">
+        <SettingsCard>
+          <ExportRow />
+        </SettingsCard>
+      </SettingsGroup>
+
       <SettingsGroup title="Clear data">
         <SettingsCard>
           {SCOPES.filter((s) => !s.danger).map((s) => (
@@ -84,6 +90,41 @@ export function DataSection(_: SectionProps) {
 
       <FlushDialog meta={pending} onClose={() => setPending(null)} />
     </SectionPage>
+  );
+}
+
+/**
+ * Downloading everything we hold.
+ *
+ * It is a plain link rather than a fetch-then-blob, because the archive can be hundreds of megabytes and the
+ * browser's own download manager handles that far better than we would — it streams to disk, shows progress in
+ * the place people look for it, and survives this settings window being closed.
+ */
+function ExportRow() {
+  const [started, setStarted] = useState(false);
+  return (
+    <div className={cn(ROW_SEPARATOR, 'flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-4 sm:flex-nowrap')}>
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-[10px] bg-fill-active text-fg-2">
+        <Download className="size-[18px]" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="text-sm font-medium text-fg">Export everything</div>
+        <p className="mt-0.5 text-[0.8125rem] leading-snug text-fg-2">
+          A zip of your mail as <span className="font-medium text-fg">mbox</span>, contacts as vCard, your diary as
+          iCalendar, and your settings, rules, signatures and AI writing profile as JSON — formats other mail apps
+          already read. Attachments aren’t included; they stay with your provider.
+        </p>
+        {started && (
+          <p className="mt-1.5 text-[0.8125rem] text-fg-2">
+            Building your archive. A large mailbox takes a minute or two — the download will appear on its own.
+          </p>
+        )}
+      </div>
+      <a href="/api/data/export" download className={buttonClasses('secondary', 'md')} onClick={() => setStarted(true)}>
+        <Download className="size-4" />
+        Download
+      </a>
+    </div>
   );
 }
 
