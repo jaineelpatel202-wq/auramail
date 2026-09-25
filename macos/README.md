@@ -38,13 +38,27 @@ cd macos
 xcodebuild -project AuraMail.xcodeproj -scheme AuraMail -configuration Release build
 ```
 
+Or, for a build that installs itself:
+
+```bash
+cd macos
+scripts/build-app.sh              # release, staged in ~/Applications, ready to open
+scripts/build-app.sh --debug      # faster, unoptimised
+scripts/build-app.sh --universal  # arm64 + x86_64, for handing to another Mac
+```
+
+That script drives Xcode rather than SwiftPM, which matters for one reason: the icon lives in
+`App/Assets.xcassets` and is compiled by `actool` as part of the Xcode build. A `swift build` produces a working
+binary with no icon at all — and `actool` fails quietly, so the script checks for `AppIcon.icns` in the finished
+bundle and stops if it is missing, rather than leaving you with a blank document icon in the Dock.
+
 Build somewhere outside iCloud Drive. Signing refuses a bundle carrying `com.apple.FinderInfo`, which a synced
-folder adds, so leave DerivedData at Xcode's default rather than putting it beside the project.
+folder adds, so DerivedData stays at Xcode's default rather than beside the project, and the script strips
+extended attributes from the staged copy before verifying the signature.
 
-`Package.swift` and `scripts/build-app.sh` still build the same sources without Xcode (handy for a headless check);
-the Xcode project is the one to use.
+The app is signed to run locally, so it runs on the Mac that built it. Gatekeeper will reject it anywhere else
+(`spctl` says so) until it is signed with a Developer ID and notarized, which needs a paid Apple Developer
+account. Without one, another Mac can still open it via right-click → Open.
 
-Drag `build/AuraMail.app` into `/Applications` to install it. The app is ad-hoc signed, so it runs on the Mac
-that built it. To share it with other Macs, sign it with a Developer ID and notarize it.
-
-For development: `swift build && .build/debug/AuraMail`.
+`Package.swift` still builds the same sources without Xcode, which is handy for a headless syntax check:
+`swift build && .build/debug/AuraMail`. It produces no icon, so do not ship what it makes.

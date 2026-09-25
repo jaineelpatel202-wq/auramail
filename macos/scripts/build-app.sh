@@ -1,50 +1,48 @@
 #!/bin/zsh
-# Builds build/AuraMail.app (release). Usage: scripts/build-app.sh
+#
+# Builds AuraMail.app with Xcode and stages it in ~/Applications.
+#
+#   scripts/build-app.sh            release build, staged and ready to open
+#   scripts/build-app.sh --debug    faster build, no optimisation
+#   scripts/build-app.sh --universal  arm64 + x86_64 (slower; for handing to someone else)
+#
+# Xcode, not SwiftPM: the app is an Xcode project, and its asset catalogue — which is where the icon comes
+# from — is compiled by actool as part of that build. A swift-build would produce a working binary with no icon.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-VERSION="1.0.0"
-swift build -c release --arch arm64 --arch x86_64 2>/dev/null || swift build -c release
-BIN="$(swift build -c release --show-bin-path)/AuraMail"
-APP=build/AuraMail.app
-rm -rf "$APP" && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN" "$APP/Contents/MacOS/AuraMail"
 
-# Icon
-ICONSET=build/AuraMail.iconset
-rm -rf "$ICONSET" && mkdir -p "$ICONSET"
-swiftc -O scripts/make-icon.swift -o build/make-icon 2>/dev/null
-for s in 16 32 128 256 512; do
-  build/make-icon "$ICONSET/icon_${s}x${s}.png" $s
-  build/make-icon "$ICONSET/icon_${s}x${s}@2x.png" $((s * 2))
+CONFIG=Release
+ARCHFLAGS=()
+for arg in "$@"; do
+  case "$arg" in
+    --debug) CONFIG=Debug ;;
+    --universal) ARCHFLAGS=(-arch arm64 -arch x86_64 ONLY_ACTIVE_ARCH=NO) ;;
+    *) echo "unknown option: $arg" >&2; exit 2 ;;
+  esac
 done
-iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 
-cat > "$APP/Contents/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>CFBundleName</key><string>AuraMail</string>
-  <key>CFBundleDisplayName</key><string>AuraMail</string>
-  <key>CFBundleIdentifier</key><string>com.auramail.mac</string>
-  <key>CFBundleExecutable</key><string>AuraMail</string>
-  <key>CFBundleIconFile</key><string>AppIcon</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>$VERSION</string>
-  <key>CFBundleVersion</key><string>1</string>
-  <key>LSMinimumSystemVersion</key><string>14.0</string>
-  <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
-  <key>NSHighResolutionCapable</key><true/>
-  <key>LSFileQuarantineEnabled</key><true/>
-  <key>NSPrincipalClass</key><string>NSApplication</string>
-  <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
-  <key>CFBundleURLTypes</key><array><dict>
-    <key>CFBundleURLName</key><string>Email Address</string>
-    <key>CFBundleURLSchemes</key><array><string>mailto</string></array>
-  </dict></array>
-</dict></plist>
-PLIST
+echo "Building $CONFIG…"
+# DerivedData deliberately left where Xcode puts it, OUTSIDE this repository. The repo usually lives on an
+# iCloud-synced Desktop, which stamps FinderInfo onto files it touches, and codesign refuses to sign a bundle
+# carrying one ("resource fork, Finder information, or similar detritus not allowed").
+xcodebuild -project AuraMail.xcodeproj -scheme AuraMail -configuration "$CONFIG" "${ARCHFLAGS[@]}" build
+APP="$(xcodebuild -project AuraMail.xcodeproj -scheme AuraMail -configuration "$CONFIG" -showBuildSettings 2>/dev/null \
+      | awk -F' = ' '/ BUILT_PRODUCTS_DIR /{d=$2} / FULL_PRODUCT_NAME /{n=$2} END{print d"/"n}')"
+[[ -d "$APP" ]] || { echo "built app not found at $APP" >&2; exit 1; }
 
-# Ad-hoc signature with the hardened runtime so macOS will run it locally (use a Developer ID to distribute).
-xattr -cr "$APP"
-codesign --force --options runtime --timestamp=none --sign - "$APP"
-echo "Built $APP"
+# actool fails quietly: a rejected icon leaves an app that builds, runs, and shows a blank document icon in the
+# Dock. Fail here instead, where it is obvious.
+[[ -f "$APP/Contents/Resources/AppIcon.icns" ]] || { echo "no AppIcon.icns in the bundle — check App/Assets.xcassets" >&2; exit 1; }
+
+mkdir -p ~/Applications
+rm -rf ~/Applications/AuraMail.app
+cp -R "$APP" ~/Applications/AuraMail.app
+xattr -cr ~/Applications/AuraMail.app
+codesign --verify --strict ~/Applications/AuraMail.app
+
+echo
+echo "  ~/Applications/AuraMail.app   $(du -sh ~/Applications/AuraMail.app | cut -f1)  $(lipo -archs ~/Applications/AuraMail.app/Contents/MacOS/AuraMail)"
+echo "  open ~/Applications/AuraMail.app"
+echo
+echo "Signed to run locally. To give it to anyone else you need a Developer ID certificate and notarisation,"
+echo "or they will have to right-click → Open past Gatekeeper."
