@@ -12,11 +12,39 @@ export const OPERATOR_HINTS: { token: string; insert: string; description: strin
   { token: 'before:', insert: 'before:', description: 'Date, e.g. before:2026-06-30' },
 ];
 
-const RECENT_KEY = 'am.search.recent';
+/*
+ * Recent searches, per user, and only until they sign out.
+ *
+ * In a mail client a search box holds names, employers, case numbers, diagnoses. These were kept under one
+ * un-namespaced key that nothing cleared on sign-out, so on a shared browser profile the next person to sign in
+ * was shown the last six things the previous one went looking for.
+ *
+ * The key now carries the user id, and sign-out deletes every one of them. localStorage is still the wrong
+ * place for anything secret — it is readable by any script on this origin and survives a browser restart — so
+ * what goes in is limited to what the person typed, and it is cleared the moment they leave.
+ */
+const RECENT_PREFIX = 'am.search.recent';
+let recentKey = RECENT_PREFIX;
+
+/** Scope the history to whoever is signed in. Called when the session is known. */
+export function setSearchHistoryUser(userId: string | null) {
+  recentKey = userId ? `${RECENT_PREFIX}.${userId}` : RECENT_PREFIX;
+}
+
+/** Remove every user's search history from this browser. Called on sign-out. */
+export function clearAllRecentSearches() {
+  try {
+    for (const k of Object.keys(localStorage)) {
+      if (k === RECENT_PREFIX || k.startsWith(`${RECENT_PREFIX}.`)) localStorage.removeItem(k);
+    }
+  } catch {
+    /* storage unavailable */
+  }
+}
 
 export function loadRecentSearches(): string[] {
   try {
-    const raw = localStorage.getItem(RECENT_KEY);
+    const raw = localStorage.getItem(recentKey);
     const list = raw ? (JSON.parse(raw) as unknown) : [];
     return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string').slice(0, 6) : [];
   } catch {
@@ -29,7 +57,7 @@ export function saveRecentSearch(q: string) {
   if (!term) return;
   try {
     const next = [term, ...loadRecentSearches().filter((x) => x !== term)].slice(0, 6);
-    localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+    localStorage.setItem(recentKey, JSON.stringify(next));
   } catch {
     /* storage unavailable */
   }
@@ -37,7 +65,7 @@ export function saveRecentSearch(q: string) {
 
 export function clearRecentSearches() {
   try {
-    localStorage.removeItem(RECENT_KEY);
+    localStorage.removeItem(recentKey);
   } catch {
     /* ignore */
   }

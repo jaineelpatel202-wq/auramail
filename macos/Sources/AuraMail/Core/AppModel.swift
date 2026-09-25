@@ -293,12 +293,27 @@ final class AppModel {
     func boot() {
         phase = .loading
         bootError = nil
+        /*
+         * Ask who we are and what is in the inbox at the same time.
+         *
+         * These used to run one after the other: the window sat on the app icon until the session was confirmed,
+         * and only then went looking for mail — two round trips end to end before a single row appeared. On a
+         * server 200ms away that is most of a cold start spent waiting twice for the same network.
+         *
+         * The list request carries the same session cookie, so it is refused if the session is not good; nothing
+         * is painted until authState() has come back and said so. This overlaps the waiting, it does not skip
+         * the check.
+         */
         Task {
+            async let stateTask = api.authState()
+            async let firstPage = try? await api.threads(query(nil))
             do {
-                let state = try await api.authState()
-                if state.setupRequired { api.clearSession(); phase = .setup; return }
-                if let u = state.user { enter(u) } else { api.clearSession(); phase = .signedOut }
+                let state = try await stateTask
+                if state.setupRequired { api.clearSession(); phase = .setup; _ = await firstPage; return }
+                guard let u = state.user else { api.clearSession(); phase = .signedOut; _ = await firstPage; return }
+                enter(u, firstPage: await firstPage)
             } catch {
+                _ = await firstPage
                 // Without a session there's nothing to retry — let the user pick another server on the sign-in screen.
                 if api.hasSession { bootError = error.localizedDescription } else { phase = .signedOut }
             }
@@ -342,13 +357,22 @@ final class AppModel {
         phase = .signedOut
     }
 
-    func enter(_ u: User) {
+    /// `firstPage` is the inbox fetched alongside the session check at boot, so the list is already there.
+    func enter(_ u: User, firstPage: Page<ThreadSummary>? = nil) {
         if lockEnabled && phase != .signedIn { locked = true }
         user = u
         phase = .signedIn
         startRealtime()
         loadChrome()
-        reloadList()
+        if let page = firstPage, mailbox != .outbox, !inDrafts {
+            threads = page.items
+            total = page.total
+            nextCursor = page.nextCursor
+            listError = nil
+            listLoading = false
+        } else {
+            reloadList()
+        }
     }
 
     func logout() {

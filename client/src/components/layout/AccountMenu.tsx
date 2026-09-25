@@ -4,6 +4,7 @@ import { Filter, KeyRound, LogOut, Mailbox, Palette, PenLine, Settings, ShieldCh
 import { Avatar, MenuItem, MenuLabel, MenuSeparator, Popover } from '@/components/ui';
 import { useCurrentUser } from '@/lib/hooks';
 import { post } from '@/lib/api';
+import { clearAllRecentSearches } from '@/features/search/searchUtils';
 import { disconnectRealtime } from '@/lib/realtime';
 import { useSettingsModal } from '@/lib/stores';
 import { qk } from '@/lib/queryKeys';
@@ -20,6 +21,8 @@ export function AccountMenu() {
     await post('/auth/logout').catch(() => {});
     disconnectRealtime();
     qc.clear();
+    // qc.clear() empties memory; this is the one thing that outlives the tab.
+    clearAllRecentSearches();
     await qc.invalidateQueries({ queryKey: qk.auth });
     navigate('/login');
   };

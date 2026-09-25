@@ -8,13 +8,21 @@ import { ComposerHost } from '@/features/compose/ComposerHost';
 import { AdminSettingsModal } from '@/features/settings/AdminSettingsModal';
 import { NotificationsBridge } from '@/features/notifications/NotificationsBridge';
 import { connectRealtime } from '@/lib/realtime';
-import { useSettings, useUpdateSettings } from '@/lib/hooks';
+import { useCurrentUser, useSettings, useUpdateSettings } from '@/lib/hooks';
+import { setSearchHistoryUser } from '@/features/search/searchUtils';
 import { applyAppearance } from '@/lib/theme';
 
 export function AppShell() {
   const location = useLocation();
   const { data: settings } = useSettings();
   const updateSettings = useUpdateSettings();
+  const me = useCurrentUser();
+
+  // Recent searches are kept per user: a shared browser profile must not show one person the last six things
+  // another went looking for.
+  useEffect(() => {
+    setSearchHistoryUser(me?.id ?? null);
+  }, [me?.id]);
 
   useEffect(() => {
     connectRealtime();
