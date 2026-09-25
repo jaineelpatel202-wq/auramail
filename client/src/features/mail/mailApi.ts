@@ -255,9 +255,25 @@ function patchFolderCounts(qc: QueryClient, folders: MessageActionResult['folder
  * dozen messages still costs one reconcile rather than a dozen.
  */
 let reconcileTimer: ReturnType<typeof setTimeout> | undefined;
-function scheduleReconcile(qc: QueryClient) {
+/**
+ * Removals stay hidden until the reconcile has been and gone.
+ *
+ * The user is never waiting on this — the row went the moment they pressed the key. But a list that arrives
+ * while a sync pass is mid-write can still carry the archived message, and letting it reappear for a frame is
+ * exactly the flicker this guard was written to stop. So the guard is released on the far side of the
+ * reconcile, not when the request returns.
+ */
+const pendingSettles = new Set<() => void>();
+
+function scheduleReconcile(qc: QueryClient, settle: () => void) {
+  pendingSettles.add(settle);
   clearTimeout(reconcileTimer);
-  reconcileTimer = setTimeout(() => void invalidateMail(qc), 1200);
+  reconcileTimer = setTimeout(() => {
+    void invalidateMail(qc).finally(() => {
+      for (const s of pendingSettles) s();
+      pendingSettles.clear();
+    });
+  }, 1200);
 }
 
 function invalidateMail(qc: QueryClient) {
@@ -330,8 +346,7 @@ async function send(qc: QueryClient, reqs: MessageActionRequest[], opts: { optim
      * being the thing you are waiting for.
      */
     patchFolderCounts(qc, results[results.length - 1]?.folders);
-    settle();
-    scheduleReconcile(qc);
+    scheduleReconcile(qc, settle);
     return true;
   } catch (err) {
     settle();
