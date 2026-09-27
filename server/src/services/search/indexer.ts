@@ -11,7 +11,15 @@ import { MARKER_BODY, MARKER_HEAD, messageTokens } from './tokenize';
 
 const queue = new Map<string, string>(); // messageId → userId
 let draining = false;
-const BATCH = 50;
+/*
+ * Messages tokenised per drain, before the event loop gets a turn.
+ *
+ * Tokenising decrypts a body, splits it into words and HMACs every distinct one, so a long email is thousands of
+ * hashes. This used to be 50 messages at a time — tens of thousands of hashes in one uninterruptible run on the
+ * single thread that also answers every HTTP request. `drain` already yields between batches; the batch was
+ * simply too big for that to be often enough on a modest host.
+ */
+const BATCH = 12;
 
 /** Tokens (HMAC'd with the user's search key via `searchToken`) for one stored message, or null when it no longer exists. */
 function hashedTokensFor(userId: string, messageId: string): Buffer[] | null {

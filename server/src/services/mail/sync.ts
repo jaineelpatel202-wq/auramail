@@ -30,7 +30,25 @@ const MAX_NEW_PER_FOLDER = 2000;
 const BACKFILL_PER_PASS = 1000;
 /** …and how long a folder may keep going before it hands the connection back to new mail and the other folders. */
 const BACKFILL_BUDGET_MS = 30_000;
-const BATCH_MAX_MESSAGES = 100;
+/*
+ * How many messages one download-and-store cycle carries.
+ *
+ * This used to be 100. node:sqlite is synchronous and the whole server shares one connection on one thread, so
+ * every message stored blocks the event loop for as long as it takes to encrypt its metadata and body and hash
+ * its identifiers — and nothing else, no HTTP request, no other user, runs until the batch is done. Measured
+ * against a hosted instance, a trivial endpoint that answers in 130-240ms when nothing is syncing was taking
+ * over a second while a sync ran, and the message list two to three seconds.
+ *
+ * Smaller batches do not make the work smaller; they make each uninterrupted block shorter, and the app stays
+ * answerable while a mailbox downloads.
+ */
+const BATCH_MAX_MESSAGES = 25;
+
+/** Rows per write transaction, with a breath for the event loop between them. See `ingestPlanned`. */
+const INSERT_CHUNK = 10;
+
+/** Hand the event loop back so queued requests can run. */
+const yieldLoop = () => new Promise<void>((r) => setImmediate(r));
 const BATCH_MAX_BYTES = 32 * 1024 * 1024;
 /** Messages parsed at once. Parsing is half CPU, half stream I/O, so a few in flight beats one at a time. */
 const PARSE_CONCURRENCY = 4;
@@ -679,102 +697,108 @@ async function ingestPlanned(ctx: SyncContext, folder: FolderRow, planned: Plann
   // every single row; in a batch it does that once. Anything with an effect outside the database is deferred until
   // the rows are actually committed, so a listener can never read a row that is about to roll back.
   const afterCommit: (() => void)[] = [];
-  tx(() => {
-    for (const p of planned) {
-      const loc = finalLocation.get(p);
-      if (loc === 'skip') continue;
-      const target = loc ?? { folder, uid: p.cand.uid };
-      const meta: StoredMeta = p.parsed.meta;
+  const slices = chunk(planned, INSERT_CHUNK);
+  for (let si = 0; si < slices.length; si++) {
+    tx(() => {
+      for (const p of slices[si]) {
+        const loc = finalLocation.get(p);
+        if (loc === 'skip') continue;
+        const target = loc ?? { folder, uid: p.cand.uid };
+        const meta: StoredMeta = p.parsed.meta;
 
-      // Merge with a locally stored copy that has no UID yet (appendAndStore without UIDPLUS / skipServerAppend)
-      if (meta.messageId && target.uid != null) {
-        const pending = db
-          .prepare<[string, string, string], { id: string }>('SELECT id FROM messages WHERE user_id = ? AND folder_id = ? AND uid IS NULL AND message_id_hash = ? LIMIT 1')
-          .get(userId, target.folder.id, hashMessageId(userId, meta.messageId));
-        if (pending) {
-          db.prepare('UPDATE messages SET uid = ?, seen = ?, flagged = ?, answered = ? WHERE id = ?').run(
-            target.uid,
-            p.cand.flags.has('\\seen') ? 1 : 0,
-            p.cand.flags.has('\\flagged') ? 1 : 0,
-            p.cand.flags.has('\\answered') ? 1 : 0,
-            pending.id,
-          );
-          result.changed.push(pending.id);
-          continue;
-        }
-      }
-
-      const targetSpecial = target.folder.special_use;
-      let ins: ReturnType<typeof insertMessage>;
-      try {
-        ins = insertMessage(userId, {
-          accountId,
-          folderId: target.folder.id,
-          uid: target.uid,
-          date: p.date,
-          size: p.cand.size,
-          seen: p.cand.flags.has('\\seen'),
-          flagged: p.cand.flags.has('\\flagged'),
-          answered: p.cand.flags.has('\\answered'),
-          isDraft: p.cand.flags.has('\\draft') || targetSpecial === 'drafts',
-          isOutgoing: p.isOutgoing,
-          isSpam: p.isSpam || targetSpecial === 'junk',
-          spamScore: p.spamScore,
-          category: p.category,
-          isEncrypted: p.parsed.isEncrypted,
-          meta,
-          body: p.parsed.body.html || p.parsed.body.text ? p.parsed.body : p.cand.size > LARGE_MESSAGE_BYTES ? null : p.parsed.body,
-        });
-      } catch (err) {
-        console.warn('[mail] insert failed', (err as Error).message);
-        continue;
-      }
-      if (!ins.inserted) continue;
-      result.inserted++;
-      result.touchedFolders.add(target.folder.id);
-      if (p.parsed.body.html && /cid:/i.test(p.parsed.body.html)) {
-        const html = rewriteCidLinks(p.parsed.body.html, ins.id, meta.attachments);
-        if (html !== p.parsed.body.html) updateMessageBody(userId, ins.id, { ...p.parsed.body, html });
-      }
-      const stored = ins;
-      afterCommit.push(() => {
-        if (p.diverts.length && !p.isSpam && targetSpecial !== 'junk' && targetSpecial !== 'trash') {
-          for (const d of p.diverts) {
-            void divertMessage(userId, stored.id, d.to, { id: d.filterId, name: d.filterName });
+        // Merge with a locally stored copy that has no UID yet (appendAndStore without UIDPLUS / skipServerAppend)
+        if (meta.messageId && target.uid != null) {
+          const pending = db
+            .prepare<[string, string, string], { id: string }>('SELECT id FROM messages WHERE user_id = ? AND folder_id = ? AND uid IS NULL AND message_id_hash = ? LIMIT 1')
+            .get(userId, target.folder.id, hashMessageId(userId, meta.messageId));
+          if (pending) {
+            db.prepare('UPDATE messages SET uid = ?, seen = ?, flagged = ?, answered = ? WHERE id = ?').run(
+              target.uid,
+              p.cand.flags.has('\\seen') ? 1 : 0,
+              p.cand.flags.has('\\flagged') ? 1 : 0,
+              p.cand.flags.has('\\answered') ? 1 : 0,
+              pending.id,
+            );
+            result.changed.push(pending.id);
+            continue;
           }
         }
-        bus.emit('message:stored', {
-          userId,
-          accountId,
-          folderId: target.folder.id,
-          messageId: stored.id,
-          specialUse: targetSpecial,
-          isOutgoing: p.isOutgoing,
-          isNewArrival: p.isNewArrival,
-          category: p.category,
-          isSpam: p.isSpam || targetSpecial === 'junk',
-          suppressNotification: p.suppress,
-        });
-      });
-      if (p.isNewArrival && !p.isSpam && !p.suppress && INBOX_LIKE(targetSpecial)) {
-        const list = arrivals.get(target.folder.id) ?? [];
-        list.push({
-          preview: {
-            messageId: ins.id,
-            threadId: ins.threadId,
+
+        const targetSpecial = target.folder.special_use;
+        let ins: ReturnType<typeof insertMessage>;
+        try {
+          ins = insertMessage(userId, {
             accountId,
             folderId: target.folder.id,
-            from: meta.from,
-            subject: meta.subject,
-            snippet: meta.snippet,
+            uid: target.uid,
             date: p.date,
-            isFollowUp: ins.isFollowUp,
-          },
+            size: p.cand.size,
+            seen: p.cand.flags.has('\\seen'),
+            flagged: p.cand.flags.has('\\flagged'),
+            answered: p.cand.flags.has('\\answered'),
+            isDraft: p.cand.flags.has('\\draft') || targetSpecial === 'drafts',
+            isOutgoing: p.isOutgoing,
+            isSpam: p.isSpam || targetSpecial === 'junk',
+            spamScore: p.spamScore,
+            category: p.category,
+            isEncrypted: p.parsed.isEncrypted,
+            meta,
+            body: p.parsed.body.html || p.parsed.body.text ? p.parsed.body : p.cand.size > LARGE_MESSAGE_BYTES ? null : p.parsed.body,
+          });
+        } catch (err) {
+          console.warn('[mail] insert failed', (err as Error).message);
+          continue;
+        }
+        if (!ins.inserted) continue;
+        result.inserted++;
+        result.touchedFolders.add(target.folder.id);
+        if (p.parsed.body.html && /cid:/i.test(p.parsed.body.html)) {
+          const html = rewriteCidLinks(p.parsed.body.html, ins.id, meta.attachments);
+          if (html !== p.parsed.body.html) updateMessageBody(userId, ins.id, { ...p.parsed.body, html });
+        }
+        const stored = ins;
+        afterCommit.push(() => {
+          if (p.diverts.length && !p.isSpam && targetSpecial !== 'junk' && targetSpecial !== 'trash') {
+            for (const d of p.diverts) {
+              void divertMessage(userId, stored.id, d.to, { id: d.filterId, name: d.filterName });
+            }
+          }
+          bus.emit('message:stored', {
+            userId,
+            accountId,
+            folderId: target.folder.id,
+            messageId: stored.id,
+            specialUse: targetSpecial,
+            isOutgoing: p.isOutgoing,
+            isNewArrival: p.isNewArrival,
+            category: p.category,
+            isSpam: p.isSpam || targetSpecial === 'junk',
+            suppressNotification: p.suppress,
+          });
         });
-        arrivals.set(target.folder.id, list);
+        if (p.isNewArrival && !p.isSpam && !p.suppress && INBOX_LIKE(targetSpecial)) {
+          const list = arrivals.get(target.folder.id) ?? [];
+          list.push({
+            preview: {
+              messageId: ins.id,
+              threadId: ins.threadId,
+              accountId,
+              folderId: target.folder.id,
+              from: meta.from,
+              subject: meta.subject,
+              snippet: meta.snippet,
+              date: p.date,
+              isFollowUp: ins.isFollowUp,
+            },
+          });
+          arrivals.set(target.folder.id, list);
+        }
       }
-    }
-  });
+    });
+    // Between transactions, not inside one: a request that arrived while the last ten rows were being written
+    // gets served here rather than waiting for the whole batch.
+    if (si + 1 < slices.length) await yieldLoop();
+  }
   for (const fn of afterCommit) fn();
 }
 
