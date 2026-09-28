@@ -16,6 +16,7 @@ import type {
   SearchResponse,
   SpecialUse,
   ThreadDetail,
+  ThreadOutlineEntry,
   ThreadSummary,
 } from '@shared/types';
 import { errorMessage, get, post } from '@/lib/api';
@@ -46,6 +47,8 @@ export interface ListItem {
   participants: Address[];
   date: number;
   labelIds: string[];
+  /** The conversation's messages, when the server sent them — see previewThread. */
+  outline?: ThreadOutlineEntry[];
 }
 
 export function normalizeItem(x: ThreadSummary | MessageSummary): ListItem {
@@ -66,6 +69,7 @@ export function normalizeItem(x: ThreadSummary | MessageSummary): ListItem {
       participants: x.participants,
       date: x.lastDate,
       labelIds: x.labelIds ?? [],
+      outline: x.outline,
     };
   }
   return {
@@ -104,6 +108,62 @@ export function useMessageList(query: MessageListQuery, enabled = true) {
      */
     placeholderData: keepPreviousData,
   });
+}
+
+/**
+ * The conversation drawn from the list row, for the moment between the click and the server's answer.
+ *
+ * Every message here is real: the ids, senders, dates, read and flag states come from the outline the list
+ * sent, which is the reading pane's own row set under the reading pane's own de-duplication. So the rows do
+ * not move, appear or vanish when the real data lands — they gain their text.
+ *
+ * What is deliberately NOT here: `bodyPending`. Setting it would make each card fetch its own body and show a
+ * "Downloading this message…" spinner, which is the wait this exists to remove. The one message that opens
+ * carries its snippet as text when the list row happens to describe it, so there is something real to read
+ * immediately; otherwise the body arrives with the fetch, a moment later.
+ */
+export function previewThread(item: ListItem): ThreadDetail | null {
+  if (!item.outline?.length) return null;
+  const blank = (e: ThreadOutlineEntry): MessageDetail => ({
+    id: e.id,
+    accountId: e.accountId,
+    folderId: e.folderId,
+    threadId: item.threadId,
+    uid: null,
+    subject: '',
+    from: e.from,
+    to: [],
+    cc: [],
+    bcc: [],
+    replyTo: [],
+    snippet: '',
+    date: e.date,
+    seen: e.seen,
+    flagged: e.flagged,
+    answered: false,
+    isDraft: e.isDraft,
+    isOutgoing: e.isOutgoing,
+    isFollowUp: false,
+    isSpam: e.isSpam,
+    spamScore: 0,
+    category: e.category,
+    hasAttachments: e.hasAttachments,
+    attachments: [],
+    isEncrypted: false,
+    labelIds: e.labelIds,
+    messageId: null,
+    inReplyTo: null,
+    references: [],
+    html: null,
+    text: null,
+    headers: {},
+    security: { pgp: 'none' },
+  });
+  const messages = item.outline!.map((e: ThreadOutlineEntry) =>
+    // The list row fully describes exactly one of these; give that one everything we know about it.
+    e.id === item.latest.id ? { ...blank(e), ...item.latest, html: null, text: item.latest.snippet || null } : blank(e),
+  );
+  return { threadId: item.threadId, subject: item.latest.subject, messages };
 }
 
 export function useThread(threadId: string | null | undefined) {

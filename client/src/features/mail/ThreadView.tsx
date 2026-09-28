@@ -36,7 +36,7 @@ import { EventSuggestion } from './EventSuggestion';
 import { FolderPickerList } from './FolderPicker';
 import { LabelChips, LabelPicker, useLabelMap } from './labels';
 import { MessageCard } from './MessageCard';
-import { replyTarget, useMailCommands, useThread, type ActionTarget, type ListItem } from './mailApi';
+import { previewThread, replyTarget, useMailCommands, useThread, type ActionTarget, type ListItem } from './mailApi';
 import { folderDisplayName, type MailboxKind } from './mailRoutes';
 import { springs } from './motion';
 import { useElementSize } from './useMailUi';
@@ -95,7 +95,20 @@ export function ThreadView({ threadId, focusMessageId, onlyMessageId, scopeFolde
   const accountsById = useMemo(() => new Map<string, Account>((accounts ?? []).map((a) => [a.id, a])), [accounts]);
   const foldersById = useMemo(() => new Map<string, Folder>((folders ?? []).map((f) => [f.id, f])), [folders]);
 
-  const allMessages = thread?.messages ?? [];
+  /*
+   * Between the click and the server's answer, draw the conversation from the row that was clicked.
+   *
+   * The list row carries an outline — the same messages GET /threads/:id will return, in the same order, under
+   * the same de-duplication — so the header, the toolbar and every message row are real from the first frame
+   * and nothing moves when the fetch lands. What is missing is the text of the emails, which arrives with it.
+   *
+   * `thread` stays the only thing anything with an effect is allowed to read (see the mark-as-read effect and
+   * the expansion defaults below). This is for drawing, not for deciding.
+   */
+  const previewDetail = useMemo(() => (listItem && !onlyMessageId ? previewThread(listItem) : null), [listItem, onlyMessageId]);
+  const source = thread ?? previewDetail;
+  const provisional = !thread && !!previewDetail;
+  const allMessages = source?.messages ?? [];
   const messages = useMemo(() => {
     if (showFull || !onlyMessageId) return allMessages;
     const one = allMessages.filter((m) => m.id === onlyMessageId);
@@ -143,14 +156,15 @@ export function ThreadView({ threadId, focusMessageId, onlyMessageId, scopeFolde
     : null;
 
   useEffect(() => {
-    if (!markOnOpen || markedRef.current || !unseenIds.length || !target) return;
+    // `thread` deliberately, not `source`: marking mail read is an effect, and it waits for the real answer.
+    if (!thread || !markOnOpen || markedRef.current || !unseenIds.length || !target) return;
     const t = setTimeout(() => {
       markedRef.current = true;
       void commands.markRead([{ ...target, messageIds: unseenIds }], true, { silent: true });
     }, Math.max(0, delaySeconds) * 1000);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [markOnOpen, delaySeconds, unseenIds.join(','), threadId]);
+  }, [thread, markOnOpen, delaySeconds, unseenIds.join(','), threadId]);
 
   const toggle = (id: string) => {
     const open = isExpanded(id);
@@ -203,9 +217,9 @@ export function ThreadView({ threadId, focusMessageId, onlyMessageId, scopeFolde
     return () => window.removeEventListener('keydown', onKey, true);
   }, [preview]);
 
-  if (isLoading) return <ThreadSkeleton onClose={onClose} onBack={onBack} />;
+  if (isLoading && !previewDetail) return <ThreadSkeleton onClose={onClose} onBack={onBack} />;
 
-  if (isError || !thread) {
+  if (isError || (!thread && !previewDetail)) {
     const gone = error instanceof ApiError && error.status === 404;
     return (
       <div className="flex h-full flex-col">
@@ -374,7 +388,7 @@ export function ThreadView({ threadId, focusMessageId, onlyMessageId, scopeFolde
       <div ref={scrollRef} tabIndex={-1} className="scroll-area min-h-0 flex-1 outline-none">
         <div className="mx-auto w-full max-w-[800px] px-5 pt-7 pb-16 sm:px-8">
           <header className="mb-6 px-1">
-            <h1 className="text-[1.5rem] leading-[1.2] font-semibold tracking-[-0.02em] text-balance text-fg">{thread.subject || '(no subject)'}</h1>
+            <h1 className="text-[1.5rem] leading-[1.2] font-semibold tracking-[-0.02em] text-balance text-fg">{source?.subject || '(no subject)'}</h1>
             <div className="mt-3 flex flex-wrap items-center gap-1.5">
               {catMeta && <Badge tone={catMeta.tone as BadgeTone}>{catMeta.label}</Badge>}
               {settings?.reading.showFollowUpTags !== false && isFollowUp && (
