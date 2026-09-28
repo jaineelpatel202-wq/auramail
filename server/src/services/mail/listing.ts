@@ -1,11 +1,14 @@
 /**
  * OWNER: Agent A — message/thread list queries (unified, account, folder views) with cursor pagination.
  */
-import type { Address, Folder, MessageListQuery, MessageSummary, Paginated, SpecialUse, ThreadSummary } from '@shared/types';
+import type { Address, Folder, MailCategory, MessageListQuery, MessageSummary, Paginated, SpecialUse, ThreadOutlineEntry, ThreadSummary } from '@shared/types';
 import { db, placeholders } from '../../db';
 import { HttpError } from '../../lib/http';
-import { decodeFolder, decodeMeta, getFolderRow, labelIdsOf, rowToSummary, SUMMARY_COLUMNS, type FolderRow, type MessageRow, type StoredMeta } from '../store';
+import { decodeFolder, decodeMeta, dedupeThreadRows, getFolderRow, labelIdsOf, rowToSummary, SUMMARY_COLUMNS, type FolderRow, type MessageRow, type StoredMeta } from '../store';
 import { decodeCursor, encodeCursor } from './util';
+
+/** Conversations longer than this ship no outline; the reading pane falls back to its skeleton. */
+const OUTLINE_MAX = 40;
 
 const M_COLUMNS = SUMMARY_COLUMNS.split(',')
   .map((c) => `m.${c.trim()}`)
@@ -195,6 +198,34 @@ export function listThreadSummaries(userId: string, q: MessageListQuery): Pagina
       }
       const rows = [...unique.values()];
       const entries = rows.map((row) => ({ row, meta: metaOf(row) }));
+      /*
+       * The conversation as the reading pane will list it, so a click can draw it at once.
+       *
+       * Deliberately NOT `rows` above. That set is scoped to the mailbox being viewed and filtered for the
+       * list's purposes; `getThreadDetail` applies no scope at all. Building the outline from the list's own
+       * set would mean the pane drew one set of messages and then redrew with another — which is worse than
+       * the skeleton it replaces. So it runs the DETAIL's rule over the whole, unscoped thread, which is
+       * already loaded here and already decoded for `participantsOf`. No extra query, no extra decrypt.
+       */
+      const detailRows = dedupeThreadRows(wholeByThread.get(g.thread_id) ?? []);
+      const outline: ThreadOutlineEntry[] | undefined =
+        detailRows.length > OUTLINE_MAX
+          ? undefined
+          : detailRows.map((r) => ({
+              id: r.id,
+              accountId: r.account_id,
+              folderId: r.folder_id,
+              from: metaOf(r).from,
+              date: r.date,
+              seen: !!r.seen,
+              flagged: !!r.flagged,
+              isOutgoing: !!r.is_outgoing,
+              isDraft: !!r.is_draft,
+              isSpam: !!r.is_spam,
+              hasAttachments: !!r.has_attachments,
+              category: r.category as MailCategory,
+              labelIds: labelIdsOf(userId, r),
+            }));
       items.push({
         threadId: g.thread_id,
         latest: rowToSummary(userId, latest, metaOf(latest)),
@@ -208,6 +239,7 @@ export function listThreadSummaries(userId: string, q: MessageListQuery): Pagina
         accountIds: [...new Set(rows.map((r) => r.account_id))],
         lastDate: g.last_date,
         labelIds: [...new Set(rows.flatMap((r) => labelIdsOf(userId, r)))],
+        outline,
       });
     }
   }

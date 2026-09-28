@@ -351,16 +351,21 @@ export function getMessageSummaries(userId: string, ids: string[]): MessageSumma
  * Whole conversation across every folder (Inbox, Sent, Archive…), oldest first.
  * Duplicates of the same Message-ID (e.g. Gmail "All Mail" copies) are collapsed, preferring non-"all" folders.
  */
-export function getThreadDetail(userId: string, threadId: string): ThreadDetail | null {
-  const rows = db
-    .prepare<[string, string], MessageRow & { special_use: SpecialUse | null }>(
-      `SELECT m.*, f.special_use FROM messages m JOIN folders f ON f.id = m.folder_id
-       WHERE m.user_id = ? AND m.thread_id = ? ORDER BY m.date ASC`,
-    )
-    .all(userId, threadId);
-  if (rows.length === 0) return null;
-  const byMsgId = new Map<string, MessageRow & { special_use: SpecialUse | null }>();
-  const unique: (MessageRow & { special_use: SpecialUse | null })[] = [];
+/**
+ * One copy of each message in a conversation, preferring the real mailbox over an archive copy.
+ *
+ * The same email is often filed more than once — Gmail keeps a copy in All Mail beside the one in the Inbox,
+ * a starred message appears twice — and a conversation that listed them all would show you the same email
+ * three times. Identity is the hashed Message-ID; a message that carries no Message-ID header cannot be
+ * matched to anything and is kept as it is.
+ *
+ * Exported because the message list builds each row's outline from the same rule. The reading pane and the
+ * list must agree on what a conversation contains, or the pane would be drawn with one set of messages and
+ * then redrawn with another.
+ */
+export function dedupeThreadRows<T extends { id: string; message_id_hash: string | null; special_use: SpecialUse | null }>(rows: T[]): T[] {
+  const byMsgId = new Map<string, T>();
+  const unique: T[] = [];
   for (const r of rows) {
     if (!r.message_id_hash) {
       unique.push(r);
@@ -375,7 +380,18 @@ export function getThreadDetail(userId: string, threadId: string): ThreadDetail 
       byMsgId.set(r.message_id_hash, r);
     }
   }
-  const messages = unique.map((r) => rowToDetail(userId, r));
+  return unique;
+}
+
+export function getThreadDetail(userId: string, threadId: string): ThreadDetail | null {
+  const rows = db
+    .prepare<[string, string], MessageRow & { special_use: SpecialUse | null }>(
+      `SELECT m.*, f.special_use FROM messages m JOIN folders f ON f.id = m.folder_id
+       WHERE m.user_id = ? AND m.thread_id = ? ORDER BY m.date ASC`,
+    )
+    .all(userId, threadId);
+  if (rows.length === 0) return null;
+  const messages = dedupeThreadRows(rows).map((r) => rowToDetail(userId, r));
   const subject = messages.find((m) => !m.isOutgoing)?.subject ?? messages[0].subject;
   return { threadId, subject: normalizeSubject(subject) || subject, messages };
 }

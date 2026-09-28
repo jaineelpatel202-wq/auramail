@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from 'react';
-import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData, type QueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient, type InfiniteData, type QueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import type {
   AccountStatus,
@@ -94,6 +94,15 @@ export function useMessageList(query: MessageListQuery, enabled = true) {
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     enabled,
+    /*
+     * Keep the mail you are looking at on screen while the next mailbox loads.
+     *
+     * Every folder switch, category filter and unread toggle used to blank the list to skeleton rows and wait.
+     * Against a server that can take a second or more to answer, that is the app's most frequent spinner, and it
+     * throws away a perfectly good screen to show you nothing. The previous page now stays until the new one
+     * arrives; callers dim it through `isPlaceholderData` so it is clearly not the answer yet.
+     */
+    placeholderData: keepPreviousData,
   });
 }
 

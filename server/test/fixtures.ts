@@ -1,4 +1,4 @@
-import type { Address } from '@shared/types';
+import type { Address, SpecialUse } from '@shared/types';
 import { db } from '../src/db';
 import { encryptJson } from '../src/crypto/cipher';
 import { newId } from '../src/lib/ids';
@@ -31,11 +31,27 @@ export function addAccount(userId: string, email: string) {
   return { userId, accountId: account.id, folderId };
 }
 
+/** Another mailbox on an existing account — Sent, Archive, Trash, Gmail's All Mail. */
+export function addFolder(ctx: { userId: string; accountId: string }, specialUse: SpecialUse, name = specialUse) {
+  const folderId = newId();
+  db.prepare(
+    'INSERT INTO folders (id, user_id, account_id, path_hash, data_enc, special_use, depth, sort_order, selectable) VALUES (?, ?, ?, ?, ?, ?, 0, 1, 1)',
+  ).run(
+    folderId,
+    ctx.userId,
+    ctx.accountId,
+    folderPathHash(ctx.userId, `${name}-${ctx.accountId}`),
+    encryptJson(ctx.userId, { path: name, name, delimiter: '/' }),
+    specialUse,
+  );
+  return folderId;
+}
+
 const addr = (address: string): Address => ({ name: '', address });
 
 export function addMail(
   ctx: { userId: string; accountId: string; folderId: string },
-  opts: { subject: string; from: string; to?: string[]; date: number; messageId?: string; inReplyTo?: string; outgoing?: boolean; text?: string },
+  opts: { subject: string; from: string; to?: string[]; date: number; messageId?: string; inReplyTo?: string; outgoing?: boolean; text?: string; folderId?: string },
 ) {
   const meta: StoredMeta = {
     subject: opts.subject,
@@ -53,7 +69,7 @@ export function addMail(
   };
   return insertMessage(ctx.userId, {
     accountId: ctx.accountId,
-    folderId: ctx.folderId,
+    folderId: opts.folderId ?? ctx.folderId,
     uid: null,
     date: opts.date,
     size: 100,

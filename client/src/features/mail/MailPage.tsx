@@ -412,6 +412,7 @@ function MailWorkspace({ route }: { route: MailRoute }) {
               scope={scope}
               items={items}
               isLoading={list.isLoading || settingsLoading}
+              isStale={list.isPlaceholderData}
               isError={list.isError}
               error={list.error}
               isFetching={list.isFetching}

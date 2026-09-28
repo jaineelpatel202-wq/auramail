@@ -324,6 +324,32 @@ export interface MessageDetail extends MessageSummary {
   security: { pgp: PgpState; signatureValid?: boolean; signedBy?: string };
 }
 
+/**
+ * One message of a conversation, as the reading pane will list it.
+ *
+ * Enough to draw the row — who, when, read, flagged, attachment, which mailbox — and nothing that costs
+ * anything to produce: no subject, no snippet, no body. It exists so that clicking a conversation can draw
+ * the real conversation immediately, instead of a grey skeleton, while the bodies are fetched.
+ *
+ * These are exactly the messages GET /threads/:id will return, in the same order (oldest first) and through
+ * the same de-duplication, so nothing appears, disappears or moves when the real data lands.
+ */
+export interface ThreadOutlineEntry {
+  id: ID;
+  accountId: ID;
+  folderId: ID;
+  from: Address;
+  date: Millis;
+  seen: boolean;
+  flagged: boolean;
+  isOutgoing: boolean;
+  isDraft: boolean;
+  isSpam: boolean;
+  hasAttachments: boolean;
+  category: MailCategory;
+  labelIds: ID[];
+}
+
 export interface ThreadSummary {
   threadId: ID;
   latest: MessageSummary;
@@ -339,6 +365,8 @@ export interface ThreadSummary {
   lastDate: Millis;
   /** Custom labels on any email in the conversation */
   labelIds: ID[];
+  /** The conversation's messages, for an instant first paint. Absent for very large threads. */
+  outline?: ThreadOutlineEntry[];
 }
 
 export interface ThreadDetail {

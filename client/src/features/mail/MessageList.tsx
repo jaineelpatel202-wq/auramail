@@ -37,6 +37,8 @@ export interface MessageListProps {
   scope: MailScope;
   items: ListItem[];
   isLoading: boolean;
+  /** Showing the previous mailbox while this one loads — same rows, dimmed, not yet the answer. */
+  isStale?: boolean;
   isError: boolean;
   error: unknown;
   isFetching: boolean;
@@ -73,6 +75,7 @@ export function MessageList(props: MessageListProps) {
     scope,
     items,
     isLoading,
+    isStale,
     isError,
     error,
     isFetchingNextPage,
@@ -189,7 +192,14 @@ export function MessageList(props: MessageListProps) {
 
       {/* list */}
       <div className="relative flex min-h-0 flex-1 flex-col">
-      <div ref={scrollRef} className="scroll-area relative min-h-0 flex-1 py-2" role="listbox" aria-multiselectable onScroll={(e) => setScrolled((e.target as HTMLElement).scrollTop > 160)}>
+      <div
+        ref={scrollRef}
+        className={cn('scroll-area relative min-h-0 flex-1 py-2 transition-opacity duration-150', isStale && 'opacity-55')}
+        aria-busy={isStale || undefined}
+        role="listbox"
+        aria-multiselectable
+        onScroll={(e) => setScrolled((e.target as HTMLElement).scrollTop > 160)}
+      >
         {isLoading ? (
           <div className="flex flex-col gap-1">
             {Array.from({ length: 8 }).map((_, i) => (
