@@ -8,6 +8,16 @@ struct ThreadView: View {
     @Environment(\.aura) private var theme
     @State private var detail: ThreadDetail?
     @State private var error: String?
+
+    /*
+     * What to draw: the server's answer when it is here, and until then the conversation built from the list
+     * row, so clicking shows the conversation instead of a spinner.
+     *
+     * `detail` stays the only thing anything with an effect reads — reply, forward, and marking read all wait
+     * for it. This is for drawing, not for deciding.
+     */
+    private var shown: ThreadDetail? { detail ?? model.threads.first { $0.threadId == threadId }?.provisionalDetail }
+    private var provisional: Bool { detail == nil && shown != nil }
     @State private var expanded: [String: Bool] = [:]
     @State private var movePicker = false
 
@@ -16,7 +26,7 @@ struct ThreadView: View {
             actionBar
             Rectangle().fill(Color.hairline).frame(height: 1)
             Group {
-                if let d = detail {
+                if let d = shown {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) {
                             Text(d.subject.isEmpty ? "(no subject)" : d.subject)
@@ -42,7 +52,9 @@ struct ThreadView: View {
                                 let open = expanded[m.id] ?? (age == d.messages.count - 1 || (!m.seen && age >= d.messages.count - 3))
                                 MessageCard(m: m, open: open, thread: d) { expanded[m.id] = !open }
                             }
-                            if let last = d.messages.last {
+                            // Reply quotes the message it answers, so these wait for the real bodies rather
+                            // than composing from an outline that has none.
+                            if let last = d.messages.last, !provisional {
                                 HStack(spacing: 8) {
                                     Button { model.compose = replyDraft(model, last, "reply") } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
                                         .auraButton(model.settings.sending.defaultReply == "reply" ? .primary : .secondary)
@@ -68,19 +80,20 @@ struct ThreadView: View {
         }
         .task(id: model.threadReload) { await load() }
         .onExitCommand { if fullscreen { model.selectedThread = nil } }
-        .sheet(isPresented: $movePicker) { MovePicker(accountId: detail?.messages.last?.accountId) { id in model.act([threadId], "move", folderId: id) } }
+        .sheet(isPresented: $movePicker) { MovePicker(accountId: shown?.messages.last?.accountId) { id in model.act([threadId], "move", folderId: id) } }
     }
 
     private var actionBar: some View {
-        let flagged = detail?.messages.contains { $0.flagged } == true
-        let isJunk = model.folder(detail?.messages.last?.folderId)?.specialUse == "junk"
-        let applied = Set(detail?.messages.flatMap { $0.labelIds ?? [] } ?? [])
+        let flagged = shown?.messages.contains { $0.flagged } == true
+        let isJunk = model.folder(shown?.messages.last?.folderId)?.specialUse == "junk"
+        let applied = Set(shown?.messages.flatMap { $0.labelIds ?? [] } ?? [])
         return HStack(spacing: 2) {
             if fullscreen {
                 Button { model.selectedThread = nil } label: { Label("Back", systemImage: "chevron.left") }.auraButton(.ghost, .small)
                     .keyboardShortcut("[", modifiers: .command)
                 Rectangle().fill(Color.hairline).frame(width: 1, height: 18).padding(.horizontal, 6)
             }
+            // Reply and forward quote the message they answer, so they wait for the real bodies.
             if let last = detail?.messages.last {
                 let mode = model.settings.sending.defaultReply
                 IconButton(symbol: mode == "replyAll" ? "arrowshape.turn.up.left.2" : "arrowshape.turn.up.left", help: mode == "replyAll" ? "Reply all" : "Reply") {
@@ -89,7 +102,7 @@ struct ThreadView: View {
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 IconButton(symbol: "arrowshape.turn.up.right", help: "Forward") { model.compose = replyDraft(model, last, "forward") }
             }
-            if (detail?.messages.count ?? 0) > 1 {
+            if (shown?.messages.count ?? 0) > 1 {
                 let newestFirst = model.settings.reading.threadOrder != "oldest"
                 IconButton(symbol: newestFirst ? "arrow.down.to.line" : "arrow.up.to.line",
                            help: newestFirst ? "Newest message first — switch to oldest first" : "Oldest message first — switch to newest first") {
@@ -115,7 +128,7 @@ struct ThreadView: View {
                 Menu("Categorize") {
                     ForEach(FilterText.categories, id: \.0) { c in
                         Button { model.act([threadId], "categorize", category: c.0) } label: {
-                            if detail?.messages.last?.category == c.0 { Label(c.1, systemImage: "checkmark") } else { Text(c.1) }
+                            if shown?.messages.last?.category == c.0 { Label(c.1, systemImage: "checkmark") } else { Text(c.1) }
                         }
                     }
                 }

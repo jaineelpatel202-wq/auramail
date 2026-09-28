@@ -326,6 +326,24 @@ struct MessageDetail: Codable, Identifiable, Hashable {
     var isFollowUp: Bool?
 }
 
+/// One message of a conversation, as the reading pane will list it — enough to draw the row, nothing more.
+/// Mirrors shared/types.ts `ThreadOutlineEntry`.
+struct ThreadOutlineEntry: Codable, Identifiable, Hashable {
+    let id: String
+    let accountId: String
+    let folderId: String
+    var from: Address
+    var date: Double
+    var seen: Bool
+    var flagged: Bool
+    var isOutgoing: Bool
+    var isDraft: Bool
+    var isSpam: Bool
+    var hasAttachments: Bool
+    var category: String
+    var labelIds: [String]
+}
+
 struct ThreadSummary: Codable, Identifiable, Hashable {
     var id: String { threadId }
     let threadId: String
@@ -338,6 +356,44 @@ struct ThreadSummary: Codable, Identifiable, Hashable {
     var isFollowUp: Bool
     var lastDate: Double
     var labelIds: [String]?
+    /// The conversation's messages, when the server sent them. See `provisionalDetail`.
+    var outline: [ThreadOutlineEntry]?
+
+    /*
+     * The conversation drawn from this row, for the moment between the click and the server's answer.
+     *
+     * Every message here is real: the ids, senders, dates and read state come from the outline, which is the
+     * reading pane's own row set under the reading pane's own de-duplication. So nothing appears, moves or
+     * vanishes when the real reply lands — the cards gain their text.
+     *
+     * `bodyPending` is deliberately left nil. Setting it would make each card fetch its own body, which is the
+     * wait this exists to remove. The one message this row fully describes carries its snippet, so there is
+     * something real to read at once.
+     */
+    var provisionalDetail: ThreadDetail? {
+        guard let outline, !outline.isEmpty else { return nil }
+        let messages = outline.map { e -> MessageDetail in
+            if e.id == latest.id {
+                return MessageDetail(
+                    id: e.id, accountId: e.accountId, folderId: e.folderId, threadId: threadId,
+                    subject: latest.subject, from: latest.from, to: latest.to, cc: [], bcc: [], replyTo: [],
+                    snippet: latest.snippet, date: e.date, seen: e.seen, flagged: e.flagged,
+                    isOutgoing: e.isOutgoing, attachments: [], labelIds: e.labelIds,
+                    html: nil, text: latest.snippet.isEmpty ? nil : latest.snippet, bodyPending: nil,
+                    security: nil, category: e.category, isDraft: e.isDraft, isSpam: e.isSpam, isFollowUp: nil,
+                )
+            }
+            return MessageDetail(
+                id: e.id, accountId: e.accountId, folderId: e.folderId, threadId: threadId,
+                subject: "", from: e.from, to: [], cc: [], bcc: [], replyTo: [],
+                snippet: "", date: e.date, seen: e.seen, flagged: e.flagged,
+                isOutgoing: e.isOutgoing, attachments: [], labelIds: e.labelIds,
+                html: nil, text: nil, bodyPending: nil,
+                security: nil, category: e.category, isDraft: e.isDraft, isSpam: e.isSpam, isFollowUp: nil,
+            )
+        }
+        return ThreadDetail(threadId: threadId, subject: latest.subject, messages: messages)
+    }
 }
 
 struct ThreadDetail: Codable { let threadId: String; var subject: String; var messages: [MessageDetail] }
