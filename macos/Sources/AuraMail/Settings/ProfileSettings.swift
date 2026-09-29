@@ -41,6 +41,11 @@ struct ProfileSettings: View {
                             Text(model.api.serverURL.replacingOccurrences(of: "https://", with: "")).auraFont(12.5, .medium).foregroundStyle(.ink2)
                                 .lineLimit(1).truncationMode(.middle).frame(maxWidth: 240, alignment: .trailing).textSelection(.enabled)
                         }
+                        SettingRow(title: "Version", description: "Quote this if you report a problem — it identifies the exact build.") {
+                            Text(APIClient.buildDescription)
+                                .auraFont(12, .regular).monospaced()
+                                .foregroundStyle(.ink3).textSelection(.enabled)
+                        }
                         SettingRow(title: "Sign out", description: "Removes the sign-in token from this Mac.") {
                             Button { model.logout() } label: { Label("Sign out", systemImage: "rectangle.portrait.and.arrow.right") }.auraButton(.secondary, .small)
                         }

@@ -79,9 +79,22 @@ final class APIClient: @unchecked Sendable {
     let encoder = JSONEncoder()
     private let redirectGuard = RedirectGuard()
 
+    /// Which build this is, for the About row and for the server's logs: "1.0.0 (71) · 55ff4b4".
+    static let buildDescription: String = {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let version = info["CFBundleShortVersionString"] as? String ?? "dev"
+        let build = info["CFBundleVersion"] as? String ?? "0"
+        let sha = info["AuraMailGitSHA"] as? String
+        return sha.map { "\(version) (\(build)) · \($0)" } ?? "\(version) (\(build))"
+    }()
+
     static let userAgent: String = {
-        let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
-        return "AuraMail-Mac/\(v)"
+        let info = Bundle.main.infoDictionary ?? [:]
+        let version = info["CFBundleShortVersionString"] as? String ?? "dev"
+        let build = info["CFBundleVersion"] as? String ?? "0"
+        // The build number rides along so a support question — "which one are you on?" — is answerable from a
+        // server log line rather than from asking.
+        return "AuraMail-Mac/\(version) (\(build))"
     }()
 
     init() {

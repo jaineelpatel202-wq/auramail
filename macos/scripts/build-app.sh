@@ -21,11 +21,24 @@ for arg in "$@"; do
   esac
 done
 
-echo "Building $CONFIG…"
+# Version stamped from git, so two builds are never the same number.
+#
+# CFBundleVersion has to increase for macOS to treat a build as newer, and "1" forever meant every build this
+# project ever produced called itself 1.0.0 (1) — in Finder, in crash reports, in the server's logs. The commit
+# count increases with every commit and never goes backwards, which is exactly the contract. The short SHA says
+# WHICH commit, and a tree with uncommitted changes says so rather than pretending to be that commit.
+VERSION_NAME="$(awk -F" = " '/MARKETING_VERSION/{gsub(/;/,"",$2); print $2; exit}' AuraMail.xcodeproj/project.pbxproj)"
+VERSION_NAME="${VERSION_NAME:-1.0.0}"
+BUILD_NUMBER="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
+GIT_SHA="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
+if ! git diff --quiet HEAD -- . 2>/dev/null; then GIT_SHA="$GIT_SHA-dirty"; fi
+
+echo "Building $CONFIG — build $BUILD_NUMBER ($GIT_SHA)…"
 # DerivedData deliberately left where Xcode puts it, OUTSIDE this repository. The repo usually lives on an
 # iCloud-synced Desktop, which stamps FinderInfo onto files it touches, and codesign refuses to sign a bundle
 # carrying one ("resource fork, Finder information, or similar detritus not allowed").
-xcodebuild -project AuraMail.xcodeproj -scheme AuraMail -configuration "$CONFIG" "${ARCHFLAGS[@]}" build
+xcodebuild -project AuraMail.xcodeproj -scheme AuraMail -configuration "$CONFIG" "${ARCHFLAGS[@]}" \
+  CURRENT_PROJECT_VERSION="$BUILD_NUMBER" build
 APP="$(xcodebuild -project AuraMail.xcodeproj -scheme AuraMail -configuration "$CONFIG" -showBuildSettings 2>/dev/null \
       | awk -F' = ' '/ BUILT_PRODUCTS_DIR /{d=$2} / FULL_PRODUCT_NAME /{n=$2} END{print d"/"n}')"
 [[ -d "$APP" ]] || { echo "built app not found at $APP" >&2; exit 1; }
@@ -38,10 +51,16 @@ mkdir -p ~/Applications
 rm -rf ~/Applications/AuraMail.app
 cp -R "$APP" ~/Applications/AuraMail.app
 xattr -cr ~/Applications/AuraMail.app
+# Which commit this is, readable from the app itself. Written after copying, so the build in DerivedData is not
+# touched, and re-signed because changing Info.plist invalidates the signature Xcode just applied.
+/usr/libexec/PlistBuddy -c "Add :AuraMailGitSHA string $GIT_SHA" ~/Applications/AuraMail.app/Contents/Info.plist >/dev/null 2>&1 \
+  || /usr/libexec/PlistBuddy -c "Set :AuraMailGitSHA $GIT_SHA" ~/Applications/AuraMail.app/Contents/Info.plist
+codesign --force --options runtime --sign - ~/Applications/AuraMail.app
 codesign --verify --strict ~/Applications/AuraMail.app
 
 echo
 echo "  ~/Applications/AuraMail.app   $(du -sh ~/Applications/AuraMail.app | cut -f1)  $(lipo -archs ~/Applications/AuraMail.app/Contents/MacOS/AuraMail)"
+echo "  version $VERSION_NAME ($BUILD_NUMBER) — $GIT_SHA"
 echo "  open ~/Applications/AuraMail.app"
 echo
 echo "Signed to run locally. To give it to anyone else you need a Developer ID certificate and notarisation,"
