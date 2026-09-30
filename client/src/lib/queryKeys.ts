@@ -11,6 +11,8 @@ export const qk = {
   message: (id: string) => ['message', id] as const,
   threadAll: ['thread'] as const,
   thread: (id: string) => ['thread', id] as const,
+  /** The invitation an email carries, for the Accept/Decline card in the reading pane. */
+  invite: (messageId: string) => ['invite', messageId] as const,
   searchAll: ['search'] as const,
   search: (query: object) => ['search', query] as const,
   contacts: (query: object) => ['contacts', query] as const,

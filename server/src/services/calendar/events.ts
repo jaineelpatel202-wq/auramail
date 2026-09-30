@@ -235,6 +235,22 @@ export function listCalendar(userId: string, opts: { from: number; to: number; a
     .sort((a, b) => a.start - b.start);
 }
 
+/**
+ * The invitation an email carries, if it carries one.
+ *
+ * The reading pane needs this to put Accept and Decline beside the message itself. Everything it returns was
+ * already parsed when the mail arrived; this only finds it by the email it came from, which `calendar_events`
+ * has recorded all along.
+ */
+export function getInviteForMessage(userId: string, messageId: string): CalendarEntry | null {
+  const row = db
+    .prepare<[string, string], InviteRow>(
+      'SELECT id, account_id, message_id, uid, sequence, starts_at, ends_at, all_day, status, data_enc, updated_at FROM calendar_events WHERE user_id = ? AND message_id = ? LIMIT 1',
+    )
+    .get(userId, messageId);
+  return row ? inviteToEntry(userId, row) : null;
+}
+
 export function getCalendarEntry(userId: string, id: string): CalendarEntry {
   const row = db
     .prepare<[string, string], InviteRow>('SELECT id, account_id, message_id, uid, sequence, starts_at, ends_at, all_day, status, data_enc, updated_at FROM calendar_events WHERE id = ? AND user_id = ?')

@@ -5,7 +5,7 @@ import { uid } from '../auth/sessions';
 import { countAttempt } from '../auth/throttle';
 import { buildIcs, createCalendarEvent, icsFilename } from '../services/integrations';
 import { cancelMeeting, createMeeting, getMeeting, listMeetings } from '../services/calendar/meetings';
-import { backfillInvites, getCalendarEntry, listCalendar, rsvpToInvite } from '../services/calendar/events';
+import { backfillInvites, getCalendarEntry, getInviteForMessage, listCalendar, rsvpToInvite } from '../services/calendar/events';
 
 /** OWNER: Agent D (platform). Add events to Google / Outlook calendars, or download an .ics file. */
 export const calendarRouter = Router();
@@ -135,6 +135,16 @@ calendarRouter.get(
   '/entries/:id',
   route((req, res) => {
     res.json(getCalendarEntry(uid(req), String(req.params.id)));
+  }),
+);
+
+/** The invitation an email carries, for the Accept/Decline card in the reading pane. 204 when it carries none. */
+calendarRouter.get(
+  '/invite/:messageId',
+  route((req, res) => {
+    const entry = getInviteForMessage(uid(req), String(req.params.messageId));
+    if (!entry) return res.status(204).end();
+    res.json(entry);
   }),
 );
 
