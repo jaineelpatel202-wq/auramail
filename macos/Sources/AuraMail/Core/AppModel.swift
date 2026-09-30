@@ -532,7 +532,14 @@ final class AppModel {
     }
 
     private func query(_ cursor: String?) -> [String: String?] {
-        mailbox.query.merging(["threaded": "true", "limit": "50", "cursor": cursor, "unreadOnly": unreadOnly ? "true" : nil, "category": category]) { $1 }
+        // Settings offers a "conversation view" switch and this used to ignore it, so turning it off changed the
+        // web and did nothing here — a setting that lies about what it controls.
+        mailbox.query.merging([
+            "threaded": settings.reading.conversationView ? "true" : "false",
+            "limit": "50", "cursor": cursor,
+            "unreadOnly": unreadOnly ? "true" : nil,
+            "category": category,
+        ]) { $1 }
     }
 
     func reloadList() {
@@ -643,9 +650,21 @@ final class AppModel {
         let removes: Set = ["archive", "trash", "delete", "spam", "not_spam", "move"]
         let categoryChangeHides = action == "categorize" && self.category != nil && category != self.category
         if removes.contains(action) || categoryChangeHides {
+            /*
+             * Open the next conversation rather than emptying the pane.
+             *
+             * Archiving used to leave you looking at nothing, so working down a mailbox meant archive, click,
+             * read, archive, click — half of it spent re-finding your place. The web has advanced to the next
+             * message since it shipped.
+             */
+            let next: String? = {
+                guard let s = selectedThread, ids.contains(s), let i = threads.firstIndex(where: { $0.threadId == s }) else { return selectedThread }
+                let rest = threads.enumerated().filter { !ids.contains($0.element.threadId) }
+                return (rest.first { $0.offset > i } ?? rest.last { $0.offset < i })?.element.threadId
+            }()
             threads.removeAll { ids.contains($0.threadId) }
             checked.subtract(ids)
-            if let s = selectedThread, ids.contains(s) { selectedThread = nil }
+            if let s = selectedThread, ids.contains(s) { selectedThread = next }
         } else {
             threads = threads.map { t in
                 guard ids.contains(t.threadId) else { return t }
@@ -667,7 +686,30 @@ final class AppModel {
                 let msg = ["archive": "archived", "trash": "moved to Trash", "delete": "deleted permanently", "spam": "marked as junk",
                            "not_spam": "moved to Inbox", "move": "moved", "label": "labelled", "unlabel": "label removed",
                            "categorize": "recategorized"][action]
-                if let msg { show(n.isEmpty ? msg.prefix(1).uppercased() + msg.dropFirst() : n + msg) }
+                /*
+                 * Undo, on the actions that move mail out from under you.
+                 *
+                 * Archive is one unmodified key. Until now the toast that told you it had happened offered no way
+                 * back, so a mistyped `e` meant going to find the mail in Archive and moving it home by hand —
+                 * while the web has offered Undo on every one of these since it shipped. The toast already
+                 * supported an action; nothing was passing one.
+                 *
+                 * It undoes by moving the mail back to the folder it came from, which is what the web does. Not
+                 * offered for a permanent delete, because there is genuinely nothing to undo, and not across
+                 * accounts or when the source folder cannot be identified.
+                 */
+                let undoable = ["archive", "trash", "spam", "not_spam", "move"]
+                let sources = Dictionary(grouping: before.filter { ids.contains($0.threadId) }, by: { $0.latest.folderId })
+                if let msg {
+                    let text = n.isEmpty ? msg.prefix(1).uppercased() + msg.dropFirst() : n + msg
+                    if undoable.contains(action), sources.count == 1, let (home, rows) = sources.first {
+                        show(String(text), action: "Undo") { [weak self] in
+                            self?.act(rows.map(\.threadId), "move", folderId: home)
+                        }
+                    } else {
+                        show(String(text))
+                    }
+                }
                 if !removes.contains(action) { threadReload += 1 }
                 // The badges come back with the result; reloading the whole list to learn them was a round trip
                 // spent on something the server had already told us.
