@@ -34,6 +34,8 @@ export interface MessageRowProps {
   onOpen: (item: ListItem, e: MouseEvent) => void;
   onCheck: (item: ListItem, e: MouseEvent) => void;
   onQuickAction?: (item: ListItem, action: QuickAction) => void;
+  /** Right-click: the menu opens at the pointer. */
+  onContextMenu?: (item: ListItem, at: { x: number; y: number }) => void;
 }
 
 function recipients(item: ListItem) {
@@ -60,6 +62,7 @@ function MessageRowImpl({
   onOpen,
   onCheck,
   onQuickAction,
+  onContextMenu,
 }: MessageRowProps) {
   const m = item.latest;
   const unread = item.unreadCount > 0;
@@ -79,6 +82,14 @@ function MessageRowImpl({
       aria-selected={selected}
       data-row-key={item.key}
       onClick={(e) => onOpen(item, e)}
+      onContextMenu={
+        onContextMenu
+          ? (e) => {
+              e.preventDefault();
+              onContextMenu(item, { x: e.clientX, y: e.clientY });
+            }
+          : undefined
+      }
       className="group relative mx-2 flex cursor-default select-none gap-3 rounded-[16px] pr-3 pl-4 row-py"
     >
       {/* backgrounds */}

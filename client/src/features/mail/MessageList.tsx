@@ -54,6 +54,7 @@ export interface MessageListProps {
   onCheck: (item: ListItem, e: MouseEvent) => void;
   onCheckAll: (all: boolean) => void;
   onQuickAction: (item: ListItem, action: QuickAction) => void;
+  onRowContextMenu?: (item: ListItem, at: { x: number; y: number }) => void;
   onBulk: (action: BulkAction) => void;
   onBulkMove: (folder: Folder) => void;
   onBulkLabel: (labelId: string, add: boolean) => void;
@@ -89,6 +90,7 @@ export function MessageList(props: MessageListProps) {
     onOpen,
     onCheck,
     onQuickAction,
+    onRowContextMenu,
     category,
     onCategory,
     unreadOnly,
@@ -248,6 +250,7 @@ export function MessageList(props: MessageListProps) {
                     onOpen={onOpen}
                     onCheck={onCheck}
                     onQuickAction={onQuickAction}
+                    onContextMenu={onRowContextMenu}
                   />
                 </motion.div>
               ))}

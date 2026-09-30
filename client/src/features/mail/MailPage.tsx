@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } fr
 import { Navigate, useLocation, useSearchParams } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { MotionConfig } from 'motion/react';
+import { Archive, Flag, MailOpen, ShieldAlert, Trash2 } from 'lucide-react';
+import { MenuItem, MenuSeparator } from '@/components/ui';
 import { toast } from 'sonner';
 import type { Account, Folder, MailCategory, ThreadDetail } from '@shared/types';
 import { errorMessage, post } from '@/lib/api';
@@ -13,6 +15,7 @@ import { FolderPane } from './FolderPane';
 import { useLabels } from './labels';
 import { ReadingEmpty, WelcomeEmpty } from './Illustrations';
 import { flattenPages, replyTarget, targetFromItem, useMailCommands, useMessageList, type ListItem, type RemoveAction } from './mailApi';
+import { RowContextMenu } from './RowContextMenu';
 import { isCategory, parseMailPath, resolveScope, routeToListQuery, showsCategories, type MailRoute } from './mailRoutes';
 import { MessageList, type BulkAction } from './MessageList';
 import type { QuickAction } from './MessageRow';
@@ -192,6 +195,22 @@ function MailWorkspace({ route }: { route: MailRoute }) {
   }, [commands]);
 
   const deleteAction: RemoveAction = scope.kind === 'trash' ? 'delete' : 'trash';
+
+  /*
+   * Right-click on a conversation.
+   *
+   * The same actions the Mac app has always offered, in the same order. When the row is part of the current
+   * selection the menu acts on the whole selection, as Outlook and Finder both do; when it is not, right-clicking
+   * selects that one row first, so the menu never acts on something the pointer is not on.
+   */
+  const [contextMenu, setContextMenu] = useState<{ item: ListItem; x: number; y: number } | null>(null);
+  const onRowContextMenu = useCallback(
+    (item: ListItem, at: { x: number; y: number }) => {
+      setChecked((prev) => (prev.has(item.key) ? prev : new Set<string>()));
+      setContextMenu({ item, ...at });
+    },
+    [setChecked],
+  );
 
   const onQuickAction = useCallback(
     (item: ListItem, action: QuickAction) => {
@@ -430,6 +449,7 @@ function MailWorkspace({ route }: { route: MailRoute }) {
               onCheck={onCheck}
               onCheckAll={onCheckAll}
               onQuickAction={onQuickAction}
+              onRowContextMenu={onRowContextMenu}
               onBulk={onBulk}
               onBulkMove={onBulkMove}
               onBulkLabel={onBulkLabel}
@@ -485,6 +505,43 @@ function MailWorkspace({ route }: { route: MailRoute }) {
           </section>
         )}
       </div>
+
+      {contextMenu && (
+        <RowContextMenu x={contextMenu.x} y={contextMenu.y} onClose={() => setContextMenu(null)}>
+          {(() => {
+            const item = contextMenu.item;
+            const items = checked.has(item.key) ? checkedItems : [item];
+            const run = (fn: () => void) => () => {
+              setContextMenu(null);
+              fn();
+            };
+            const unread = items.some((i) => i.unreadCount > 0);
+            const flagged = items.every((i) => i.flagged);
+            const n = items.length > 1 ? ` (${items.length})` : '';
+            return (
+              <>
+                <MenuItem icon={<MailOpen />} onClick={run(() => toggleRead(items))} shortcut="U">
+                  {unread ? `Mark as read${n}` : `Mark as unread${n}`}
+                </MenuItem>
+                <MenuItem icon={<Flag />} onClick={run(() => toggleFlag(items))} shortcut="S">
+                  {flagged ? `Remove flag${n}` : `Flag${n}`}
+                </MenuItem>
+                <MenuSeparator />
+                <MenuItem icon={<Archive />} onClick={run(() => void removeItems(items, 'archive'))} shortcut="E">
+                  Archive{n}
+                </MenuItem>
+                <MenuItem icon={<Trash2 />} danger onClick={run(() => void removeItems(items, deleteAction))} shortcut="⌫">
+                  {deleteAction === 'delete' ? `Delete for ever${n}` : `Move to Trash${n}`}
+                </MenuItem>
+                <MenuSeparator />
+                <MenuItem icon={<ShieldAlert />} onClick={run(() => void removeItems(items, scope.kind === 'junk' ? 'not_spam' : 'spam'))}>
+                  {scope.kind === 'junk' ? `Not junk${n}` : `Mark as junk${n}`}
+                </MenuItem>
+              </>
+            );
+          })()}
+        </RowContextMenu>
+      )}
     </MotionConfig>
   );
 }
