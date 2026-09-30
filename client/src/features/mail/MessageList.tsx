@@ -21,7 +21,7 @@ import {
 import type { Account, Folder, MailCategory } from '@shared/types';
 import { Button, EmptyState, IconButton, Popover, Spinner } from '@/components/ui';
 import { errorMessage } from '@/lib/api';
-import { CATEGORY_META, cn } from '@/lib/utils';
+import { CATEGORY_META, cn, listDateGroup } from '@/lib/utils';
 import { FolderPickerList } from './FolderPicker';
 import { LabelPicker } from './labels';
 import { MailboxIcon } from './icons';
@@ -225,7 +225,7 @@ export function MessageList(props: MessageListProps) {
         ) : (
           <>
             <AnimatePresence initial={false}>
-              {items.map((item) => (
+              {items.map((item, i) => (
                 <motion.div
                   key={item.key}
                   layout="position"
@@ -235,6 +235,12 @@ export function MessageList(props: MessageListProps) {
                   transition={springs.snappy}
                   className="mb-0.5"
                 >
+                  {/* A heading only where the day changes, so a long mailbox reads as a timeline. */}
+                  {(i === 0 || listDateGroup(items[i - 1].date) !== listDateGroup(item.date)) && (
+                    <h3 className="px-4 pt-3 pb-1.5 text-[0.6875rem] font-semibold tracking-wide text-fg-3 uppercase">
+                      {listDateGroup(item.date)}
+                    </h3>
+                  )}
                   <MessageRow
                     item={item}
                     selected={openKey === item.key}

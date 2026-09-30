@@ -7,6 +7,23 @@ export function cn(...inputs: ClassValue[]) {
 }
 
 /** List timestamp: 14:05 · Yesterday · Mon 3 · 12 Mar · 12/03/2023 */
+/**
+ * The heading a conversation sits under in the list: Today, Yesterday, This week, and then by month.
+ *
+ * What makes a long mailbox scannable is knowing roughly where you are in it without reading dates. Outlook has
+ * done this for twenty years and it is the reason its list reads as a timeline rather than a wall.
+ */
+export function listDateGroup(ms: number): string {
+  const d = new Date(ms);
+  if (isToday(d)) return 'Today';
+  if (isYesterday(d)) return 'Yesterday';
+  const days = (Date.now() - ms) / 86_400_000;
+  if (days < 7) return 'This week';
+  if (days < 14) return 'Last week';
+  if (days < 31) return 'This month';
+  return isThisYear(d) ? format(d, 'MMMM') : format(d, 'MMMM yyyy');
+}
+
 export function formatListDate(ms: number): string {
   const d = new Date(ms);
   if (isToday(d)) return format(d, 'HH:mm');
