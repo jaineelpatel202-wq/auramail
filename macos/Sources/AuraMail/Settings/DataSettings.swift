@@ -1,6 +1,12 @@
 import SwiftUI
 
 struct DataSettings: View {
+    @State private var byteSize = Self.formatted(CacheStore.sizeOnDisk())
+
+    static func formatted(_ bytes: Int) -> String {
+        bytes == 0 ? "Nothing stored" : ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+    }
+
     @Environment(AppModel.self) private var model
     @State private var pending: FlushScope?
 
@@ -42,7 +48,20 @@ struct DataSettings: View {
             }
             SettingsGroup(title: "This Mac") {
                 SettingsCard {
-                    SettingRow(title: "Sign out", description: "AuraMail keeps nothing on this Mac except your sign-in token and server address. Signing out removes the token.") {
+                    SettingRow(title: "Mail kept on this Mac",
+                               description: CacheStore.available
+                                 ? "Your conversation list and the conversations you open are stored here, encrypted with a key in your login keychain, so the app opens without waiting for the server. Anything running as you could still ask the keychain for that key — this protects a copy of the files taken elsewhere, not a compromised account."
+                                 : "Off. Your login keychain would not hold a key, and mail is never written unencrypted, so nothing is stored.") {
+                        HStack(spacing: 8) {
+                            Text(CacheStore.available ? byteSize : "Unavailable")
+                                .auraFont(12, .regular).monospaced().foregroundStyle(.ink3)
+                            if CacheStore.available {
+                                Button { CacheStore.clearMail(); byteSize = Self.formatted(CacheStore.sizeOnDisk()) } label: { Text("Clear") }
+                                    .auraButton(.secondary, .small)
+                            }
+                        }
+                    }
+                    SettingRow(title: "Sign out", description: "Removes your sign-in token, and the mail kept on this Mac along with the key that reads it.") {
                         Button { model.logout() } label: { Label("Sign out", systemImage: "rectangle.portrait.and.arrow.right") }.auraButton(.secondary, .small)
                     }
                 }

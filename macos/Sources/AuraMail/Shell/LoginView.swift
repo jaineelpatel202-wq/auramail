@@ -139,7 +139,7 @@ struct AuthScaffold<Content: View>: View {
                         .padding(26)
                         .frame(width: 400)
                         .glass(24, strong: true, floating: true)
-                    Label("Your mail stays on your server. Nothing is stored on this Mac.", systemImage: "lock.fill")
+                    Label("Your mail lives on your server. A copy is kept on this Mac, encrypted, and removed when you sign out.", systemImage: "lock.fill")
                         .auraFont(12, .medium).foregroundStyle(.ink2)
                 }
                 .padding(40)

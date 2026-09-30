@@ -2,9 +2,19 @@
 
 Native macOS client (SwiftUI, macOS 14+) for your AuraMail server.
 
-**Nothing is stored on the Mac.** Mail, folders and settings are fetched live from the server over an ephemeral
-URLSession (no HTTP cache, no cookie jar), and email bodies render in a non-persistent WebKit view. The only file kept
-is your sign-in token (`~/Library/Application Support/AuraMail/session`, readable only by you) plus the server address.
+**A copy of your mail is kept on this Mac, encrypted.** The conversation list and the conversations you have
+opened are stored under `~/Library/Application Support/AuraMail/cache`, each file sealed with AES-256-GCM under a
+key held in your login keychain and never written to disk. Signing out deletes both the files and the key. Your
+sign-in token lives in the keychain too; older versions wrote it to a plain file, which is migrated and deleted
+the first time this version runs.
+
+What the encryption is for: a copy of those files taken away from the running machine — a Time Machine backup, a
+cloud-synced folder, a disk out of a dead laptop, another account reading your home directory — is unreadable.
+What it is not for: this app is not sandboxed, so anything running as you can ask the keychain for the key, or
+simply take the session token and ask the server directly. The cache raises the cost of copying a file; it is not
+a defence against a compromised account.
+
+Email bodies still render in a non-persistent WebKit view, and the URLSession keeps no HTTP cache or cookie jar.
 Attachments you open in Quick Look go to a temp folder that is wiped when the preview closes and when the app quits.
 
 ## Features

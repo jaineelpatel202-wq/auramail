@@ -37,7 +37,7 @@ struct ProfileSettings: View {
 
                 SettingsGroup(title: "This Mac") {
                     SettingsCard {
-                        SettingRow(title: "Server", description: "Mail is loaded live from your server and never saved on this Mac. Only your sign-in token is kept.") {
+                        SettingRow(title: "Server", description: "Where your mail lives. This Mac keeps an encrypted copy so the app opens without waiting for it.") {
                             Text(model.api.serverURL.replacingOccurrences(of: "https://", with: "")).auraFont(12.5, .medium).foregroundStyle(.ink2)
                                 .lineLimit(1).truncationMode(.middle).frame(maxWidth: 240, alignment: .trailing).textSelection(.enabled)
                         }

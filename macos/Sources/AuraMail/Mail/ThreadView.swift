@@ -142,9 +142,14 @@ struct ThreadView: View {
 
     private func load() async {
         error = nil
+        // Last time's copy, so a conversation you have read before opens with its text already there.
+        if detail == nil, let cached: ThreadDetail = CacheStore.load(ThreadDetail.self, from: "thread|" + threadId) {
+            detail = cached
+        }
         do {
             let d = try await model.api.thread(threadId)
             detail = d
+            CacheStore.save(d, as: "thread|" + threadId)
             if model.settings.reading.markAsReadOnOpen, d.messages.contains(where: { !$0.seen }) {
                 try? await Task.sleep(for: .seconds(model.settings.reading.markAsReadDelaySeconds))
                 if !Task.isCancelled { model.act([threadId], "read") }

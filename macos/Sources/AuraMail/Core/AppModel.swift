@@ -313,6 +313,19 @@ final class AppModel {
          * is painted until authState() has come back and said so. This overlaps the waiting, it does not skip
          * the check.
          */
+        /*
+         * Put last session's mail on screen before asking the server anything.
+         *
+         * This is the whole point of keeping a copy: the window opens onto your inbox rather than onto a
+         * spinner, however long the server takes to confirm who you are. The rows are marked stale until the
+         * real ones arrive, and if the session turns out to be invalid `signedOut` wipes both the mail and the
+         * key before the sign-in screen appears.
+         */
+        if api.hasSession, CacheStore.enable(), let cached: [ThreadSummary] = CacheStore.load([ThreadSummary].self, from: listSlot), !cached.isEmpty {
+            threads = cached
+            listStale = true
+            phase = .signedIn
+        }
         Task {
             async let stateTask = api.authState()
             async let firstPage = try? await api.threads(query(nil))
@@ -369,6 +382,8 @@ final class AppModel {
     /// `firstPage` is the inbox fetched alongside the session check at boot, so the list is already there.
     func enter(_ u: User, firstPage: Page<ThreadSummary>? = nil) {
         if lockEnabled && phase != .signedIn { locked = true }
+        // Asks the keychain for a key. If it refuses, the cache stays off and the app behaves as it always did.
+        CacheStore.enable()
         user = u
         phase = .signedIn
         startRealtime()
@@ -379,6 +394,9 @@ final class AppModel {
             nextCursor = page.nextCursor
             listError = nil
             listLoading = false
+            // This path skips reloadList entirely, so the cache has to be written here too — otherwise the
+            // fastest boot, the one that already had its answer, is the one that never stores anything.
+            CacheStore.save(page.items, as: listSlot)
         } else {
             reloadList()
         }
@@ -393,6 +411,8 @@ final class AppModel {
 
     private func signedOut(_ reason: String?) {
         realtimeTask?.cancel()
+        // Signing out means signing out: the mail on disk and the key that could read it both go.
+        CacheStore.wipe()
         user = nil
         threads = []
         accounts = []
@@ -505,6 +525,12 @@ final class AppModel {
         reloadList()
     }
 
+    /// The slot this mailbox's first page is cached under — the view, not the cursor, so only page one is kept.
+    private var listSlot: String {
+        let parts = query(nil).sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value ?? "")" }
+        return "list|" + parts.joined(separator: "&")
+    }
+
     private func query(_ cursor: String?) -> [String: String?] {
         mailbox.query.merging(["threaded": "true", "limit": "50", "cursor": cursor, "unreadOnly": unreadOnly ? "true" : nil, "category": category]) { $1 }
     }
@@ -513,6 +539,17 @@ final class AppModel {
         if mailbox == .outbox { loadOutbox(); return }
         if inDrafts { loadServerDrafts() }
         listTask?.cancel()
+        /*
+         * Show what was here last time while the server is asked for what is here now.
+         *
+         * Against a host that takes the better part of a second to answer, the difference between this and an
+         * empty pane is the difference between an app that opens and an app you wait for. The rows are dimmed
+         * until the real ones land, so they are never passed off as current.
+         */
+        if threads.isEmpty, let cached: [ThreadSummary] = CacheStore.load([ThreadSummary].self, from: listSlot) {
+            threads = cached
+            listStale = true
+        }
         listLoading = true
         listError = nil
         listTask = Task {
@@ -524,6 +561,7 @@ final class AppModel {
                 total = page.total
                 nextCursor = page.nextCursor
                 listStale = false
+                CacheStore.save(page.items, as: listSlot)
             } catch {
                 if !Task.isCancelled {
                     listError = error.localizedDescription
