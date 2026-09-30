@@ -564,8 +564,26 @@ export async function getAttachmentContent(
   };
 }
 
+/**
+ * One download per message, however many people ask at once.
+ *
+ * Opening a conversation warms the newest bodies while the client, a moment later, asks for the one it is
+ * showing. Without this they are two separate IMAP fetches of the same email, competing for the two connections
+ * this account is allowed — so the warm-up made the thing it was warming slower.
+ */
+const bodyFetches = new Map<string, Promise<boolean>>();
+
 /** Make sure a message has its body stored (fetches from IMAP on demand for large/meta-only rows). */
 export async function ensureMessageBody(userId: string, messageId: string): Promise<boolean> {
+  const key = `${userId}:${messageId}`;
+  const inFlight = bodyFetches.get(key);
+  if (inFlight) return inFlight;
+  const run = fetchBodyOnce(userId, messageId).finally(() => bodyFetches.delete(key));
+  bodyFetches.set(key, run);
+  return run;
+}
+
+async function fetchBodyOnce(userId: string, messageId: string): Promise<boolean> {
   const row = getMessageRow(userId, messageId);
   if (!row) throw new HttpError(404, 'Message not found');
   if (row.body_enc) return false;
