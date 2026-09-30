@@ -43,6 +43,8 @@ struct ComposeView: View {
     @State private var saveStatus: String?
     @State private var saveTask: Task<Void, Never>?
     @State private var dirty = false
+    /// The last autosave did not reach the server, so closing must not be silent.
+    @State private var saveFailed = false
     /// Edits only count once the initial content has been laid out (setup itself must not autosave).
     @State private var settled = false
 
@@ -331,7 +333,16 @@ struct ComposeView: View {
                      mode: draft.mode, relatedMessageId: draft.relatedMessageId, attachments: files.compactMap(\.ref), encrypt: encrypt, sign: sign)
     }
 
-    /// Autosave to the server's drafts (POST then PUT) — nothing is written on this Mac.
+    /*
+     * Autosave to the server's drafts (POST then PUT) — nothing is written on this Mac.
+     *
+     * `dirty` is cleared before the request so that edits made WHILE it is in flight are not lost, and put back
+     * if the request fails. That restore is the whole of this window's safety: without it, a save that failed
+     * left `dirty` false and `draftId` nil, and `close()` — which asks "Keep this draft?" only when one of
+     * those is set — dismissed the window without a word. A reply you had spent ten minutes on disappeared
+     * because the server hiccuped. Against a host that sleeps when idle and answers in half a second when
+     * awake, that is not a rare case.
+     */
     private func saveDraft() async {
         guard dirty else { return }
         guard await hasContent() else { return }
@@ -340,10 +351,14 @@ struct ComposeView: View {
         do {
             let d = try await model.api.saveDraft(id: draftId, accountId: accountId, request: await buildRequest())
             draftId = d.id
+            saveFailed = false
             withAnimation { saveStatus = "Draft saved" }
             if model.inDrafts { model.loadServerDrafts() }
         } catch {
-            withAnimation { saveStatus = "Couldn’t save draft" }
+            // It never reached the server, so this window is the only copy of it.
+            dirty = true
+            saveFailed = true
+            withAnimation { saveStatus = "Couldn’t save draft — it is still only in this window" }
         }
     }
 
@@ -351,7 +366,7 @@ struct ComposeView: View {
         saveTask?.cancel()
         Task {
             let content = await hasContent()
-            if content && (dirty || draftId != nil) { confirmClose = true }
+            if content && (dirty || draftId != nil || saveFailed) { confirmClose = true }
             else { dismiss() }
         }
     }

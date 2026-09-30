@@ -177,6 +177,8 @@ struct ThreadListPanel: View {
                     }
                     .padding(6)
                 }
+                .opacity(model.listStale ? 0.55 : 1)
+                .animation(.easeOut(duration: 0.15), value: model.listStale)
                 .onChange(of: model.selectedThread) { _, id in if let id { withAnimation { proxy.scrollTo(id) } } }
             }
         }
@@ -332,9 +334,33 @@ struct BulkBar: View {
     }
 }
 
+/*
+ * Delete, or move to Trash — and ask first when it is the one that cannot be taken back.
+ *
+ * Everywhere else in this app, delete means "move to Trash" and the undo toast will bring it back. In Trash and
+ * Junk the same key, the same toolbar button and the same hover action mean "remove this from the mail server
+ * for good", with no undo and no question asked. The web client has always confirmed this; the Mac did not, so
+ * one stray press of the big key in the wrong mailbox destroyed mail permanently.
+ *
+ * The question lives here rather than at the four call sites so that every route to a permanent delete goes
+ * through it.
+ */
 @MainActor
 func deleteOrTrash(_ model: AppModel, _ ids: [String]) {
-    model.act(ids, model.inTrashOrJunk ? "delete" : "trash")
+    guard model.inTrashOrJunk else {
+        model.act(ids, "trash")
+        return
+    }
+    let what = ids.count == 1 ? "this conversation" : "\(ids.count) conversations"
+    let alert = NSAlert()
+    alert.alertStyle = .critical
+    alert.messageText = ids.count == 1 ? "Delete this conversation for good?" : "Delete \(ids.count) conversations for good?"
+    alert.informativeText = "This removes \(what) from your mail server. It cannot be undone."
+    alert.addButton(withTitle: "Delete for good")
+    alert.addButton(withTitle: "Cancel")
+    alert.buttons.first?.hasDestructiveAction = true
+    guard alert.runModal() == .alertFirstButtonReturn else { return }
+    model.act(ids, "delete")
 }
 
 /// Every action for one or more conversations (context menu, bulk "more" menu).

@@ -334,6 +334,8 @@ function MailWorkspace({ route }: { route: MailRoute }) {
           break;
         case '#':
         case 'Delete':
+        // The big key on a Mac keyboard reports Backspace, which is the one most people actually press.
+        case 'Backspace':
           if (targets.length) void removeItems(targets, s.deleteAction);
           break;
         case 'u':

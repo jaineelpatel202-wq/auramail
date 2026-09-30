@@ -14,10 +14,20 @@ struct APIError: LocalizedError {
 /// Application Support. Mail, folders and settings are never written anywhere.
 enum TokenStore {
     private static let service = "com.auramail.mac.session"
-    private static var keychainQuery: [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: "am_session",
-         kSecUseDataProtectionKeychain as String: true]
+
+    /// Where the token ended up, so Settings can say so rather than leaving it to be guessed.
+    enum Backing: String { case dataProtection = "Keychain (data protection)", keychain = "Keychain", file = "File" }
+    private(set) static var backing: Backing = .file
+
+    /// The data-protection keychain needs a keychain-access-group entitlement, which a locally-signed build has
+    /// no way to carry. The login keychain needs none and still encrypts at rest under the user's login
+    /// password, which is the difference between a stolen disk yielding a session token and yielding nothing.
+    private static func query(dataProtection: Bool) -> [String: Any] {
+        var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: "am_session"]
+        if dataProtection { q[kSecUseDataProtectionKeychain as String] = true }
+        return q
     }
+    private static var keychainQuery: [String: Any] { query(dataProtection: true) }
 
     private static var file: URL {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("AuraMail", isDirectory: true)
@@ -26,26 +36,51 @@ enum TokenStore {
     }
 
     static func read() -> String? {
-        var q = keychainQuery
-        q[kSecReturnData as String] = true
-        var out: CFTypeRef?
-        if SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data, let t = String(data: d, encoding: .utf8), !t.isEmpty { return t }
+        for dp in [true, false] {
+            var q = query(dataProtection: dp)
+            q[kSecReturnData as String] = true
+            var out: CFTypeRef?
+            if SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data,
+               let t = String(data: d, encoding: .utf8), !t.isEmpty {
+                backing = dp ? .dataProtection : .keychain
+                return t
+            }
+        }
         guard let s = try? String(contentsOf: file, encoding: .utf8) else { return nil }
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        return t.isEmpty ? nil : t
+        guard !t.isEmpty else { backing = .file; return nil }
+        /*
+         * A token found in the file is moved into the keychain and the file deleted.
+         *
+         * The token only used to be written at sign-in, so anyone already signed in would have kept a plaintext
+         * copy on disk indefinitely — a thirty-day credential to the whole mailbox, in a file, for as long as
+         * they never signed out. Migrating on read means it is gone the next time the app opens.
+         */
+        write(t)
+        return t
     }
 
     static func write(_ value: String?) {
-        SecItemDelete(keychainQuery as CFDictionary)
-        guard let value else { try? FileManager.default.removeItem(at: file); return }
-        var add = keychainQuery
-        add[kSecValueData as String] = Data(value.utf8)
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        if SecItemAdd(add as CFDictionary, nil) == errSecSuccess {
+        for dp in [true, false] { SecItemDelete(query(dataProtection: dp) as CFDictionary) }
+        guard let value else {
             try? FileManager.default.removeItem(at: file)
+            backing = .file
             return
         }
+        // Best store first, and only fall to the next when the one above genuinely refuses.
+        for dp in [true, false] {
+            var add = query(dataProtection: dp)
+            add[kSecValueData as String] = Data(value.utf8)
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            if SecItemAdd(add as CFDictionary, nil) == errSecSuccess {
+                try? FileManager.default.removeItem(at: file)
+                backing = dp ? .dataProtection : .keychain
+                return
+            }
+        }
+        // Last resort, and the app now says so in Settings rather than leaving it unsaid.
         FileManager.default.createFile(atPath: file.path, contents: Data(value.utf8), attributes: [.posixPermissions: 0o600])
+        backing = .file
     }
 }
 

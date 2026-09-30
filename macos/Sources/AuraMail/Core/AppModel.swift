@@ -145,6 +145,15 @@ final class AppModel {
     var total: Int?
     var nextCursor: String?
     var listLoading = false
+    /*
+     * The list on screen belongs to the mailbox you just left, and the new one has not arrived.
+     *
+     * Switching folder used to empty the list and put a spinner in its place, which against a server that
+     * answers in half a second means the screen goes blank at the single most frequent action in a mail client.
+     * The web client keeps the previous mailbox up and dims it; this is the Mac half of that, which was never
+     * written.
+     */
+    var listStale = false
     var listError: String?
     var unreadOnly = false
     var selectedThread: String? {
@@ -434,7 +443,7 @@ final class AppModel {
     func open(_ box: Mailbox) {
         guard box != mailbox || threads.isEmpty else { return }
         mailbox = box
-        threads = []
+        listStale = !threads.isEmpty
         checked = []
         selectedThread = nil
         reloadList()
@@ -443,7 +452,7 @@ final class AppModel {
     func setCategory(_ c: String?) {
         guard c != category else { return }
         category = c
-        threads = []
+        listStale = !threads.isEmpty
         checked = []
         reloadList()
     }
@@ -492,7 +501,7 @@ final class AppModel {
 
     func toggleUnreadOnly() {
         unreadOnly.toggle()
-        threads = []
+        listStale = !threads.isEmpty
         reloadList()
     }
 
@@ -514,8 +523,13 @@ final class AppModel {
                 threads = page.items
                 total = page.total
                 nextCursor = page.nextCursor
+                listStale = false
             } catch {
-                if !Task.isCancelled { listError = error.localizedDescription }
+                if !Task.isCancelled {
+                    listError = error.localizedDescription
+                    // The rows on screen are the old mailbox's. Showing them dimmed for ever would be a lie.
+                    if listStale { threads = []; listStale = false }
+                }
             }
         }
     }
