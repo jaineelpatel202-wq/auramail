@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { Navigate, useLocation, useSearchParams } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
-import { MotionConfig } from 'motion/react';
+import { motion, MotionConfig } from 'motion/react';
 import { Archive, Flag, MailOpen, ShieldAlert, Trash2 } from 'lucide-react';
 import { MenuItem, MenuSeparator } from '@/components/ui';
 import { toast } from 'sonner';
@@ -16,6 +16,7 @@ import { useLabels } from './labels';
 import { ReadingEmpty, WelcomeEmpty } from './Illustrations';
 import { flattenPages, replyTarget, targetFromItem, useMailCommands, useMessageList, type ListItem, type RemoveAction } from './mailApi';
 import { RowContextMenu } from './RowContextMenu';
+import { CommandBar } from './CommandBar';
 import { isCategory, parseMailPath, resolveScope, routeToListQuery, showsCategories, type MailRoute } from './mailRoutes';
 import { MessageList, type BulkAction } from './MessageList';
 import type { QuickAction } from './MessageRow';
@@ -224,6 +225,19 @@ function MailWorkspace({ route }: { route: MailRoute }) {
 
   const checkedItems = useMemo(() => items.filter((i) => checked.has(i.key)), [items, checked]);
 
+  /* What the command bar acts on: the ticked conversations, or the open one. */
+  const barTargets = checkedItems.length ? checkedItems : openItem ? [openItem] : [];
+  const replyFromBar = useCallback(
+    (mode: 'reply' | 'replyAll' | 'forward') => {
+      if (!threadId) return;
+      const thread = qc.getQueryData<ThreadDetail>(qk.thread(threadId));
+      const msg = replyTarget(thread) ?? openItem?.latest;
+      if (!msg) return;
+      openComposer({ mode, relatedMessageId: msg.id, accountId: msg.accountId });
+    },
+    [threadId, qc, openItem, openComposer],
+  );
+
   const onBulk = useCallback(
     (action: BulkAction) => {
       const targets = checkedItems;
@@ -422,6 +436,25 @@ function MailWorkspace({ route }: { route: MailRoute }) {
           onToggleCollapsed={() => setFolderCollapsedPref(!folderCollapsedPref)}
         />
 
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {/* Outlook puts the actions across the top and never moves them; so do we. */}
+          <div className="glass mb-[var(--pane-gap,8px)] shrink-0 rounded-[var(--radius-xl)]">
+            <CommandBar
+              targets={barTargets}
+              deleteAction={deleteAction}
+              inJunk={scope.kind === 'junk'}
+              singleAccount={new Set(barTargets.map((t) => t.latest.accountId)).size === 1}
+              onReply={openItem && !checkedItems.length ? replyFromBar : undefined}
+              onToggleRead={toggleRead}
+              onToggleFlag={toggleFlag}
+              onRemove={(t, a) => void removeItems(t, a)}
+              onMove={(t, folderId) => {
+                const folder = folders?.find((f) => f.id === folderId);
+                if (folder) void commands.moveTo(t.map(targetFromItem), folder);
+              }}
+            />
+          </div>
+          <div className="flex min-h-0 flex-1 pane-gap">
         {(
           <div
             className={singlePane ? 'flex min-h-0 min-w-0 flex-1' : 'relative flex min-h-0 shrink-0'}
@@ -481,7 +514,22 @@ function MailWorkspace({ route }: { route: MailRoute }) {
 
         {showReading && (
           <section className="glass relative min-h-0 min-w-0 flex-1 overflow-hidden rounded-[var(--radius-xl)]" data-reading-pane aria-label="Reading pane">
+            {/*
+              * The conversation arrives from the side rather than appearing in place.
+              *
+              * It is a short slide, not a flourish: enough that the eye follows the mail from the list into the
+              * pane instead of having to find it again. Keyed on the conversation, so moving between two of them
+              * reads as movement rather than a redraw. Anyone with reduced motion set gets none of it — the
+              * MotionConfig above this turns it off.
+              */}
             {threadId ? (
+              <motion.div
+                key={`slide:${threadId}`}
+                initial={{ opacity: 0, x: 18 }}
+                animate={{ opacity: 1, x: 0 }}
+                transition={{ duration: 0.18, ease: [0.2, 0.8, 0.2, 1] }}
+                className="h-full"
+              >
               <ThreadView
                 key={`${threadId}:${threaded ? '' : (messageParam ?? '')}`}
                 threadId={threadId}
@@ -499,11 +547,14 @@ function MailWorkspace({ route }: { route: MailRoute }) {
                   if (next !== undefined) open(next);
                 }}
               />
+              </motion.div>
             ) : (
               <ReadingEmpty />
             )}
           </section>
         )}
+          </div>
+        </div>
       </div>
 
       {contextMenu && (

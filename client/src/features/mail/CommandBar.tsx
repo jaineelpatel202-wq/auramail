@@ -1,0 +1,121 @@
+import { Archive, CornerUpLeft, CornerUpRight, Flag, FolderInput, MailOpen, ReplyAll, ShieldAlert, Trash2 } from 'lucide-react';
+import { IconButton, Popover } from '@/components/ui';
+import { FolderPickerList } from './FolderPicker';
+import type { ListItem, RemoveAction } from './mailApi';
+
+/**
+ * The actions for the mail in front of you, always in the same place.
+ *
+ * They existed already — on hover over a row, in a bar that appeared once you ticked something, in the
+ * conversation's own header. All of which means the answer to "how do I archive this" depended on where your
+ * pointer was. Outlook has put these across the top for twenty years, and the value is not the icons but that
+ * they never move: you learn the position once.
+ *
+ * It acts on the ticked conversations when there are any, otherwise on the one you have open, and greys out
+ * when there is neither rather than disappearing — a toolbar that comes and goes cannot be learned.
+ */
+export function CommandBar({
+  targets,
+  deleteAction,
+  inJunk,
+  singleAccount,
+  onReply,
+  onToggleRead,
+  onToggleFlag,
+  onRemove,
+  onMove,
+}: {
+  targets: ListItem[];
+  deleteAction: RemoveAction;
+  inJunk: boolean;
+  singleAccount: boolean;
+  onReply?: (mode: 'reply' | 'replyAll' | 'forward') => void;
+  onToggleRead: (items: ListItem[]) => void;
+  onToggleFlag: (items: ListItem[]) => void;
+  onRemove: (items: ListItem[], action: RemoveAction) => void;
+  onMove: (items: ListItem[], folderId: string) => void;
+}) {
+  const none = targets.length === 0;
+  const unread = targets.some((t) => t.unreadCount > 0);
+  const flagged = targets.length > 0 && targets.every((t) => t.flagged);
+  const n = targets.length > 1 ? ` (${targets.length})` : '';
+  const only = targets.length === 1 && !!onReply;
+
+  return (
+    <div className="flex h-11 shrink-0 items-center gap-0.5 px-2" role="toolbar" aria-label="Mail actions">
+      <IconButton label="Reply" size="sm" disabled={!only} onClick={() => onReply?.('reply')}>
+        <CornerUpLeft />
+      </IconButton>
+      <IconButton label="Reply all" size="sm" disabled={!only} onClick={() => onReply?.('replyAll')}>
+        <ReplyAll />
+      </IconButton>
+      <IconButton label="Forward" size="sm" disabled={!only} onClick={() => onReply?.('forward')}>
+        <CornerUpRight />
+      </IconButton>
+
+      <span className="mx-1.5 h-5 w-px bg-line" />
+
+      <IconButton label={`Archive${n}`} size="sm" disabled={none} onClick={() => onRemove(targets, 'archive')}>
+        <Archive />
+      </IconButton>
+      <IconButton
+        label={deleteAction === 'delete' ? `Delete for ever${n}` : `Move to Trash${n}`}
+        size="sm"
+        disabled={none}
+        onClick={() => onRemove(targets, deleteAction)}
+      >
+        <Trash2 />
+      </IconButton>
+      <Popover
+        align="start"
+        width={300}
+        trigger={({ toggle, ref, open }) => (
+          <IconButton
+            ref={ref}
+            label={singleAccount ? `Move to folder${n}` : 'Move (select mail from one account)'}
+            size="sm"
+            onClick={toggle}
+            active={open}
+            disabled={none || !singleAccount}
+          >
+            <FolderInput />
+          </IconButton>
+        )}
+      >
+        {(close) => (
+          <FolderPickerList
+            accountId={targets[0]?.latest.accountId ?? null}
+            excludeFolderId={targets[0]?.latest.folderId}
+            onPick={(f) => {
+              close();
+              onMove(targets, f.id);
+            }}
+          />
+        )}
+      </Popover>
+
+      <span className="mx-1.5 h-5 w-px bg-line" />
+
+      <IconButton label={unread ? `Mark as read${n}` : `Mark as unread${n}`} size="sm" disabled={none} onClick={() => onToggleRead(targets)}>
+        <MailOpen />
+      </IconButton>
+      <IconButton label={flagged ? `Remove flag${n}` : `Flag${n}`} size="sm" disabled={none} active={flagged} onClick={() => onToggleFlag(targets)}>
+        <Flag />
+      </IconButton>
+      <IconButton
+        label={inJunk ? `Not junk${n}` : `Mark as junk${n}`}
+        size="sm"
+        disabled={none}
+        onClick={() => onRemove(targets, inJunk ? 'not_spam' : 'spam')}
+      >
+        <ShieldAlert />
+      </IconButton>
+
+      {targets.length > 1 && (
+        <span className="ml-2 text-xs text-fg-3">
+          {targets.length} selected
+        </span>
+      )}
+    </div>
+  );
+}

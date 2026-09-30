@@ -1,4 +1,4 @@
-import { memo, type MouseEvent } from 'react';
+import { memo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { motion } from 'motion/react';
 import { Archive, Check, CornerDownRight, Flag, Lock, Mail, MailOpen, Paperclip, Reply, ShieldAlert, Trash2 } from 'lucide-react';
 import type { Account, MailCategory } from '@shared/types';
@@ -76,11 +76,53 @@ function MessageRowImpl({
   const hasLabels = item.labelIds.some((id) => labels.has(id));
   const tags = (showFollowUp && item.isFollowUp) || item.hasOutgoing || showCat || m.isSpam || hasLabels;
 
+  /*
+   * Drag a conversation sideways to deal with it.
+   *
+   * Left archives, right moves to Trash — the same two the hover buttons offer, reachable without aiming at a
+   * 26-pixel target. It commits past a third of the row's width, springs back below that, and only starts once
+   * the pointer has moved further sideways than down, so it never steals a vertical scroll.
+   */
+  const [drag, setDrag] = useState(0);
+  const dragFrom = useRef<{ x: number; y: number; axis: 'none' | 'x' | 'y' } | null>(null);
+  const COMMIT = 96;
+
+  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!onQuickAction || e.pointerType === 'mouse') return; // trackpads and mice have the hover buttons
+    dragFrom.current = { x: e.clientX, y: e.clientY, axis: 'none' };
+  };
+  const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const from = dragFrom.current;
+    if (!from) return;
+    const dx = e.clientX - from.x;
+    const dy = e.clientY - from.y;
+    if (from.axis === 'none') {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      from.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+    }
+    if (from.axis !== 'x') return;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    setDrag(Math.max(-160, Math.min(160, dx)));
+  };
+  const endDrag = () => {
+    const d = drag;
+    dragFrom.current = null;
+    setDrag(0);
+    if (!onQuickAction) return;
+    if (d <= -COMMIT) onQuickAction(item, 'archive');
+    else if (d >= COMMIT) onQuickAction(item, 'trash');
+  };
+
   return (
     <div
       role="option"
       aria-selected={selected}
       data-row-key={item.key}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={endDrag}
+      onPointerCancel={endDrag}
+      style={drag ? { transform: `translateX(${drag}px)`, transition: 'none' } : undefined}
       onClick={(e) => onOpen(item, e)}
       onContextMenu={
         onContextMenu
