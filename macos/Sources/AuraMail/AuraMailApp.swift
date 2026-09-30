@@ -16,6 +16,24 @@ struct AuraMailApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1320, height: 840)
+
+        /*
+         * The composer is its own window, so it can be moved.
+         *
+         * It was a sheet, and a sheet is pinned to the middle of the window that owns it: you cannot drag it,
+         * cannot put it beside the message you are answering, and cannot see anything else while it is up. Every
+         * desktop mail client has opened compose in a window for thirty years, and this is that — draggable,
+         * resizable, and with the mailbox still readable behind it.
+         */
+        Window("New Email", id: "composer") {
+            ComposerWindowHost()
+                .environment(model)
+                .auraTheme(model.appearance)
+                .frame(minWidth: 620, minHeight: 460)
+        }
+        .defaultSize(width: 760, height: 620)
+        .defaultPosition(.center)
+        .keyboardShortcut(nil)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("New Email") { model.area = .mail; model.compose = ComposeDraft() }.keyboardShortcut("n").disabled(model.phase != .signedIn)

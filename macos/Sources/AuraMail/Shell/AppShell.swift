@@ -3,6 +3,7 @@ import SwiftUI
 /// Main window: animated backdrop, a glass sidebar with every app area, and the active area beside it.
 struct MainView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
     @Environment(\.aura) private var t
 
     var body: some View {
@@ -31,7 +32,9 @@ struct MainView: View {
             .animation(t.spring, value: model.area)
         }
         .sheet(isPresented: $model.shortcutsOpen) { ShortcutsSheet() }
-        .sheet(item: $model.compose) { draft in ComposeView(draft: draft) }
+        // The composer is a window now, not a sheet — see AuraMailApp. Opening it here keeps every existing
+        // caller (⌘N, reply, forward, a restored draft) working without any of them knowing.
+        .onChange(of: model.compose?.id) { _, id in if id != nil { openWindow(id: "composer") } }
         .sheet(item: $model.meeting) { req in MeetingSheet(initialAttendees: req.attendees) }
         .overlay(alignment: .bottom) { ToastBubble(toast: model.toast) { model.toast = nil } }
         .background(WindowChrome(hideTitle: true))

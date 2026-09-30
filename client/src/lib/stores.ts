@@ -64,6 +64,14 @@ export interface ComposerInit {
 }
 
 export interface ComposerWindow {
+  /**
+   * Where it has been dragged to, relative to where it would otherwise sit.
+   *
+   * Composers dock bottom-right and stack. Once one has been moved it stops taking part in that stacking and
+   * stays where it was put, because a window that slides back to the corner when another opens is worse than
+   * one that never moved.
+   */
+  offset?: { x: number; y: number };
   id: string;
   init: ComposerInit;
   minimized: boolean;
@@ -75,6 +83,8 @@ interface ComposerState {
   openComposer: (init: ComposerInit) => string;
   closeComposer: (id: string) => void;
   toggleMinimize: (id: string) => void;
+  /** Drag a composer around the window; undefined puts it back in the corner. */
+  moveWindow: (id: string, offset: { x: number; y: number } | undefined) => void;
   toggleMaximize: (id: string) => void;
 }
 
@@ -90,6 +100,7 @@ export const useComposer = create<ComposerState>((set) => ({
   },
   closeComposer: (id) => set((s) => ({ windows: s.windows.filter((w) => w.id !== id) })),
   toggleMinimize: (id) => set((s) => ({ windows: s.windows.map((w) => (w.id === id ? { ...w, minimized: !w.minimized } : w)) })),
+  moveWindow: (id, offset) => set((s) => ({ windows: s.windows.map((w) => (w.id === id ? { ...w, offset } : w)) })),
   toggleMaximize: (id) =>
     set((s) => ({ windows: s.windows.map((w) => (w.id === id ? { ...w, maximized: !w.maximized, minimized: false } : w)) })),
 }));

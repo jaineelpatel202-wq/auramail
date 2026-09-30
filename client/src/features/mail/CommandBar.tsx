@@ -1,6 +1,7 @@
-import { Archive, CornerUpLeft, CornerUpRight, Flag, FolderInput, MailOpen, ReplyAll, ShieldAlert, Trash2 } from 'lucide-react';
-import { IconButton, Popover } from '@/components/ui';
+import { Archive, CornerUpLeft, CornerUpRight, Flag, FolderInput, MailOpen, ReplyAll, ShieldAlert, Tag, Trash2 } from 'lucide-react';
+import { Button, IconButton, Popover } from '@/components/ui';
 import { FolderPickerList } from './FolderPicker';
+import { LabelPicker } from './labels';
 import type { ListItem, RemoveAction } from './mailApi';
 
 /**
@@ -24,6 +25,8 @@ export function CommandBar({
   onToggleFlag,
   onRemove,
   onMove,
+  onLabel,
+  selection,
 }: {
   targets: ListItem[];
   deleteAction: RemoveAction;
@@ -34,12 +37,20 @@ export function CommandBar({
   onToggleFlag: (items: ListItem[]) => void;
   onRemove: (items: ListItem[], action: RemoveAction) => void;
   onMove: (items: ListItem[], folderId: string) => void;
+  onLabel: (items: ListItem[], labelId: string, add: boolean) => void;
+  /** Present only while something is ticked, so the bar does not grow a dead control the rest of the time. */
+  selection?: { count: number; total: number; allChecked: boolean; onCheckAll: (all: boolean) => void; onClear: () => void };
 }) {
   const none = targets.length === 0;
   const unread = targets.some((t) => t.unreadCount > 0);
   const flagged = targets.length > 0 && targets.every((t) => t.flagged);
   const n = targets.length > 1 ? ` (${targets.length})` : '';
   const only = targets.length === 1 && !!onReply;
+  // A label is ticked when every selected conversation carries it, and half-ticked when only some do.
+  const labelCounts = new Map<string, number>();
+  for (const t of targets) for (const id of new Set(t.labelIds)) labelCounts.set(id, (labelCounts.get(id) ?? 0) + 1);
+  const appliedLabels = new Set([...labelCounts].filter(([, c]) => c === targets.length).map(([id]) => id));
+  const partialLabels = new Set([...labelCounts].filter(([, c]) => c > 0 && c < targets.length).map(([id]) => id));
 
   return (
     <div className="flex h-11 shrink-0 items-center gap-0.5 px-2" role="toolbar" aria-label="Mail actions">
@@ -102,6 +113,17 @@ export function CommandBar({
       <IconButton label={flagged ? `Remove flag${n}` : `Flag${n}`} size="sm" disabled={none} active={flagged} onClick={() => onToggleFlag(targets)}>
         <Flag />
       </IconButton>
+      <Popover
+        width={260}
+        align="start"
+        trigger={({ toggle, ref, open }) => (
+          <IconButton ref={ref} label={`Label${n}`} size="sm" onClick={toggle} active={open} disabled={none} data-label-button>
+            <Tag />
+          </IconButton>
+        )}
+      >
+        <LabelPicker applied={appliedLabels} partial={partialLabels} onToggle={(label, add) => onLabel(targets, label.id, add)} />
+      </Popover>
       <IconButton
         label={inJunk ? `Not junk${n}` : `Mark as junk${n}`}
         size="sm"
@@ -111,10 +133,16 @@ export function CommandBar({
         <ShieldAlert />
       </IconButton>
 
-      {targets.length > 1 && (
-        <span className="ml-2 text-xs text-fg-3">
-          {targets.length} selected
-        </span>
+      {selection && selection.count > 0 && (
+        <div className="ml-auto flex items-center gap-2 pr-1">
+          <span className="text-xs font-medium text-fg-2 tabular-nums">{selection.count} selected</span>
+          <Button size="sm" variant="ghost" onClick={() => selection.onCheckAll(!selection.allChecked)}>
+            {selection.allChecked ? 'Select none' : `Select all ${selection.total}`}
+          </Button>
+          <Button size="sm" variant="ghost" onClick={selection.onClear}>
+            Clear
+          </Button>
+        </div>
       )}
     </div>
   );

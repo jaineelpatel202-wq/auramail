@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { AnimatePresence, animate, motion } from 'motion/react';
 import { toast } from 'sonner';
 import {
@@ -188,6 +188,41 @@ export function ComposerWindow({ win }: { win: ComposerWindowModel }) {
   const [sending, setSending] = useState(false);
   const [insertHtmlOpen, setInsertHtmlOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
+
+  /*
+   * Drag the composer around by its title bar.
+   *
+   * A reply you want to read the original alongside cannot be moved out of the corner it opens in, which is the
+   * one thing every desktop mail client has let you do for thirty years. Grabbing the title bar moves it; the
+   * offset is kept per window, so opening a second one does not shove the first back into the corner, and it is
+   * clamped on release so a window can never be dragged somewhere you cannot reach its title bar to bring back.
+   */
+  const moveWindow = useComposer((s) => s.moveWindow);
+  const moveFrom = useRef<{ px: number; py: number; ox: number; oy: number } | null>(null);
+  const onTitlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (maximized || minimized || e.button !== 0) return;
+    // Only the bar itself, never a button that happens to sit on it.
+    if ((e.target as HTMLElement).closest('button,input,select,a,h2')) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    moveFrom.current = { px: e.clientX, py: e.clientY, ox: win.offset?.x ?? 0, oy: win.offset?.y ?? 0 };
+  };
+  const onTitlePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const from = moveFrom.current;
+    if (!from) return;
+    moveWindow(id, { x: from.ox + e.clientX - from.px, y: from.oy + e.clientY - from.py });
+  };
+  const onTitlePointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!moveFrom.current) return;
+    moveFrom.current = null;
+    e.currentTarget.releasePointerCapture?.(e.pointerId);
+    // Keep the title bar on screen whatever happened during the drag.
+    const el = e.currentTarget.closest('[data-composer-window]') as HTMLElement | null;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const dx = Math.min(0, r.left) + Math.max(0, r.right - window.innerWidth);
+    const dy = Math.min(0, r.top) + Math.max(0, r.bottom - window.innerHeight);
+    if (dx || dy) moveWindow(id, { x: (win.offset?.x ?? 0) - dx, y: (win.offset?.y ?? 0) - dy });
+  };
   const [hiddenImages, setHiddenImages] = useState(false);
 
   const dragDepth = useRef(0);
@@ -801,7 +836,12 @@ export function ComposerWindow({ win }: { win: ComposerWindowModel }) {
       animate={{ opacity: 1, y: 0, rotateX: 0, scale: 1 }}
       exit={reduce ? { opacity: 0 } : { opacity: 0, y: 40, rotateX: 8, scale: 0.97 }}
       transition={{ type: 'spring', stiffness: 400, damping: 34, mass: 0.9 }}
-      style={{ transformPerspective: 1400, transformOrigin: '50% 100%' }}
+      data-composer-window
+      style={{
+        transformPerspective: 1400,
+        transformOrigin: '50% 100%',
+        ...(win.offset && !maximized ? { translate: `${win.offset.x}px ${win.offset.y}px` } : {}),
+      }}
       className={cn('pointer-events-auto @container min-w-0', frameClass)}
       onKeyDown={onKeyDown}
       onDragEnter={(e) => {
@@ -854,7 +894,14 @@ export function ComposerWindow({ win }: { win: ComposerWindowModel }) {
 
       <div className={cn('glass-strong relative flex h-full flex-col overflow-hidden rounded-[20px]', minimized && 'hidden')}>
         {/* Header */}
-        <div className="flex shrink-0 items-center gap-2 pt-2.5 pr-2.5 pb-1 pl-4" onDoubleClick={(e) => e.target === e.currentTarget && toggleMaximize(id)}>
+        <div
+          className={cn('flex shrink-0 items-center gap-2 pt-2.5 pr-2.5 pb-1 pl-4', !maximized && !minimized && 'cursor-grab active:cursor-grabbing')}
+          onPointerDown={onTitlePointerDown}
+          onPointerMove={onTitlePointerMove}
+          onPointerUp={onTitlePointerUp}
+          onPointerCancel={onTitlePointerUp}
+          onDoubleClick={(e) => e.target === e.currentTarget && toggleMaximize(id)}
+        >
           <span className="flex size-7 shrink-0 items-center justify-center rounded-[9px] bg-accent-soft text-accent-text">
             <ModeIcon mode={mode} />
           </span>

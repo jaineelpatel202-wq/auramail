@@ -133,12 +133,16 @@ export function MessageList(props: MessageListProps) {
     <section className={cn('glass relative flex min-h-0 flex-col overflow-hidden rounded-[var(--radius-xl)]', className)} style={style} aria-label="Message list">
       {/* header */}
       <div className="relative shrink-0 hairline-b">
+        {/*
+          * The mailbox title, and nothing else.
+          *
+          * A second toolbar used to slide in here whenever anything was ticked, carrying the same actions the
+          * command bar now shows permanently. Two toolbars for one job meant the answer to "where is archive"
+          * changed depending on whether something was selected — which is exactly what a fixed command bar is
+          * for. Labels, select-all and clear moved up there with it; nothing was dropped.
+          */}
         <AnimatePresence mode="wait" initial={false}>
-          {selectionMode ? (
-            <motion.div key="bulk" initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.14 }}>
-              <BulkBar {...props} />
-            </motion.div>
-          ) : (
+          {(
             <motion.div key="title" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} transition={{ duration: 0.14 }} className="flex items-start gap-2 pt-4 pr-3 pb-2.5 pl-5">
               <div className="min-w-0 flex-1">
                 <h1 className="flex items-center gap-2 text-[1.3125rem] leading-7 font-semibold tracking-[-0.02em] text-fg">
@@ -314,95 +318,6 @@ function Chip({ active, onClick, children, layoutId }: { active: boolean; onClic
   );
 }
 
-function BulkBar({ items, checked, onCheckAll, onBulk, onBulkMove, onBulkLabel, scope }: MessageListProps) {
-  const selected = items.filter((i) => checked.has(i.key));
-  const allChecked = items.length > 0 && selected.length === items.length;
-  const anyUnread = selected.some((i) => i.unreadCount > 0);
-  const anyFlagged = selected.some((i) => i.flagged);
-  const accountIds = new Set(selected.map((i) => i.latest.accountId));
-  const singleAccount = accountIds.size === 1 ? [...accountIds][0] : null;
-  const isTrash = scope.kind === 'trash';
-  const isJunk = scope.kind === 'junk';
-  const labelCounts = new Map<string, number>();
-  for (const i of selected) for (const id of i.labelIds) labelCounts.set(id, (labelCounts.get(id) ?? 0) + 1);
-  const appliedLabels = new Set([...labelCounts].filter(([, n]) => n === selected.length).map(([id]) => id));
-  const partialLabels = new Set([...labelCounts].filter(([, n]) => n < selected.length).map(([id]) => id));
-
-  return (
-    <div className="flex h-[68px] items-center gap-1 pr-2 pl-3">
-      <button
-        type="button"
-        role="checkbox"
-        aria-checked={allChecked ? true : 'mixed'}
-        aria-label={allChecked ? 'Deselect all' : 'Select all loaded'}
-        onClick={() => onCheckAll(!allChecked)}
-        className={cn(
-          'flex size-[22px] shrink-0 items-center justify-center rounded-full border-[1.5px] transition-colors',
-          allChecked ? 'border-accent bg-accent text-on-accent' : 'border-accent bg-accent-soft text-accent-text',
-        )}
-      >
-        {allChecked ? <Check className="size-3.5" strokeWidth={3} /> : <span className="h-[2px] w-2.5 rounded-full bg-current" />}
-      </button>
-      <span className="mr-auto ml-2 truncate text-sm font-semibold text-fg tabular-nums">{checked.size} selected</span>
-      <IconButton label={anyUnread ? 'Mark as read' : 'Mark as unread'} size="sm" onClick={() => onBulk(anyUnread ? 'read' : 'unread')}>
-        {anyUnread ? <MailOpen /> : <MailCheck />}
-      </IconButton>
-      <IconButton label={anyFlagged ? 'Remove flag' : 'Flag'} size="sm" onClick={() => onBulk(anyFlagged ? 'unflag' : 'flag')}>
-        <Flag />
-      </IconButton>
-      <IconButton label="Archive" size="sm" onClick={() => onBulk('archive')}>
-        <Archive />
-      </IconButton>
-      <Popover
-        width={280}
-        align="end"
-        trigger={({ toggle, ref, open }) => (
-          <IconButton ref={ref} label={singleAccount ? 'Move to folder' : 'Move (select mail from one account)'} size="sm" onClick={toggle} active={open} disabled={!singleAccount}>
-            <FolderInput />
-          </IconButton>
-        )}
-      >
-        {(close) => (
-          <FolderPickerList
-            accountId={singleAccount}
-            excludeFolderId={scope.folderId}
-            onPick={(f) => {
-              close();
-              onBulkMove(f);
-            }}
-          />
-        )}
-      </Popover>
-      <Popover
-        width={260}
-        align="end"
-        trigger={({ toggle, ref, open }) => (
-          <IconButton ref={ref} label="Label (L)" size="sm" onClick={toggle} active={open} data-label-button>
-            <Tag />
-          </IconButton>
-        )}
-      >
-        <LabelPicker applied={appliedLabels} partial={partialLabels} onToggle={(label, add) => onBulkLabel(label.id, add)} />
-      </Popover>
-      {isJunk ? (
-        <IconButton label="Not spam" size="sm" onClick={() => onBulk('not_spam')}>
-          <ShieldCheck />
-        </IconButton>
-      ) : (
-        <IconButton label="Mark as spam" size="sm" onClick={() => onBulk('spam')}>
-          <ShieldAlert />
-        </IconButton>
-      )}
-      <IconButton label={isTrash ? 'Delete permanently' : 'Delete'} size="sm" className="hover:text-danger" onClick={() => onBulk(isTrash ? 'delete' : 'trash')}>
-        <Trash2 />
-      </IconButton>
-      <div className="mx-1 h-5 w-px bg-separator" />
-      <IconButton label="Clear selection (Esc)" size="sm" onClick={() => onCheckAll(false)}>
-        <X />
-      </IconButton>
-    </div>
-  );
-}
 
 function ListEmpty({ scope, category, unreadOnly, onClear }: { scope: MailScope; category: MailCategory | null; unreadOnly: boolean; onClear: () => void }) {
   if (category || unreadOnly) {

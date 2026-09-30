@@ -452,6 +452,18 @@ function MailWorkspace({ route }: { route: MailRoute }) {
                 const folder = folders?.find((f) => f.id === folderId);
                 if (folder) void commands.moveTo(t.map(targetFromItem), folder);
               }}
+              onLabel={(t, labelId, add) => void commands.setLabel(t.map(targetFromItem), labelId, add)}
+              selection={
+                checkedItems.length
+                  ? {
+                      count: checkedItems.length,
+                      total: items.length,
+                      allChecked: checkedItems.length === items.length,
+                      onCheckAll: (all) => setChecked(all ? new Set(items.map((i) => i.key)) : new Set()),
+                      onClear: () => setChecked(new Set()),
+                    }
+                  : undefined
+              }
             />
           </div>
           <div className="flex min-h-0 flex-1 pane-gap">

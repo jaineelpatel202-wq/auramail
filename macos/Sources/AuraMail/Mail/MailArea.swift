@@ -6,12 +6,32 @@ struct MailArea: View {
     @Environment(\.aura) private var t
     @State private var listWidth: CGFloat = 380
     @State private var dragStart: CGFloat?
+    @State private var movePicker = false
 
     /// Wide enough for an A4 page at a readable size, without squeezing the conversation out.
     private var previewWidth: CGFloat { 520 }
 
     var body: some View {
         let fullscreen = model.settings.reading.openMode == "fullscreen"
+        VStack(spacing: 0) {
+            // Outlook puts the actions across the top and never moves them; so do we.
+            MailCommandBar(movePicker: $movePicker)
+                .glass(20)
+                .padding(.bottom, 8)
+            content(fullscreen: fullscreen)
+        }
+        .sheet(isPresented: $movePicker) {
+            MovePicker(accountId: commandBarAccount) { id in model.act(model.targets, "move", folderId: id) }
+        }
+    }
+
+    /// Move only makes sense within one account, so the picker needs the account the targets share.
+    private var commandBarAccount: String? {
+        let accts = Set(model.threads.filter { model.targets.contains($0.threadId) }.map(\.latest.accountId))
+        return accts.count == 1 ? accts.first : nil
+    }
+
+    @ViewBuilder private func content(fullscreen: Bool) -> some View {
         HStack(spacing: 0) {
             MailShortcuts(model: model, openLabels: { if !model.targets.isEmpty && !model.labels.isEmpty { model.labelPickerOpen = true } },
                           focusSearch: { model.searchFocusToken += 1 }).frame(width: 0, height: 0)
@@ -96,7 +116,8 @@ struct ThreadListPanel: View {
                 }
             }
             .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 10)
-            if !model.checked.isEmpty { BulkBar(movePicker: $movePicker).transition(.move(edge: .top).combined(with: .opacity)) }
+            // The bulk bar used to slide in here with the same actions the command bar now shows permanently.
+            // Two toolbars for one job meant "where is archive" depended on whether anything was ticked.
             Rectangle().fill(Color.hairline).frame(height: 1)
             content
             MailHistoryBar()
