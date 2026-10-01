@@ -3,6 +3,7 @@ import cookieParser from 'cookie-parser';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config';
+import { createLocalSession } from './auth/localSession';
 import './db';
 import { api } from './routes';
 import { csrfGuard, loadSession, purgeExpiredSessions } from './auth/sessions';
@@ -55,6 +56,17 @@ async function main() {
 
   const server = app.listen(config.port, config.host, () => {
     console.log(`[auramail] API listening on http://${config.host}:${config.port} (${config.env})`);
+    if (!config.localMode) return;
+    /*
+     * Started by AuraMail.app on this Mac: hand the app a session and let it open straight into the mailbox.
+     *
+     * Printed on stdout as one line the parent reads and the log keeps, because the parent already has the pipe
+     * and anything else — a file, a socket, an endpoint that gives a session to whoever asks — is a worse place
+     * to put a credential. A fresh install has no user yet and says so, and the app shows its setup screen.
+     */
+    const local = createLocalSession();
+    if (local) console.log(`[auramail] local-session ${JSON.stringify(local)}`);
+    else console.log('[auramail] local-session none — no account set up yet');
   });
   server.requestTimeout = 0; // SSE
 

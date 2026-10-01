@@ -15,11 +15,24 @@ try {
 
 const dataDir = path.resolve(process.env.AURAMAIL_DATA_DIR ?? path.join(SERVER_ROOT, 'data'));
 
+/**
+ * Running inside AuraMail.app on someone's own Mac, rather than hosted for other people.
+ *
+ * In this mode the machine in front of you is the only client there will ever be: the app starts this process,
+ * talks to it over the loopback interface, and nothing else can reach it. That makes a sign-in screen theatre —
+ * the person already unlocked the Mac — so the app opens straight into the mailbox and the session is created
+ * at launch. Everything else about the server is unchanged, including every check that stops a request from
+ * one user touching another's mail: those are what make it correct, not what make it hosted.
+ */
+export const localMode = process.env.AURAMAIL_LOCAL === '1';
+
 export const config = {
   env: process.env.NODE_ENV ?? 'development',
   isProd: process.env.NODE_ENV === 'production',
-  port: Number(process.env.PORT ?? 4100),
-  host: process.env.HOST ?? '127.0.0.1',
+  localMode,
+  /** Loopback only in local mode, whatever HOST says — this process must never be reachable off the machine. */
+  port: Number(process.env.PORT ?? (localMode ? 8765 : 4100)),
+  host: localMode ? '127.0.0.1' : (process.env.HOST ?? '127.0.0.1'),
   /** Public URL of the web app (used for OAuth redirects & push notification links) */
   publicUrl: process.env.PUBLIC_URL ?? (process.env.NODE_ENV === 'production' ? 'http://localhost:4100' : 'http://localhost:5173'),
   /**

@@ -11,7 +11,8 @@
     "test": "node --import tsx --import ./test/env.mjs --test \"test/**/*.test.ts\"",
     "reset-password": "tsx src/scripts/resetPassword.ts",
     "dev:mail": "tsx src/scripts/devMailServer.ts",
-    "seed:demo": "tsx src/scripts/seedDemo.ts"
+    "seed:demo": "tsx src/scripts/seedDemo.ts",
+    "build:sidecar": "esbuild src/index.ts --bundle --platform=node --format=esm --target=node22 --external:node:* --outfile=dist/sidecar.mjs --sourcemap --banner:js=\"import{createRequire as __cr}from'node:module';const require=__cr(import.meta.url);\""
   },
   "dependencies": {
     "@simplewebauthn/server": "^14.0.2",
