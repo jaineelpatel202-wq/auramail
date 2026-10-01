@@ -286,6 +286,7 @@ final class AppModel {
     ]
 
     init() {
+        AppModel.shared = self
         api.onUnauthorized = { [weak self] in
             guard let self, self.phase == .signedIn else { return }
             self.signedOut("Your session ended. Please sign in again.")
@@ -299,9 +300,32 @@ final class AppModel {
         #endif
     }
 
+    /// The mail engine on this Mac, when the build has one bundled.
+    let sidecar = Sidecar()
+
+    /// So the app delegate can stop the engine on the way out, where there is no environment to read.
+    static weak var shared: AppModel?
+
     func boot() {
         phase = .loading
         bootError = nil
+        /*
+         * Start the engine on this Mac, and wait for the session it issues before asking it anything.
+         *
+         * The wait is for a process a few feet away finishing its own startup, not for a network. A build with
+         * no engine bundled — running from Xcode — skips all of this and talks to whatever server is
+         * configured, so development is unchanged.
+         */
+        sidecar.start()
+        if case .notBundled = sidecar.state {
+            bootRequests()
+        } else {
+            bootWithEngine()
+        }
+    }
+
+    /// Ask the server who we are and what is in the inbox. Shared by both paths.
+    private func bootRequests() {
         /*
          * Ask who we are and what is in the inbox at the same time.
          *
@@ -339,6 +363,26 @@ final class AppModel {
                 // Without a session there's nothing to retry — let the user pick another server on the sign-in screen.
                 if api.hasSession { bootError = error.localizedDescription } else { phase = .signedOut }
             }
+        }
+    }
+
+    /// Wait for the engine to hand over its session, then boot against it.
+    private func bootWithEngine() {
+        Task {
+            // The engine is starting a few feet away, not across the internet; this is tenths of a second.
+            for _ in 0..<100 {
+                if let t = sidecar.token {
+                    api.useLocalEngine(token: t)
+                    bootRequests()
+                    return
+                }
+                if case .failed(let why) = sidecar.state {
+                    bootError = why
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            bootError = "The mail engine did not start. Its log is in ~/Library/Logs/AuraMail/engine.log."
         }
     }
 

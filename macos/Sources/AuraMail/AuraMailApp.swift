@@ -109,7 +109,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
     }
-    func applicationWillTerminate(_ notification: Notification) { TempFiles.wipe() }
+    func applicationWillTerminate(_ notification: Notification) {
+        TempFiles.wipe()
+        // The engine holds IMAP connections; it goes when the app goes.
+        Task { @MainActor in AppModel.shared?.sidecar.stop() }
+    }
     /// With “Keep running in background” on, closing the window leaves AuraMail in the menu bar so notifications keep arriving.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         !(UserDefaults.standard.object(forKey: "keepRunning") as? Bool ?? true)

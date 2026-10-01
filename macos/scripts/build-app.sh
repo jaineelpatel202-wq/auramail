@@ -47,6 +47,22 @@ APP="$(xcodebuild -project AuraMail.xcodeproj -scheme AuraMail -configuration "$
 # Dock. Fail here instead, where it is obvious.
 [[ -f "$APP/Contents/Resources/AppIcon.icns" ]] || { echo "no AppIcon.icns in the bundle — check App/Assets.xcassets" >&2; exit 1; }
 
+# The mail engine, inside the app.
+#
+# AuraMail used to need a server somebody hosted. It now carries the engine with it and runs it here, on a
+# loopback socket, opening the IMAP connections to Gmail and the rest from this Mac. Two files: the Node binary
+# and the whole server bundled by esbuild into one script — `tsx` cannot live inside a hardened-runtime app, so
+# nothing is compiled at launch.
+ENGINE_SRC="$(cd .. && pwd)/server"
+if [[ "${WITH_ENGINE:-1}" == "1" ]]; then
+  echo "Bundling the mail engine…"
+  ( cd "$ENGINE_SRC" && npm run --silent build:sidecar )
+  mkdir -p "$APP/Contents/Resources/engine"
+  cp "$ENGINE_SRC/dist/sidecar.mjs" "$APP/Contents/Resources/engine/sidecar.mjs"
+  cp "$(command -v node)" "$APP/Contents/Resources/engine/node"
+  chmod +x "$APP/Contents/Resources/engine/node"
+fi
+
 mkdir -p ~/Applications
 rm -rf ~/Applications/AuraMail.app
 cp -R "$APP" ~/Applications/AuraMail.app
@@ -55,6 +71,13 @@ xattr -cr ~/Applications/AuraMail.app
 # touched, and re-signed because changing Info.plist invalidates the signature Xcode just applied.
 /usr/libexec/PlistBuddy -c "Add :AuraMailGitSHA string $GIT_SHA" ~/Applications/AuraMail.app/Contents/Info.plist >/dev/null 2>&1 \
   || /usr/libexec/PlistBuddy -c "Set :AuraMailGitSHA $GIT_SHA" ~/Applications/AuraMail.app/Contents/Info.plist
+# Everything inside a bundle must be signed, innermost first, and editing the bundle invalidated Xcode's
+# signature anyway. The engine needs the JIT entitlement its JavaScript runtime uses.
+if [[ -f ~/Applications/AuraMail.app/Contents/Resources/engine/node ]]; then
+  codesign --force --options runtime --timestamp=none \
+    --entitlements "$(cd "$(dirname "$0")/.." && pwd)/App/Engine.entitlements" \
+    --sign - ~/Applications/AuraMail.app/Contents/Resources/engine/node
+fi
 codesign --force --options runtime --sign - ~/Applications/AuraMail.app
 codesign --verify --strict ~/Applications/AuraMail.app
 

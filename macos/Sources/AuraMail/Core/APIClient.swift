@@ -98,10 +98,24 @@ final class RedirectGuard: NSObject, URLSessionTaskDelegate {
 /// Client for the AuraMail REST API. Uses an ephemeral URLSession: no HTTP cache, no cookie jar, nothing on disk.
 final class APIClient: @unchecked Sendable {
     static let defaultServer = "https://khaki-panther-852719.hostingersite.com"
+    /// The engine running on this Mac, when one is bundled. See Sidecar.
+    static let localServer = "http://127.0.0.1:8765"
     static let sessionCookie = "am_session"
 
     private(set) var serverURL: String
     private var token: String?
+
+    /*
+     * Talk to the engine on this Mac instead of a hosted server.
+     *
+     * The session comes from the engine's own launch output rather than the keychain: it is minted fresh each
+     * time the engine starts, so there is nothing to store and nothing to go stale. Switching back to a hosted
+     * server is `useRemote()`, which is what a development build run from Xcode does.
+     */
+    func useLocalEngine(token sessionToken: String) {
+        serverURL = APIClient.localServer
+        token = sessionToken
+    }
     var hasSession: Bool { token != nil }
     /// The current session token (used only to hand the session to an in-app OAuth browser sheet).
     var sessionToken: String? { token }
