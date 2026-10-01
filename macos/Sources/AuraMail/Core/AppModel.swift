@@ -452,8 +452,10 @@ final class AppModel {
             listError = nil
             listLoading = false
             // This path skips reloadList entirely, so the cache has to be written here too — otherwise the
-            // fastest boot, the one that already had its answer, is the one that never stores anything.
+            // fastest boot, the one that already had its answer, is the one that never stores anything. The
+            // same goes for warming: hooked only into reloadList, it would never run on a normal launch.
             CacheStore.save(page.items, as: listSlot)
+            warmOtherMailboxes()
         } else {
             reloadList()
         }
@@ -519,6 +521,8 @@ final class AppModel {
 
     func open(_ box: Mailbox) {
         guard box != mailbox || threads.isEmpty else { return }
+        // What you just asked for matters more than what you might ask for next.
+        warmTask?.cancel()
         mailbox = box
         listStale = !threads.isEmpty
         checked = []
@@ -588,10 +592,12 @@ final class AppModel {
         return "list|" + parts.joined(separator: "&")
     }
 
-    private func query(_ cursor: String?) -> [String: String?] {
+    private func query(_ cursor: String?) -> [String: String?] { query(cursor, for: mailbox) }
+
+    private func query(_ cursor: String?, for box: Mailbox) -> [String: String?] {
         // Settings offers a "conversation view" switch and this used to ignore it, so turning it off changed the
         // web and did nothing here — a setting that lies about what it controls.
-        mailbox.query.merging([
+        box.query.merging([
             "threaded": settings.reading.conversationView ? "true" : "false",
             "limit": "50", "cursor": cursor,
             "unreadOnly": unreadOnly ? "true" : nil,
@@ -599,19 +605,62 @@ final class AppModel {
         ]) { $1 }
     }
 
+    /*
+     * Fetch the mailboxes you have not opened yet, quietly, so the first switch to one is not a wait.
+     *
+     * Only the handful every mail client has, and only the ones with nothing cached — a folder you have opened
+     * before already paints from its own rows. One at a time and well behind the list you are actually looking
+     * at, because the point is to make a later click free, not to make this one slower. Cancelled the moment
+     * you switch, since whatever you just asked for matters more than what you might ask for.
+     */
+    private var warmTask: Task<Void, Never>?
+
+    func warmOtherMailboxes() {
+        warmTask?.cancel()
+        guard CacheStore.available else { return }
+        let others: [Mailbox] = [.unified("sent"), .unified("archive"), .unified("drafts"), .unified("junk"), .unified("trash")]
+        warmTask = Task { [weak self] in
+            // Let the mailbox in front of the person finish first.
+            try? await Task.sleep(for: .seconds(2))
+            for box in others {
+                guard let self, !Task.isCancelled else { return }
+                guard box != self.mailbox else { continue }
+                let slot = self.slot(for: box)
+                if let existing: [ThreadSummary] = CacheStore.load([ThreadSummary].self, from: slot), !existing.isEmpty { continue }
+                guard let page = try? await self.api.threads(self.query(nil, for: box)) else { continue }
+                guard !Task.isCancelled else { return }
+                CacheStore.save(page.items, as: slot)
+                // A breath between each: this is housekeeping, not what anyone is waiting for.
+                try? await Task.sleep(for: .milliseconds(600))
+            }
+        }
+    }
+
+    /// The cache slot a given mailbox's first page lives under.
+    private func slot(for box: Mailbox) -> String {
+        let parts = query(nil, for: box).sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value ?? "")" }
+        return "list|" + parts.joined(separator: "&")
+    }
+
     func reloadList() {
         if mailbox == .outbox { loadOutbox(); return }
         if inDrafts { loadServerDrafts() }
         listTask?.cancel()
         /*
-         * Show what was here last time while the server is asked for what is here now.
+         * Show what was in THIS mailbox last time, not what was in the one you just left.
          *
-         * Against a host that takes the better part of a second to answer, the difference between this and an
-         * empty pane is the difference between an app that opens and an app you wait for. The rows are dimmed
-         * until the real ones land, so they are never passed off as current.
+         * Switching folder used to keep the previous mailbox's rows on screen, dimmed, and wait for the server —
+         * so opening Archive showed you the inbox for the better part of a second even though Archive's own
+         * contents were sitting in the cache from the last time you looked. The guard was `threads.isEmpty`,
+         * which is never true when you are switching away from a mailbox that had mail in it.
+         *
+         * This mailbox's own rows come first, every time. Only when there are none — a folder never opened on
+         * this Mac — do the previous mailbox's rows stay up rather than blanking the pane.
          */
-        if threads.isEmpty, let cached: [ThreadSummary] = CacheStore.load([ThreadSummary].self, from: listSlot) {
+        if let cached: [ThreadSummary] = CacheStore.load([ThreadSummary].self, from: listSlot), !cached.isEmpty {
             threads = cached
+            listStale = true
+        } else if !threads.isEmpty {
             listStale = true
         }
         listLoading = true
@@ -626,6 +675,7 @@ final class AppModel {
                 nextCursor = page.nextCursor
                 listStale = false
                 CacheStore.save(page.items, as: listSlot)
+                warmOtherMailboxes()
             } catch {
                 if !Task.isCancelled {
                     listError = error.localizedDescription
