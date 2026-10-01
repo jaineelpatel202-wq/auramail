@@ -64,6 +64,22 @@ async function main() {
      * and anything else — a file, a socket, an endpoint that gives a session to whoever asks — is a worse place
      * to put a credential. A fresh install has no user yet and says so, and the app shows its setup screen.
      */
+    /*
+     * Stop when the app that started us does.
+     *
+     * The engine holds IMAP connections and the port the next launch needs, so an orphan is not harmless. The
+     * app cannot do this from outside: it would have to remember our pid, and the system reuses pids, so a
+     * watcher that outlived its target could eventually kill a stranger. Watching our OWN parent cannot make
+     * that mistake — ppid becomes 1 when it goes, whatever else is happening on the machine.
+     */
+    const parent = process.ppid;
+    setInterval(() => {
+      if (process.ppid !== parent) {
+        console.log('[auramail] the app that started this engine has gone; stopping');
+        process.exit(0);
+      }
+    }, 2000).unref();
+
     const local = createLocalSession();
     if (local) console.log(`[auramail] local-session ${JSON.stringify(local)}`);
     else console.log('[auramail] local-session none — no account set up yet');

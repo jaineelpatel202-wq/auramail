@@ -19,6 +19,8 @@ final class Sidecar {
     enum State: Equatable {
         case notBundled
         case starting
+        /// Up and listening, but no mailbox has been added to it yet.
+        case empty
         case running(port: Int)
         case failed(String)
     }
@@ -85,15 +87,8 @@ final class Sidecar {
         do {
             try p.run()
             process = p
-            /*
-             * Die with the app, including when the app does not get to say goodbye.
-             *
-             * terminationHandler covers a clean quit. A crash, a force-quit, or a debugger stop does not run
-             * any of our code at all — and an orphaned engine goes on holding IMAP connections to the account
-             * and the port the next launch needs. Asking the kernel to send SIGTERM when the parent dies is the
-             * only version of this that survives the app not being asked.
-             */
-            Self.dieWithParent(pid: p.processIdentifier)
+            // Dying with the app is the engine's own job — it watches its parent. A watcher out here would have
+            // to hold the engine's pid, and the system reuses pids, so it could eventually kill a stranger.
         } catch {
             state = .failed(error.localizedDescription)
         }
@@ -106,32 +101,29 @@ final class Sidecar {
         process = nil
     }
 
-    /// Ask the kernel to kill the child if this process goes away without stopping it.
-    private static func dieWithParent(pid: pid_t) {
-        let parent = ProcessInfo.processInfo.processIdentifier
-        let watchdog = Process()
-        watchdog.executableURL = URL(fileURLWithPath: "/bin/sh")
-        watchdog.arguments = [
-            "-c",
-            // Poll rather than wait: the engine is not this shell's child, so it cannot be waited on. A second
-            // of delay after a crash costs nothing and the loop is two processes doing nothing in between.
-            "while kill -0 \(parent) 2>/dev/null; do sleep 1; done; kill \(pid) 2>/dev/null",
-        ]
-        try? watchdog.run()
-    }
 
     private func read(_ text: String) {
         for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
             Log.engine(String(line))
-            if let range = line.range(of: "local-session ") {
-                let json = String(line[range.upperBound...])
+            if line.contains("local-session none") {
+                /*
+                 * The engine is up but nobody has added a mailbox to it.
+                 *
+                 * This is the ordinary state of a fresh install, and it must not look like a failure: the app
+                 * carries on with whatever server it was already using, so somebody who has not moved their
+                 * mail across yet still has their mail.
+                 */
+                state = .empty
+                restarts = 0
+            } else if let range = line.range(of: "local-session {") {
+                let json = String(line[range.lowerBound...].dropFirst("local-session ".count))
                 if let data = json.data(using: .utf8),
                    let session = try? JSONDecoder().decode(LocalSession.self, from: data) {
                     token = session.token
                     restarts = 0
                 }
             } else if line.contains("API listening on"), let port = Self.port(in: String(line)) {
-                state = .running(port: port)
+                if case .empty = state {} else { state = .running(port: port) }
             }
         }
     }
@@ -183,12 +175,15 @@ enum Log {
 
     static func engine(_ line: String) {
         guard let data = (line + "\n").data(using: .utf8) else { return }
-        if let handle = try? FileHandle(forWritingTo: file) {
-            defer { try? handle.close() }
-            try? handle.seekToEnd()
-            try? handle.write(contentsOf: data)
-        } else {
-            try? data.write(to: file)
+        let fm = FileManager.default
+        // Create it before opening it: FileHandle(forWritingTo:) throws on a path that does not exist yet, and
+        // the first line of a fresh install is the one most worth having when something has gone wrong.
+        if !fm.fileExists(atPath: file.path) {
+            fm.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600])
         }
+        guard let handle = try? FileHandle(forWritingTo: file) else { return }
+        defer { try? handle.close() }
+        try? handle.seekToEnd()
+        try? handle.write(contentsOf: data)
     }
 }

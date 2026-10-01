@@ -317,11 +317,7 @@ final class AppModel {
          * configured, so development is unchanged.
          */
         sidecar.start()
-        if case .notBundled = sidecar.state {
-            bootRequests()
-        } else {
-            bootWithEngine()
-        }
+        if case .notBundled = sidecar.state { bootRequests() } else { bootWithEngine() }
     }
 
     /// Ask the server who we are and what is in the inbox. Shared by both paths.
@@ -366,7 +362,14 @@ final class AppModel {
         }
     }
 
-    /// Wait for the engine to hand over its session, then boot against it.
+    /*
+     * Use the engine on this Mac only once a mailbox has actually been added to it.
+     *
+     * A fresh install has an engine running and nothing in it. Switching to it then would take somebody who has
+     * not moved their mail across yet away from the mail they still have — which is not a migration, it is a
+     * logout. So an empty engine is left running and the app carries on with whatever server it was using, and
+     * the engine takes over the first time it has something to serve.
+     */
     private func bootWithEngine() {
         Task {
             // The engine is starting a few feet away, not across the internet; this is tenths of a second.
@@ -376,13 +379,23 @@ final class AppModel {
                     bootRequests()
                     return
                 }
-                if case .failed(let why) = sidecar.state {
-                    bootError = why
+                switch sidecar.state {
+                case .empty:
+                    // Nothing here yet — keep using the server this Mac was already pointed at.
+                    bootRequests()
                     return
+                case .failed(let why):
+                    // The engine is broken, but the configured server may be fine; say so and carry on with it.
+                    print("[auramail] mail engine unavailable: \(why)")
+                    bootRequests()
+                    return
+                default:
+                    break
                 }
                 try? await Task.sleep(for: .milliseconds(100))
             }
-            bootError = "The mail engine did not start. Its log is in ~/Library/Logs/AuraMail/engine.log."
+            // It never answered either way. The server it was using before is still there.
+            bootRequests()
         }
     }
 
