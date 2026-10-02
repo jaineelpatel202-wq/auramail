@@ -618,10 +618,35 @@ final class AppModel {
     func warmOtherMailboxes() {
         warmTask?.cancel()
         guard CacheStore.available else { return }
-        let others: [Mailbox] = [.unified("sent"), .unified("archive"), .unified("drafts"), .unified("junk"), .unified("trash")]
+        /*
+         * The mailboxes in the sidebar, not just the five every client has.
+         *
+         * Warming only the built-in ones left every folder somebody actually made — Clients, Projects, a year —
+         * waiting the full round trip on its first open, which is most of the folders in a real mailbox. The
+         * ones already cached are skipped, so this costs nothing on the second launch.
+         *
+         * Ordered: the built-ins first because they are opened most, then the person's own folders. Capped,
+         * because a mailbox with eighty folders should not mean eighty requests to a server that answers in
+         * half a second.
+         */
         warmTask = Task { [weak self] in
             // Let the mailbox in front of the person finish first.
             try? await Task.sleep(for: .seconds(2))
+            /*
+             * Wait for the folder list before deciding what to warm.
+             *
+             * loadChrome fetches the folders alongside the first page, so at the moment warming starts they are
+             * usually not here yet — and a warm that read an empty list quietly covered only the five built-in
+             * mailboxes and none of the person's own, which is most of the folders in a real mailbox.
+             */
+            for _ in 0..<20 {
+                guard let self, !Task.isCancelled else { return }
+                if !self.folders.isEmpty { break }
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+            guard let me = self else { return }
+            var others: [Mailbox] = [.unified("sent"), .unified("archive"), .unified("drafts"), .unified("junk"), .unified("trash")]
+            others += me.folders.filter { $0.selectable && $0.specialUse == nil }.prefix(10).map { Mailbox.folder($0.id) }
             for box in others {
                 guard let self, !Task.isCancelled else { return }
                 guard box != self.mailbox else { continue }

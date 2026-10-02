@@ -207,6 +207,23 @@ final class APIClient: @unchecked Sendable {
         try await get("/attachments/\(enc(messageId))/\(enc(attachmentId))/preview")
     }
 
+    /*
+     * Pull an attachment into the server's cache before anybody clicks it.
+     *
+     * The first time an attachment is asked for, the server downloads the WHOLE message from the mail provider
+     * and parses its entire MIME tree to find one part — which is why the first click on a PDF waits and the
+     * second does not. Doing that while the conversation is being read means the click has nothing left to do.
+     *
+     * Only a HEAD: the bytes are not wanted here, just the work that producing them forces.
+     */
+    func warmAttachment(_ messageId: String, _ attachmentId: String) async {
+        var req = URLRequest(url: attachmentURL(messageId, attachmentId))
+        req.httpMethod = "HEAD"
+        req.timeoutInterval = 60
+        authorize(&req)
+        _ = try? await session.data(for: req)
+    }
+
     func attachmentURL(_ messageId: String, _ attachmentId: String, disposition: String = "inline") -> URL {
         url("/attachments/\(enc(messageId))/\(enc(attachmentId))", ["disposition": disposition])
     }

@@ -140,6 +140,30 @@ struct ThreadView: View {
         .padding(.horizontal, 12).frame(height: 48)
     }
 
+    /*
+     * Fetch this conversation's attachments while it is being read.
+     *
+     * The first request for an attachment makes the server download the whole message from the mail provider
+     * and parse its entire MIME tree to pull out one part — which is why the first click on a PDF waits and
+     * every click after it does not. Doing that work now, unasked, means the click has none left to do.
+     *
+     * Skipped for anything big: a 40MB file nobody opens is bandwidth and disk spent on a guess. Inline images
+     * are skipped too — the body already loads those. One at a time, well behind the reading.
+     */
+    private func warmAttachments(of thread: ThreadDetail) {
+        let wanted = thread.messages.flatMap { m in
+            m.attachments.filter { !$0.inline && $0.size <= 8 * 1024 * 1024 }.map { (m.id, $0.id) }
+        }
+        guard !wanted.isEmpty else { return }
+        Task {
+            try? await Task.sleep(for: .milliseconds(700))
+            for (messageId, attachmentId) in wanted.prefix(6) {
+                if Task.isCancelled { return }
+                await model.api.warmAttachment(messageId, attachmentId)
+            }
+        }
+    }
+
     private func load() async {
         error = nil
         // Last time's copy, so a conversation you have read before opens with its text already there.
@@ -150,6 +174,7 @@ struct ThreadView: View {
             let d = try await model.api.thread(threadId)
             detail = d
             CacheStore.save(d, as: "thread|" + threadId)
+            warmAttachments(of: d)
             if model.settings.reading.markAsReadOnOpen, d.messages.contains(where: { !$0.seen }) {
                 try? await Task.sleep(for: .seconds(model.settings.reading.markAsReadDelaySeconds))
                 if !Task.isCancelled { model.act([threadId], "read") }
