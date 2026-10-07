@@ -58,18 +58,32 @@ function notify(userId: string) {
 
 export function listLabels(userId: string): Label[] {
   const rows = db.prepare<[string], LabelRow>('SELECT * FROM labels WHERE user_id = ? ORDER BY sort_order, created_at').all(userId);
+  /*
+   * A label's key is the Message-ID hash, or 'id:' + the row id for mail without one. Matching that with one
+   * COALESCE expression gave SQLite nothing to index, so it walked every message the person owns for every refresh
+   * of the sidebar — two seconds on a large mailbox, after every push from the server. Two plain joins, one per
+   * kind of key, each land on an index.
+   */
   const unread = new Map(
     db
-      .prepare<[string], { label_id: string; n: number }>(
-        `SELECT ml.label_id, COUNT(DISTINCT m.id) AS n
-         FROM message_labels ml
-         JOIN messages m ON m.user_id = ml.user_id AND COALESCE(m.message_id_hash, 'id:' || m.id) = ml.msg_key
-         JOIN folders f ON f.id = m.folder_id
-         WHERE ml.user_id = ? AND m.seen = 0
-           AND (f.special_use IS NULL OR f.special_use NOT IN ('trash', 'junk', 'all', 'flagged'))
-         GROUP BY ml.label_id`,
+      .prepare<[string, string], { label_id: string; n: number }>(
+        `SELECT label_id, COUNT(DISTINCT id) AS n FROM (
+           SELECT ml.label_id, m.id
+           FROM message_labels ml
+           JOIN messages m ON m.user_id = ml.user_id AND m.message_id_hash = ml.msg_key
+           JOIN folders f ON f.id = m.folder_id
+           WHERE ml.user_id = ? AND m.seen = 0
+             AND (f.special_use IS NULL OR f.special_use NOT IN ('trash', 'junk', 'all', 'flagged'))
+           UNION ALL
+           SELECT ml.label_id, m.id
+           FROM message_labels ml
+           JOIN messages m ON m.id = substr(ml.msg_key, 4)
+           JOIN folders f ON f.id = m.folder_id
+           WHERE ml.user_id = ? AND ml.msg_key LIKE 'id:%' AND m.user_id = ml.user_id AND m.message_id_hash IS NULL AND m.seen = 0
+             AND (f.special_use IS NULL OR f.special_use NOT IN ('trash', 'junk', 'all', 'flagged'))
+         ) GROUP BY label_id`,
       )
-      .all(userId)
+      .all(userId, userId)
       .map((r) => [r.label_id, r.n]),
   );
   return rows.map((r) => {
