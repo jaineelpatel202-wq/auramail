@@ -494,6 +494,17 @@ const MIGRATIONS: string[] = [
   ALTER TABLE users ADD COLUMN disabled_by TEXT;
   ALTER TABLE users ADD COLUMN disabled_reason TEXT;
   `,
+  /*
+   * v10 — listing a folder's conversations reads only the index.
+   *
+   * Grouping a folder by thread had no index that offered the threads in order within one folder, so SQLite walked
+   * every message the person owns, in thread order, and looked at each row to see whether it was in the folder.
+   * The rows are wide — the encrypted meta and body live in them — so on a mailbox of 126,000 messages that was
+   * two to three seconds of reading per folder switch, and twice that for all inboxes together. This index holds
+   * exactly the columns those queries touch, in the order they group by: the rows are never read.
+   */ `
+  CREATE INDEX idx_messages_folder_thread ON messages(folder_id, user_id, thread_id, date);
+  `,
 ];
 
 export function migrate() {

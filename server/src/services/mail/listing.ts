@@ -22,14 +22,27 @@ interface Scope {
   params: (string | number)[];
   /** true when the scope itself is trash/junk (then whole-thread aggregates may include binned copies) */
   binned: boolean;
+  /**
+   * The FROM clause for queries that group or count the whole scope.
+   *
+   * When the scope is a folder or a mailbox, this walks the folders first and reaches their messages through
+   * idx_messages_folder_thread, which holds everything those queries touch: SQLite never reads a message row.
+   * Left to itself it preferred the thread index — every message the person owns, each row examined for its
+   * folder — which on a large mailbox was seconds per folder switch. Queries ordered by date keep the plain join,
+   * because for them the date indexes are the right walk.
+   */
+  from: string;
 }
 
 const NOT_BINNED_OR_VIRTUAL = "(f.special_use IS NULL OR f.special_use NOT IN ('trash', 'junk', 'all', 'flagged'))";
+const FROM_MESSAGES = 'messages m JOIN folders f ON f.id = m.folder_id';
+const FROM_FOLDERS_FIRST = 'folders f CROSS JOIN messages m ON m.folder_id = f.id';
 
 function buildScope(userId: string, q: MessageListQuery): Scope {
   const clauses = ['m.user_id = ?'];
   const params: (string | number)[] = [userId];
   let binned = false;
+  let byFolder = false;
 
   if (q.view === 'label') {
     if (!q.labelId) throw new HttpError(400, 'labelId is required for view=label');
@@ -47,12 +60,15 @@ function buildScope(userId: string, q: MessageListQuery): Scope {
     clauses.push('m.folder_id = ?');
     params.push(folder.id);
     binned = folder.special_use === 'trash' || folder.special_use === 'junk';
+    byFolder = true;
   } else {
     if (q.view === 'account') {
       if (!q.accountId) throw new HttpError(400, 'accountId is required for view=account');
       const owns = db.prepare('SELECT 1 FROM accounts WHERE id = ? AND user_id = ?').get(q.accountId, userId);
       if (!owns) throw new HttpError(404, 'Account not found');
-      clauses.push('m.account_id = ?');
+      // On the folder, not the message: a folder belongs to one account, and this keeps the grouped queries on
+      // the covering index.
+      clauses.push('f.account_id = ?');
       params.push(q.accountId);
     }
     const mailbox = q.mailbox ?? 'inbox';
@@ -63,9 +79,10 @@ function buildScope(userId: string, q: MessageListQuery): Scope {
       case 'junk':
       case 'archive':
       case 'trash':
-        clauses.push('f.special_use = ?');
-        params.push(mailbox);
+        clauses.push('f.user_id = ?', 'f.special_use = ?');
+        params.push(userId, mailbox);
         binned = mailbox === 'junk' || mailbox === 'trash';
+        byFolder = true;
         break;
       case 'flagged':
         clauses.push('m.flagged = 1', NOT_BINNED_OR_VIRTUAL);
@@ -83,7 +100,26 @@ function buildScope(userId: string, q: MessageListQuery): Scope {
     params.push(q.category);
   }
   if (q.unreadOnly) clauses.push('m.seen = 0');
-  return { where: clauses.join(' AND '), params, binned };
+  return { where: clauses.join(' AND '), params, binned, from: byFolder ? FROM_FOLDERS_FIRST : FROM_MESSAGES };
+}
+
+/** One row per conversation in scope, newest first: the page of a threaded list. */
+function threadGroupsSql(scope: Scope, having = ''): string {
+  return `SELECT m.thread_id AS thread_id, MAX(m.date) AS last_date
+       FROM ${scope.from}
+       WHERE ${scope.where}
+       GROUP BY m.thread_id ${having}
+       ORDER BY last_date DESC, m.thread_id DESC
+       LIMIT ?`;
+}
+
+/** SQLite's plan for the threaded listing of this scope — so a test can insist the rows are never read. */
+export function threadListingPlan(userId: string, q: MessageListQuery): string[] {
+  const scope = buildScope(userId, q);
+  return db
+    .prepare<(string | number)[], { detail: string }>(`EXPLAIN QUERY PLAN ${threadGroupsSql(scope)}`)
+    .all(...scope.params, 50)
+    .map((r) => r.detail);
 }
 
 export function listMessageSummaries(userId: string, q: MessageListQuery): Paginated<MessageSummary> {
@@ -108,7 +144,7 @@ export function listMessageSummaries(userId: string, q: MessageListQuery): Pagin
     nextCursor: rows.length > limit && last ? encodeCursor({ d: last.date, i: last.id }) : null,
   };
   if (!q.cursor) {
-    result.total = (db.prepare(`SELECT COUNT(*) AS n FROM messages m JOIN folders f ON f.id = m.folder_id WHERE ${scope.where}`).get(...scope.params) as { n: number }).n;
+    result.total = (db.prepare(`SELECT COUNT(*) AS n FROM ${scope.from} WHERE ${scope.where}`).get(...scope.params) as { n: number }).n;
   }
   return result;
 }
@@ -138,16 +174,7 @@ export function listThreadSummaries(userId: string, q: MessageListQuery): Pagina
     having = 'HAVING (last_date < ? OR (last_date = ? AND m.thread_id < ?))';
     params.push(cursor.d, cursor.d, cursor.t);
   }
-  const groups = db
-    .prepare<(string | number)[], { thread_id: string; last_date: number }>(
-      `SELECT m.thread_id AS thread_id, MAX(m.date) AS last_date
-       FROM messages m JOIN folders f ON f.id = m.folder_id
-       WHERE ${scope.where}
-       GROUP BY m.thread_id ${having}
-       ORDER BY last_date DESC, m.thread_id DESC
-       LIMIT ?`,
-    )
-    .all(...params, limit + 1);
+  const groups = db.prepare<(string | number)[], { thread_id: string; last_date: number }>(threadGroupsSql(scope, having)).all(...params, limit + 1);
   const page = groups.slice(0, limit);
   const threadIds = page.map((g) => g.thread_id);
   const items: ThreadSummary[] = [];
@@ -251,7 +278,7 @@ export function listThreadSummaries(userId: string, q: MessageListQuery): Pagina
   };
   if (!q.cursor) {
     result.total = (
-      db.prepare(`SELECT COUNT(DISTINCT m.thread_id) AS n FROM messages m JOIN folders f ON f.id = m.folder_id WHERE ${scope.where}`).get(...scope.params) as { n: number }
+      db.prepare(`SELECT COUNT(DISTINCT m.thread_id) AS n FROM ${scope.from} WHERE ${scope.where}`).get(...scope.params) as { n: number }
     ).n;
   }
   return result;
