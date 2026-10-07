@@ -14,6 +14,7 @@ import type { ImapPool } from './pool';
 import { getLive, updateLive } from './status';
 import { applyPushedFlags, syncAccount } from './sync';
 import { SyncAbortedError } from './rows';
+import { smtpLane } from '../outbound/lane';
 import { friendlyError } from './util';
 import { credentialsFor } from './oauthAuth';
 import { HttpError } from '../../lib/http';
@@ -221,7 +222,9 @@ export class AccountRuntime {
       const account = getAccountWithSecret(this.userId, this.accountId);
       if (!account) return;
       updateLive(this.userId, this.accountId, { smtpState: 'checking' });
-      const res = await verifySmtp(await credentialsFor(this.userId, account, 'smtp').catch(() => account.secret.smtp));
+      // One conversation per server at a time, and behind any send that is waiting: see outbound/lane.ts.
+      const ep = await credentialsFor(this.userId, account, 'smtp').catch(() => account.secret.smtp);
+      const res = await smtpLane(ep.host).run(() => verifySmtp(ep), { background: true });
       updateLive(this.userId, this.accountId, {
         smtpState: res.ok ? 'ok' : 'error',
         smtpLastCheckedAt: Date.now(),

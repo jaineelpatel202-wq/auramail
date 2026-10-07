@@ -18,6 +18,7 @@ import { ComposeError, buildMessage, makeMessageId, type OutboxPayload } from '.
 import { getUploadMeta } from './uploads';
 import { deleteDraft } from './drafts';
 import { getTransport, isTransientError } from './transport';
+import { smtpLane } from './lane';
 import { isAuthFailure, markNeedsReconnect } from '../mail/oauthAuth';
 
 interface OutboxRow {
@@ -273,7 +274,8 @@ async function processItem(id: string) {
   }
 
   try {
-    await (await getTransport(userId, account)).sendMail({ envelope, raw });
+    // One conversation per server at a time, ahead of any periodic check that is waiting: see ./lane.ts.
+    await smtpLane(account.secret.smtp.host).run(async () => (await getTransport(userId, account)).sendMail({ envelope, raw }));
   } catch (err) {
     const message = smtpErrorMessage(err);
     const attempts = row.attempts;
