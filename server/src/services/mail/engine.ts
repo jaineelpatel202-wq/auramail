@@ -162,8 +162,17 @@ export async function stopMailEngine(): Promise<void> {
 }
 
 /** Run fn with a connected, authenticated IMAP client for the account (pooled or short-lived; caller must not logout). */
+let clientForTests: ((userId: string, accountId: string) => ImapFlow | null) | null = null;
+
+/** Tests hand in a fake connection in place of a pooled one. */
+export function setImapClientForTests(provider: typeof clientForTests) {
+  clientForTests = provider;
+}
+
 export async function withImap<T>(userId: string, accountId: string, fn: (client: ImapFlow) => Promise<T>): Promise<T> {
   if (!getAccountWithSecret(userId, accountId)) throw new HttpError(404, 'Account not found');
+  const fake = clientForTests?.(userId, accountId);
+  if (fake) return fn(fake);
   return getPool(userId, accountId).use(fn);
 }
 

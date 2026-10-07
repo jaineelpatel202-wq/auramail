@@ -22,6 +22,7 @@ import {
 import { ensureSpecialFolder, syncFolders } from './folders';
 import { parseHeadersOnly, parseMessageSource, rewriteCidLinks, type ParsedMessage, type StructureNode } from './parse';
 import { cacheParsedAttachments, deleteMessageRows, flushEpoch, ownAddresses, priorInfo, rememberVanished, SyncAbortedError } from './rows';
+import { pendingFlags, uidPending } from './pending';
 import { chunk, mapLimit, toSeqSet } from './util';
 
 /** Attachments kept on disk as a message arrives, so opening one never re-downloads the message. Per message. */
@@ -176,8 +177,10 @@ async function refreshFlags(ctx: SyncContext, folder: FolderRow, mb: MailboxObje
     for (const [uid, flags] of updates) {
       const row = local.get(uid);
       if (!row) continue;
-      const seen = flags.has('\\seen') ? 1 : 0;
-      const flagged = flags.has('\\flagged') ? 1 : 0;
+      // A change the person made that has not reached the server yet wins over what the server still says.
+      const intent = pendingFlags(row.id);
+      const seen = intent?.seen ?? (flags.has('\\seen') ? 1 : 0);
+      const flagged = intent?.flagged ?? (flags.has('\\flagged') ? 1 : 0);
       const answered = flags.has('\\answered') ? 1 : 0;
       const draft = flags.has('\\draft') ? 1 : folder.special_use === 'drafts' ? row.is_draft : 0;
       if (seen !== row.seen || flagged !== row.flagged || answered !== row.answered || draft !== row.is_draft) {
@@ -554,10 +557,11 @@ export async function syncFolderMessages(ctx: SyncContext, folderId: string): Pr
     if (foreground && mb.exists > 0) {
       if (isInitial || folder.uid_next == null) {
         const criteria = windowFrom == null ? { all: true } : { since: new Date(windowFrom) };
-        newUids = (await searchUids(client, criteria)).filter((u) => !local.has(u));
+        // A UID on its way out of this folder (a move or delete not yet on the server) is not new mail.
+        newUids = (await searchUids(client, criteria)).filter((u) => !local.has(u) && !uidPending(folder.id, u));
       } else if (!unchanged) {
         const from = folder.uid_next;
-        newUids = (serverUids ?? (await searchUids(client, { uid: `${from}:*` }))).filter((u) => u >= from && !local.has(u));
+        newUids = (serverUids ?? (await searchUids(client, { uid: `${from}:*` }))).filter((u) => u >= from && !local.has(u) && !uidPending(folder.id, u));
       }
     }
     // Take the newest first; anything left over is picked up below, walking backwards.
@@ -578,7 +582,7 @@ export async function syncFolderMessages(ctx: SyncContext, folderId: string): Pr
       assertNotFlushed(ctx);
       const range = `1:${cursor - 1}`;
       const criteria = windowFrom == null ? { uid: range } : { uid: range, since: new Date(windowFrom) };
-      const step = planBackfill(await searchUids(client, criteria), cursor, local);
+      const step = planBackfill(await searchUids(client, criteria), cursor, { has: (u) => local.has(u) || uidPending(folder.id, u) });
       const ranPastWindow = step.take.length
         ? (await ingestUids(ctx, folder, step.take, isInitial, result, arrivals, decoded.name, 'older', windowFrom)).stoppedAtWindow
         : false;
@@ -892,8 +896,10 @@ export function applyPushedFlags(folderId: string, uid: number, flags: Set<strin
     .get(folderId, uid);
   if (!row) return null;
   const lower = new Set([...flags].map((f) => f.toLowerCase()));
-  const seen = lower.has('\\seen') ? 1 : 0;
-  const flagged = lower.has('\\flagged') ? 1 : 0;
+  // A change the person made that has not reached the server yet wins over what the server pushes.
+  const intent = pendingFlags(row.id);
+  const seen = intent?.seen ?? (lower.has('\\seen') ? 1 : 0);
+  const flagged = intent?.flagged ?? (lower.has('\\flagged') ? 1 : 0);
   const answered = lower.has('\\answered') ? 1 : 0;
   if (seen === row.seen && flagged === row.flagged && answered === row.answered) return null;
   db.prepare('UPDATE messages SET seen = ?, flagged = ?, answered = ? WHERE id = ?').run(seen, flagged, answered, row.id);

@@ -28,6 +28,7 @@ import { requestSync, withImap } from './engine';
 import { ensureSpecialFolder, syncFolders } from './folders';
 import { findAttachment, parseMessageSource, rewriteCidLinks, type ParsedMessage } from './parse';
 import { blobIdFor, cacheParsedAttachments, deleteMessageRows, rememberVanished } from './rows';
+import { afterwards, holdFlags, holdUids } from './pending';
 import { toSeqSet } from './util';
 
 interface TargetRow {
@@ -125,7 +126,7 @@ async function withFolderLock<T>(client: ImapFlow, path: string, fn: () => Promi
   }
 }
 
-function publishUpdates(userId: string, rows: { account_id: string }[], folderIds: Set<string>, messageIds: string[]) {
+function publishUpdates(userId: string, rows: { account_id: string }[], folderIds: Set<string>, messageIds: string[], opts: { everyone?: boolean } = {}) {
   refreshFolderCounts([...folderIds]);
   const countsChanged = folderIds.size > 0;
   const folderAccounts = new Map<string, string[]>();
@@ -137,8 +138,9 @@ function publishUpdates(userId: string, rows: { account_id: string }[], folderId
   const accounts = new Set([...rows.map((r) => r.account_id), ...folderAccounts.keys()]);
   for (const accountId of accounts) {
     // Everyone but the tab that did this: it applied the change already, and a refetch it does not need is
-    // the difference between an action that feels instant and one that visibly lags.
-    const except = { exceptSession: actingSession() };
+    // the difference between an action that feels instant and one that visibly lags. Unless the server has
+    // just refused the change and the store went back — then that tab needs to hear it most of all.
+    const except = opts.everyone ? undefined : { exceptSession: actingSession() };
     publish(
       userId,
       {
@@ -156,26 +158,59 @@ function publishUpdates(userId: string, rows: { account_id: string }[], folderId
 
 /* ───────────────────────── flag actions ───────────────────────── */
 
+/**
+ * In the store now, on the server afterwards.
+ *
+ * This used to tell the server first and the store second: seven to nine seconds on the hosted site, during
+ * which the store still said unread, so any list the client refetched in that window — and the sync publishes
+ * updates constantly — put the email back to unread in front of the person who had just read it.
+ */
 async function applyFlags(userId: string, rows: TargetRow[], flag: '\\Seen' | '\\Flagged', add: boolean) {
-  await setServerFlags(userId, rows, flag, add);
   const column = flag === '\\Seen' ? 'seen' : 'flagged';
+  const before = new Map(rows.map((r) => [r.id, ((column === 'seen' ? r.seen : r.flagged) ? 1 : 0) as 0 | 1]));
   const stmt = db.prepare(`UPDATE messages SET ${column} = ? WHERE id = ? AND user_id = ?`);
   tx(() => {
     for (const r of rows) stmt.run(add ? 1 : 0, r.id, userId);
   });
   publishUpdates(userId, rows, new Set(rows.map((r) => r.folder_id)), rows.map((r) => r.id));
+  tellServerFlags(userId, rows, flag, add, before);
 }
 
-async function setServerFlags(userId: string, rows: TargetRow[], flag: '\\Seen' | '\\Flagged', add: boolean) {
+/**
+ * The server's copy of a flag change, after the person has been answered.
+ *
+ * Until it lands, the sync keeps the person's version (pending.ts). If the server refuses, the store goes back
+ * to what it was and everyone is told, this tab included.
+ */
+function tellServerFlags(userId: string, rows: TargetRow[], flag: '\\Seen' | '\\Flagged', add: boolean, before: Map<string, 0 | 1>) {
+  const column = flag === '\\Seen' ? 'seen' : 'flagged';
   const onServer = rows.filter((r) => r.uid != null);
   for (const [accountId, accountRows] of groupBy(onServer, (r) => r.account_id)) {
-    await withImap(userId, accountId, async (client) => {
-      for (const [folderId, folderRows] of groupBy(accountRows, (r) => r.folder_id)) {
-        await withFolderLock(client, folderPathOf(userId, folderId), async () => {
-          const set = toSeqSet(folderRows.map((r) => r.uid!));
-          const ok = add ? await client.messageFlagsAdd(set, [flag], { uid: true }) : await client.messageFlagsRemove(set, [flag], { uid: true });
-          if (ok === false) throw new HttpError(502, 'The mail server rejected the flag change');
+    const release = holdFlags(
+      accountRows.map((r) => r.id),
+      column,
+      add ? 1 : 0,
+    );
+    void afterwards(accountId, `${add ? 'setting' : 'clearing'} ${flag} on ${accountRows.length} message(s)`, async () => {
+      try {
+        await withImap(userId, accountId, async (client) => {
+          for (const [folderId, folderRows] of groupBy(accountRows, (r) => r.folder_id)) {
+            await withFolderLock(client, folderPathOf(userId, folderId), async () => {
+              const set = toSeqSet(folderRows.map((r) => r.uid!));
+              const ok = add ? await client.messageFlagsAdd(set, [flag], { uid: true }) : await client.messageFlagsRemove(set, [flag], { uid: true });
+              if (ok === false) throw new HttpError(502, 'The mail server rejected the flag change');
+            });
+          }
         });
+      } catch (err) {
+        console.warn(`[mail] ${flag} did not reach the server, putting the store back:`, (err as Error).message);
+        const stmt = db.prepare(`UPDATE messages SET ${column} = ? WHERE id = ? AND user_id = ?`);
+        tx(() => {
+          for (const r of accountRows) stmt.run(before.get(r.id) ?? 0, r.id, userId);
+        });
+        publishUpdates(userId, accountRows, new Set(accountRows.map((r) => r.folder_id)), accountRows.map((r) => r.id), { everyone: true });
+      } finally {
+        release();
       }
     });
   }
@@ -199,7 +234,7 @@ export async function markReadOnResponse(userId: string, messageId: string): Pro
     for (const r of rows) stmt.run(r.id, userId);
   });
   publishUpdates(userId, rows, new Set(rows.map((r) => r.folder_id)), rows.map((r) => r.id));
-  await setServerFlags(userId, rows, '\\Seen', true);
+  tellServerFlags(userId, rows, '\\Seen', true, new Map(rows.map((r) => [r.id, 0 as const])));
   return rows.length;
 }
 
@@ -319,22 +354,160 @@ async function moveAcrossAccounts(userId: string, rows: TargetRow[], dest: Folde
   }
 }
 
-async function permanentDelete(userId: string, rows: TargetRow[], touched: Set<string>) {
-  for (const [accountId, accountRows] of groupBy(rows.filter((r) => r.uid != null), (r) => r.account_id)) {
-    await withImap(userId, accountId, async (client) => {
-      for (const [folderId, folderRows] of groupBy(accountRows, (r) => r.folder_id)) {
-        await withFolderLock(client, folderPathOf(userId, folderId), async () => {
-          const ok = await client.messageDelete(toSeqSet(folderRows.map((r) => r.uid!)), { uid: true });
-          if (ok === false) throw new HttpError(502, 'The mail server rejected the delete');
-        });
+const DEST_SPECIAL: Partial<Record<string, SpecialUse>> = { archive: 'archive', trash: 'trash', delete: 'trash', spam: 'junk', not_spam: 'inbox' };
+
+/** The folder an action moves mail to, when the store already knows it (otherwise the server has to make it first). */
+function knownDestination(userId: string, accountId: string, action: string): FolderRow | null {
+  const special = DEST_SPECIAL[action];
+  if (!special) return null;
+  const find = (s: SpecialUse) =>
+    db.prepare<[string, string, SpecialUse], FolderRow>('SELECT * FROM folders WHERE user_id = ? AND account_id = ? AND special_use = ? LIMIT 1').get(userId, accountId, s) ??
+    null;
+  return find(special) ?? (special === 'archive' ? find('all') : null);
+}
+
+/** Release a set of holds once, however many paths reach the end. */
+function releaseOnce(releases: (() => void)[]): () => void {
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    for (const r of releases) r();
+  };
+}
+
+/**
+ * Move rows (same account) to `dest`: in the store now, on the server afterwards.
+ *
+ * The rows go to their new folder at once with no UID — the server will give them one — and the old UIDs are
+ * held so the sync does not rediscover them as new mail in the folder they are leaving. When the server has
+ * moved them the rows take their new UIDs; when it cannot say which, a sync of the destination finds them by
+ * Message-ID and adopts the rows. If the server refuses, the rows go back and everyone is told.
+ */
+function moveLocalFirst(userId: string, rows: TargetRow[], dest: FolderRow, touched: Set<string>) {
+  touched.add(dest.id);
+  for (const r of rows) touched.add(r.folder_id);
+  tx(() => {
+    const stmt = db.prepare('UPDATE messages SET folder_id = ?, account_id = ?, uid = NULL WHERE id = ? AND user_id = ?');
+    for (const r of rows) stmt.run(dest.id, dest.account_id, r.id, userId);
+  });
+  const onServer = rows.filter((r) => r.uid != null);
+  if (!onServer.length) return;
+  const release = releaseOnce([...groupBy(onServer, (r) => r.folder_id)].map(([folderId, rs]) => holdUids(folderId, rs.map((r) => r.uid!))));
+  void afterwards(dest.account_id, `moving ${onServer.length} message(s)`, async () => {
+    try {
+      const { dropped, unresolved } = await withImap(userId, dest.account_id, (client) => moveOnServer(userId, client, onServer, dest));
+      release();
+      if (dropped.length) publishUpdates(userId, onServer, new Set([dest.id]), dropped, { everyone: true });
+      if (unresolved) await requestSync(userId, dest.account_id, { folderId: dest.id }).catch(() => {});
+    } catch (err) {
+      console.warn('[mail] move did not reach the server, putting the mail back:', (err as Error).message);
+      tx(() => {
+        const stmt = db.prepare('UPDATE messages SET folder_id = ?, uid = ? WHERE id = ? AND user_id = ? AND folder_id = ? AND uid IS NULL');
+        for (const r of onServer) stmt.run(r.folder_id, r.uid, r.id, userId, dest.id);
+      });
+      release();
+      publishUpdates(userId, onServer, new Set([dest.id, ...onServer.map((r) => r.folder_id)]), onServer.map((r) => r.id), { everyone: true });
+    }
+  });
+}
+
+/** The server side of moveLocalFirst: move, then give the rows their new UIDs. */
+async function moveOnServer(userId: string, client: ImapFlow, rows: TargetRow[], dest: FolderRow): Promise<{ dropped: string[]; unresolved: boolean }> {
+  const destPath = decodeFolder(userId, dest).path;
+  const dropped: string[] = [];
+  let unresolved = false;
+  for (const [folderId, folderRows] of groupBy(rows, (r) => r.folder_id)) {
+    let uidMap: Map<number, number> | undefined;
+    await withFolderLock(client, folderPathOf(userId, folderId), async () => {
+      const res = await client.messageMove(toSeqSet(folderRows.map((r) => r.uid!)), destPath, { uid: true });
+      if (!res) throw new HttpError(502, 'The mail server rejected the move');
+      uidMap = res.uidMap;
+    });
+    const located = await locateMoved(
+      userId,
+      client,
+      dest,
+      folderRows.filter((r) => !uidMap?.get(r.uid!)),
+    );
+    const drop: string[] = [];
+    tx(() => {
+      for (const r of folderRows) {
+        const newUid = uidMap?.get(r.uid!) ?? located.get(r.id);
+        if (!newUid) {
+          unresolved = true; // a sync of the destination finds it by Message-ID and adopts the row
+          continue;
+        }
+        const clash = db.prepare('SELECT id FROM messages WHERE folder_id = ? AND uid = ? AND id <> ?').get(dest.id, newUid, r.id) as { id: string } | undefined;
+        if (clash) drop.push(r.id);
+        else db.prepare('UPDATE messages SET uid = ? WHERE id = ? AND folder_id = ? AND uid IS NULL').run(newUid, r.id, dest.id);
       }
     });
+    if (drop.length) {
+      rememberVanished(dest.account_id, folderRows.filter((r) => drop.includes(r.id)));
+      deleteMessageRows(userId, drop);
+      dropped.push(...drop);
+    }
   }
+  return { dropped, unresolved };
+}
+
+/** Servers without UIDPLUS report no COPYUID: find the moved copies by Message-ID. */
+async function locateMoved(userId: string, client: ImapFlow, dest: FolderRow, rows: TargetRow[]): Promise<Map<string, number>> {
+  const located = new Map<string, number>();
+  if (!rows.length) return located;
+  try {
+    await withFolderLock(client, decodeFolder(userId, dest).path, async () => {
+      const taken = new Set(db.prepare<[string], { uid: number }>('SELECT uid FROM messages WHERE folder_id = ? AND uid IS NOT NULL').all(dest.id).map((x) => x.uid));
+      for (const r of rows) {
+        const full = getMessageRow(userId, r.id);
+        const mid = full ? decodeMeta(userId, full).messageId : null;
+        if (!mid) continue;
+        const hits = await client.search({ header: { 'message-id': mid } }, { uid: true });
+        const uid = Array.isArray(hits) ? hits.filter((u) => !taken.has(u)).sort((a, b) => b - a)[0] : undefined;
+        if (uid) {
+          located.set(r.id, uid);
+          taken.add(uid);
+        }
+      }
+    });
+  } catch (err) {
+    console.warn('[mail] could not locate moved messages', (err as Error).message);
+  }
+  return located;
+}
+
+/**
+ * Delete for good: gone from the store now, from the server afterwards. The UIDs are held so the sync does not
+ * bring the mail back meanwhile; if the server refuses, a sync of the folder does bring it back, on purpose.
+ */
+async function permanentDelete(userId: string, rows: TargetRow[], touched: Set<string>) {
   for (const r of rows) touched.add(r.folder_id);
   deleteMessageRows(
     userId,
     rows.map((r) => r.id),
   );
+  for (const [accountId, accountRows] of groupBy(rows.filter((r) => r.uid != null), (r) => r.account_id)) {
+    const byFolder = groupBy(accountRows, (r) => r.folder_id);
+    const release = releaseOnce([...byFolder].map(([folderId, rs]) => holdUids(folderId, rs.map((r) => r.uid!))));
+    void afterwards(accountId, `deleting ${accountRows.length} message(s)`, async () => {
+      try {
+        await withImap(userId, accountId, async (client) => {
+          for (const [folderId, folderRows] of byFolder) {
+            await withFolderLock(client, folderPathOf(userId, folderId), async () => {
+              const ok = await client.messageDelete(toSeqSet(folderRows.map((r) => r.uid!)), { uid: true });
+              if (ok === false) throw new HttpError(502, 'The mail server rejected the delete');
+            });
+          }
+        });
+        release();
+      } catch (err) {
+        console.warn('[mail] delete did not reach the server, bringing the mail back:', (err as Error).message);
+        release();
+        for (const folderId of byFolder.keys()) await requestSync(userId, accountId, { folderId }).catch(() => {});
+      }
+    });
+  }
 }
 
 /**
@@ -444,13 +617,19 @@ async function applyMessageActionInner(userId: string, req: MessageActionRequest
     if (destForMove) {
       const same = rows.filter((r) => r.account_id === destForMove!.account_id && r.folder_id !== destForMove!.id);
       const cross = rows.filter((r) => r.account_id !== destForMove!.account_id);
-      if (same.length) {
-        await withImap(userId, destForMove.account_id, (client) => moveWithinAccount(userId, client, same, destForMove!, touched, resync));
-      }
+      if (same.length) moveLocalFirst(userId, same, destForMove, touched);
       if (cross.length) await moveAcrossAccounts(userId, cross, destForMove, touched, resync);
       affected += same.length + cross.length;
     } else {
       for (const [accountId, accountRows] of groupBy(rows, (r) => r.account_id)) {
+        const known = knownDestination(userId, accountId, req.action);
+        if (known) {
+          const toMove = accountRows.filter((r) => r.folder_id !== known.id);
+          affected += accountRows.length;
+          if (toMove.length) moveLocalFirst(userId, toMove, known, touched);
+          continue;
+        }
+        // No such folder yet (a first archive on an account without one): it has to be made on the server first.
         await withImap(userId, accountId, async (client) => {
           const dest = await resolveDestination(userId, accountId, req.action, client);
           const toMove = accountRows.filter((r) => r.folder_id !== dest.id);
