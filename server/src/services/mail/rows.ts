@@ -3,11 +3,39 @@
  */
 import type { MailCategory } from '@shared/types';
 import { db, placeholders, tx } from '../../db';
-import { deleteBlob } from '../../crypto/blobs';
+import { deleteBlob, writeBlob } from '../../crypto/blobs';
 import { listAccounts } from '../accounts';
 import { hashMessageId } from '../store';
+import type { ParsedMessage } from './parse';
 
 export const blobIdFor = (messageId: string, attachmentId: string) => `${messageId}_${attachmentId}`;
+
+/** Above this, a message opened for one attachment caches only that one rather than every file it carries. */
+export const MAX_CACHE_ALL_BYTES = 50 * 1024 * 1024;
+
+/**
+ * Keep the attachment bytes of a parsed message on disk (encrypted), so that serving one never means downloading
+ * the whole message again. `onlyId` is the attachment that was actually asked for: when the message carries more
+ * than MAX_CACHE_ALL_BYTES, only that one is kept.
+ */
+export function cacheParsedAttachments(userId: string, messageId: string, parsed: ParsedMessage, onlyId?: string) {
+  const total = parsed.attachments.reduce((n, a) => n + (a.content?.length ?? 0), 0);
+  const stmt = db.prepare(
+    `INSERT INTO attachment_cache (id, user_id, message_id, attachment_id, size, has_blob, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)
+     ON CONFLICT(message_id, attachment_id) DO UPDATE SET has_blob = 1, size = excluded.size`,
+  );
+  parsed.meta.attachments.forEach((meta, i) => {
+    const att = parsed.attachments[i];
+    if (!att?.content) return;
+    if (onlyId && total > MAX_CACHE_ALL_BYTES && meta.id !== onlyId) return;
+    try {
+      writeBlob(userId, 'att', blobIdFor(messageId, meta.id), att.content);
+      stmt.run(blobIdFor(messageId, meta.id), userId, messageId, meta.id, att.content.length, Date.now());
+    } catch (err) {
+      console.warn('[mail] attachment cache write failed', (err as Error).message);
+    }
+  });
+}
 
 /** Delete message rows (and their cached attachment blobs). */
 export function deleteMessageRows(userId: string, ids: string[]) {

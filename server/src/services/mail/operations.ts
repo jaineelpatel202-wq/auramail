@@ -27,7 +27,7 @@ import { setLabelOnMessages } from '../labels';
 import { requestSync, withImap } from './engine';
 import { ensureSpecialFolder, syncFolders } from './folders';
 import { findAttachment, parseMessageSource, rewriteCidLinks, type ParsedMessage } from './parse';
-import { blobIdFor, deleteMessageRows, rememberVanished } from './rows';
+import { blobIdFor, cacheParsedAttachments, deleteMessageRows, rememberVanished } from './rows';
 import { toSeqSet } from './util';
 
 interface TargetRow {
@@ -505,27 +505,6 @@ async function parsedFromServer(userId: string, messageId: string): Promise<Pars
   return p;
 }
 
-const MAX_CACHE_ALL_BYTES = 50 * 1024 * 1024;
-
-function cacheAttachments(userId: string, messageId: string, parsed: ParsedMessage, onlyId?: string) {
-  const total = parsed.attachments.reduce((n, a) => n + (a.content?.length ?? 0), 0);
-  const stmt = db.prepare(
-    `INSERT INTO attachment_cache (id, user_id, message_id, attachment_id, size, has_blob, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)
-     ON CONFLICT(message_id, attachment_id) DO UPDATE SET has_blob = 1, size = excluded.size`,
-  );
-  parsed.meta.attachments.forEach((meta, i) => {
-    const att = parsed.attachments[i];
-    if (!att?.content) return;
-    if (onlyId && total > MAX_CACHE_ALL_BYTES && meta.id !== onlyId) return;
-    try {
-      writeBlob(userId, 'att', blobIdFor(messageId, meta.id), att.content);
-      stmt.run(blobIdFor(messageId, meta.id), userId, messageId, meta.id, att.content.length, Date.now());
-    } catch (err) {
-      console.warn('[mail] attachment cache write failed', (err as Error).message);
-    }
-  });
-}
-
 /** Binary content of one attachment (AttachmentMeta.id) of a stored message. Implementations may cache via crypto/blobs. */
 export async function getAttachmentContent(
   userId: string,
@@ -550,7 +529,7 @@ export async function getAttachmentContent(
   const parsed = await parsedFromServer(userId, messageId);
   const found = findAttachment(parsed, attachmentId);
   if (!found) throw new HttpError(404, 'Attachment not found');
-  cacheAttachments(userId, messageId, parsed, attachmentId);
+  cacheParsedAttachments(userId, messageId, parsed, attachmentId);
   // Large messages were stored meta-only from BODYSTRUCTURE: refresh meta with the authoritative parse.
   if (!row.body_enc || !known) {
     const html = rewriteCidLinks(parsed.body.html, messageId, parsed.meta.attachments);
@@ -670,7 +649,7 @@ export async function appendAndStore(
       } catch (err) {
         console.warn('[mail] source cache write failed', (err as Error).message);
       }
-      if (parsed.attachments.length) cacheAttachments(userId, ins.id, parsed);
+      if (parsed.attachments.length) cacheParsedAttachments(userId, ins.id, parsed);
     }
     bus.emit('message:stored', {
       userId,

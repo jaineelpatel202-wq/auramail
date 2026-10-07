@@ -21,8 +21,12 @@ import {
 } from '../store';
 import { ensureSpecialFolder, syncFolders } from './folders';
 import { parseHeadersOnly, parseMessageSource, rewriteCidLinks, type ParsedMessage, type StructureNode } from './parse';
-import { deleteMessageRows, flushEpoch, ownAddresses, priorInfo, rememberVanished, SyncAbortedError } from './rows';
+import { cacheParsedAttachments, deleteMessageRows, flushEpoch, ownAddresses, priorInfo, rememberVanished, SyncAbortedError } from './rows';
 import { chunk, mapLimit, toSeqSet } from './util';
+
+/** Attachments kept on disk as a message arrives, so opening one never re-downloads the message. Per message. */
+const CACHE_ON_ARRIVAL_BYTES = 8 * 1024 * 1024;
+const attachmentBytes = (parsed: ParsedMessage) => parsed.attachments.reduce((n, a) => n + (a.content?.length ?? 0), 0);
 
 export const LARGE_MESSAGE_BYTES = 15 * 1024 * 1024;
 const MAX_NEW_PER_FOLDER = 2000;
@@ -758,6 +762,11 @@ async function ingestPlanned(ctx: SyncContext, folder: FolderRow, planned: Plann
         }
         const stored = ins;
         afterCommit.push(() => {
+          // The attachment bytes are in the download that just happened. Keeping them means the first click on a
+          // PDF reads a file instead of downloading the whole message again from a server that allows two
+          // connections and answers in half a second. Big ones are left to be fetched on demand: 9MB nobody opens
+          // is disk spent on a guess.
+          if (p.parsed.attachments.length && attachmentBytes(p.parsed) <= CACHE_ON_ARRIVAL_BYTES) cacheParsedAttachments(userId, stored.id, p.parsed);
           if (p.diverts.length && !p.isSpam && targetSpecial !== 'junk' && targetSpecial !== 'trash') {
             for (const d of p.diverts) {
               void divertMessage(userId, stored.id, d.to, { id: d.filterId, name: d.filterName });
