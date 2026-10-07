@@ -38,15 +38,33 @@ async function answers(client: ImapFlow): Promise<boolean> {
 /** imapflow's error for a command on a connection that had already closed — nothing reached the server. */
 const isDeadConnection = (err: unknown) => (err as { code?: string } | null)?.code === 'NoConnection';
 
+/** An interactive lease that waited longer than this is logged: it is the wait a person felt. */
+const SLOW_WAIT_MS = 5_000;
+
 interface Waiter {
+  background: boolean;
   resolve: (c: ImapFlow) => void;
   reject: (e: Error) => void;
   timer: NodeJS.Timeout;
 }
 
+export interface LeaseOptions {
+  /**
+   * Sync and the walk through history. Background work may hold at most one connection, so the other is never
+   * more than one interactive request away from free: a click to open an attachment used to take the next place
+   * in the same queue as a sync of sixty folders and a thirty-second slice of history, and sat behind them for
+   * over a minute — longer than the host's proxy waits for an answer.
+   */
+  background?: boolean;
+}
+
 export class ImapPool {
   private idle: { client: ImapFlow; timer: NodeJS.Timeout; keepalive: NodeJS.Timeout; checkedAt: number }[] = [];
   private busy = new Set<ImapFlow>();
+  /** The busy connections held by background work. */
+  private backgroundHeld = new Set<ImapFlow>();
+  /** Connections being opened for background work: they count against its cap before they exist. */
+  private backgroundCreating = 0;
   private waiters: Waiter[] = [];
   private creating = 0;
   private closed = false;
@@ -61,7 +79,30 @@ export class ImapPool {
     return this.idle.length + this.busy.size + this.creating;
   }
 
-  private async open(): Promise<ImapFlow> {
+  /** How many connections background work may hold at once: all but one, or the only one. */
+  private get backgroundMax() {
+    return Math.max(1, this.max - 1);
+  }
+
+  private backgroundMayTake() {
+    return this.backgroundHeld.size + this.backgroundCreating < this.backgroundMax;
+  }
+
+  /** The first waiter that may be served now: anyone interactive, or background work while it is under its cap. */
+  private takeWaiter(): Waiter | undefined {
+    const i = this.waiters.findIndex((w) => !w.background || this.backgroundMayTake());
+    if (i < 0) return undefined;
+    const [waiter] = this.waiters.splice(i, 1);
+    clearTimeout(waiter.timer);
+    return waiter;
+  }
+
+  private grant(client: ImapFlow, background: boolean) {
+    this.busy.add(client);
+    if (background) this.backgroundHeld.add(client);
+  }
+
+  protected async open(): Promise<ImapFlow> {
     const account = getAccountWithSecret(this.userId, this.accountId);
     if (!account) throw new HttpError(404, 'Account not found');
     const ep = await credentialsFor(this.userId, account, 'imap');
@@ -78,44 +119,50 @@ export class ImapPool {
     return client;
   }
 
-  async lease(): Promise<ImapFlow> {
+  async lease(background = false): Promise<ImapFlow> {
     if (this.closed) throw new HttpError(503, 'Account connection is shutting down');
-    while (this.idle.length) {
-      const entry = this.idle.pop()!;
-      clearTimeout(entry.timer);
-      clearInterval(entry.keepalive);
-      if (!entry.client.usable) {
-        safeClose(entry.client);
-        continue;
-      }
-      this.busy.add(entry.client);
-      if (Date.now() - entry.checkedAt > PROBE_AFTER_MS && !(await answers(entry.client))) {
-        this.busy.delete(entry.client);
-        safeClose(entry.client);
-        continue;
-      }
-      if (this.closed) {
-        this.release(entry.client);
-        throw new HttpError(503, 'Account connection is shutting down');
-      }
-      return entry.client;
-    }
-    if (this.busy.size + this.creating < this.max) {
-      this.creating++;
-      try {
-        const client = await this.open();
+    if (!background || this.backgroundMayTake()) {
+      while (this.idle.length) {
+        const entry = this.idle.pop()!;
+        clearTimeout(entry.timer);
+        clearInterval(entry.keepalive);
+        if (!entry.client.usable) {
+          safeClose(entry.client);
+          continue;
+        }
+        this.grant(entry.client, background);
+        if (Date.now() - entry.checkedAt > PROBE_AFTER_MS && !(await answers(entry.client))) {
+          this.busy.delete(entry.client);
+          this.backgroundHeld.delete(entry.client);
+          safeClose(entry.client);
+          continue;
+        }
         if (this.closed) {
-          void safeLogout(client);
+          this.release(entry.client);
           throw new HttpError(503, 'Account connection is shutting down');
         }
-        this.busy.add(client);
-        return client;
-      } finally {
-        this.creating--;
+        return entry.client;
+      }
+      if (this.busy.size + this.creating < this.max) {
+        this.creating++;
+        if (background) this.backgroundCreating++;
+        try {
+          const client = await this.open();
+          if (this.closed) {
+            void safeLogout(client);
+            throw new HttpError(503, 'Account connection is shutting down');
+          }
+          this.grant(client, background);
+          return client;
+        } finally {
+          this.creating--;
+          if (background) this.backgroundCreating--;
+        }
       }
     }
     return new Promise<ImapFlow>((resolve, reject) => {
       const waiter: Waiter = {
+        background,
         resolve,
         reject,
         timer: setTimeout(() => {
@@ -129,16 +176,16 @@ export class ImapPool {
 
   release(client: ImapFlow) {
     this.busy.delete(client);
+    this.backgroundHeld.delete(client);
     if (this.closed || !client.usable) {
       void safeLogout(client);
       this.serveWaiterWithNewConnection();
       return;
     }
     // Leave no mailbox selected state assumptions for the next user: they must take their own lock.
-    const waiter = this.waiters.shift();
+    const waiter = this.takeWaiter();
     if (waiter) {
-      clearTimeout(waiter.timer);
-      this.busy.add(client);
+      this.grant(client, waiter.background);
       waiter.resolve(client);
       return;
     }
@@ -171,22 +218,36 @@ export class ImapPool {
 
   private serveWaiterWithNewConnection() {
     if (this.closed || !this.waiters.length || this.busy.size + this.creating >= this.max) return;
-    const waiter = this.waiters.shift()!;
-    clearTimeout(waiter.timer);
+    const waiter = this.takeWaiter();
+    if (!waiter) return;
     this.creating++;
+    if (waiter.background) this.backgroundCreating++;
     this.open()
       .then((client) => {
-        this.busy.add(client);
+        this.grant(client, waiter.background);
         waiter.resolve(client);
       })
       .catch((err) => waiter.reject(err))
       .finally(() => {
         this.creating--;
+        if (waiter.background) this.backgroundCreating--;
       });
   }
 
-  async use<T>(fn: (client: ImapFlow) => Promise<T>): Promise<T> {
-    const client = await this.lease();
+  /** Lease, and say so when a person waited long enough to notice. */
+  private async timedLease(background: boolean): Promise<ImapFlow> {
+    const started = Date.now();
+    const client = await this.lease(background);
+    const waited = Date.now() - started;
+    if (!background && waited > SLOW_WAIT_MS) {
+      console.warn(`[imap] a request waited ${(waited / 1000).toFixed(1)}s for a connection to account ${this.accountId} (${this.waiters.length} still waiting)`);
+    }
+    return client;
+  }
+
+  async use<T>(fn: (client: ImapFlow) => Promise<T>, opts: LeaseOptions = {}): Promise<T> {
+    const background = !!opts.background;
+    const client = await this.timedLease(background);
     try {
       return await fn(client);
     } catch (err) {
@@ -196,7 +257,7 @@ export class ImapPool {
       this.release(client);
     }
     // The connection had died quietly before the command left, so nothing reached the server: run once more on a fresh one.
-    const fresh = await this.lease();
+    const fresh = await this.lease(background);
     try {
       return await fn(fresh);
     } finally {

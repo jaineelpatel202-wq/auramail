@@ -278,15 +278,17 @@ export class AccountRuntime {
       this.pendingFolders.clear();
       updateLive(this.userId, this.accountId, { syncing: true, progress: null });
       try {
-        const res = await this.pool().use((client) =>
-          syncAccount(this.userId, this.accountId, client, {
-            folderIds,
-            scope: 'new',
-            onProgress: (p) => {
-              updateLive(this.userId, this.accountId, { progress: p });
-              publish(this.userId, { type: 'sync:progress', accountId: this.accountId, ...p });
-            },
-          }),
+        const res = await this.pool().use(
+          (client) =>
+            syncAccount(this.userId, this.accountId, client, {
+              folderIds,
+              scope: 'new',
+              onProgress: (p) => {
+                updateLive(this.userId, this.accountId, { progress: p });
+                publish(this.userId, { type: 'sync:progress', accountId: this.accountId, ...p });
+              },
+            }),
+          { background: true },
         );
         for (const id of res.resync) this.pendingFolders.add(id);
         if (full) {
@@ -315,9 +317,9 @@ export class AccountRuntime {
   /* ───────── history (background) ───────── */
 
   /**
-   * Walk back through the archive on a second connection, and only while nothing newer is waiting. New mail is
-   * never queued behind it: a foreground sync takes its own connection, and this loop checks between slices and
-   * steps aside the moment one is requested.
+   * Walk back through the archive, only while nothing newer is waiting. It shares the one background connection
+   * with the sync of new mail (the other is kept for what the person is doing), so it checks between slices and
+   * between folders, and steps aside the moment new mail is requested.
    */
   private kickHistory() {
     if (this.history || this.stopped) return;
@@ -339,16 +341,18 @@ export class AccountRuntime {
       if (!folderIds.length) return;
       updateLive(this.userId, this.accountId, { historyActive: true });
       try {
-        const res = await this.pool().use((client) =>
-          syncAccount(this.userId, this.accountId, client, {
-            folderIds,
-            scope: 'history',
-            shouldYield: () => this.busyWithNewMail(),
-            onProgress: (p) => {
-              updateLive(this.userId, this.accountId, { progress: p });
-              publish(this.userId, { type: 'sync:progress', accountId: this.accountId, ...p });
-            },
-          }),
+        const res = await this.pool().use(
+          (client) =>
+            syncAccount(this.userId, this.accountId, client, {
+              folderIds,
+              scope: 'history',
+              shouldYield: () => this.busyWithNewMail(),
+              onProgress: (p) => {
+                updateLive(this.userId, this.accountId, { progress: p });
+                publish(this.userId, { type: 'sync:progress', accountId: this.accountId, ...p });
+              },
+            }),
+          { background: true },
         );
         if (!res.resync.length) return; // every folder reached the start of its window
       } catch (err) {

@@ -859,6 +859,12 @@ export async function syncAccount(userId: string, accountId: string, client: Ima
 
   const errors: string[] = [];
   for (const f of folders) {
+    // History shares its one connection with the sync of new mail now, so it steps aside between folders too,
+    // not only between slices of one folder: the folders it has not reached stay on its list for next time.
+    if (ctx.scope === 'history' && ctx.shouldYield?.()) {
+      ctx.resync.add(f.id);
+      continue;
+    }
     try {
       await syncFolderMessages(ctx, f.id);
     } catch (err) {
