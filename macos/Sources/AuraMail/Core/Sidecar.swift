@@ -74,9 +74,26 @@ final class Sidecar {
         let out = Pipe()
         p.standardOutput = out
         p.standardError = out
+        /*
+         * Keep whatever arrived after the last newline, and wait for the rest of it.
+         *
+         * A pipe hands over bytes, not lines: one read can end in the middle of a line and the next one begins
+         * with the rest. The engine's session line carries the token the app signs in with, and splitting it
+         * across two reads meant the JSON decode failed with nothing to show for it — the app would quietly
+         * fall back to the hosted server, which is the one thing migrating away from it is meant to stop.
+         *
+         * Buffering Data rather than String matters too: a chunk can end mid-character, and decoding that half
+         * returns nil, which would have thrown the whole read away rather than just waiting for its other half.
+         */
+        var pending = Data()
         out.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let chunk = handle.availableData
-            guard !chunk.isEmpty, let text = String(data: chunk, encoding: .utf8) else { return }
+            guard !chunk.isEmpty else { return }
+            pending.append(chunk)
+            guard let lastNewline = pending.lastIndex(of: UInt8(ascii: "\n")) else { return }
+            let complete = pending[..<lastNewline]
+            pending = Data(pending[pending.index(after: lastNewline)...])
+            guard let text = String(data: complete, encoding: .utf8) else { return }
             Task { @MainActor in self?.read(text) }
         }
 

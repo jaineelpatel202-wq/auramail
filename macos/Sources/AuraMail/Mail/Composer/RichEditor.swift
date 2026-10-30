@@ -163,8 +163,12 @@ struct RichEditor: NSViewRepresentable {
                 case "change": controller.onChange()
                 case "state":
                     if let d = message.body as? [String: Bool] {
-                        controller.state = .init(bold: d["bold"] ?? false, italic: d["italic"] ?? false, underline: d["underline"] ?? false,
-                                                 ul: d["ul"] ?? false, ol: d["ol"] ?? false, quote: d["quote"] ?? false, link: d["link"] ?? false)
+                        let next = EditorController.FormatState(bold: d["bold"] ?? false, italic: d["italic"] ?? false, underline: d["underline"] ?? false,
+                                               ul: d["ul"] ?? false, ol: d["ol"] ?? false, quote: d["quote"] ?? false, link: d["link"] ?? false)
+                        // The browser reports the selection on every keystroke, and typing a word does not change
+                        // whether bold is on. Assigning regardless told every view observing the controller to
+                        // rebuild, once per character.
+                        if next != controller.state { controller.state = next }
                     }
                 default: break
                 }

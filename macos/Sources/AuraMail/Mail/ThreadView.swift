@@ -194,6 +194,14 @@ struct MessageCard: View {
     /// The conversation this message belongs to, so its attachment chips can step through every file in the thread.
     var thread: ThreadDetail?
     let toggle: () -> Void
+    /*
+     * The prepared body, worked out once per message rather than on every rebuild.
+     *
+     * Preparing it scans the whole document, and the view rebuilds for reasons that have nothing to do with the
+     * message — a window resize writes this card's height, which re-runs its body. On a long newsletter that
+     * was around 176ms of regex each time, which is what made dragging the window edge stutter.
+     */
+    @State private var prepared: (html: String, hasRemote: Bool, hasQuote: Bool)?
     @State private var allowRemote = false
     @State private var height: CGFloat = 80
     @State private var showDetails = false
@@ -248,8 +256,8 @@ struct MessageCard: View {
                     }
                     .padding(.horizontal, 14).padding(.vertical, 18)
                 }
-                let prepared = EmailHTML.prepare(shown)
-                if prepared.hasRemote && !allowRemote && model.settings.reading.blockRemoteImages {
+                let body = prepared ?? EmailHTML.prepare(shown)
+                if body.hasRemote && !allowRemote && model.settings.reading.blockRemoteImages {
                     HStack {
                         Image(systemName: "photo.badge.exclamationmark")
                         Text("Remote images are blocked to protect your privacy.")
@@ -259,15 +267,15 @@ struct MessageCard: View {
                     .auraFont(12.5).foregroundStyle(.ink2).padding(10).background(Color.washActive, in: RoundedRectangle(cornerRadius: 10))
                     .padding(.horizontal, 14).padding(.bottom, 8)
                 }
-                EmailWebView(api: model.api, html: prepared.html, allowRemote: allowRemote || !model.settings.reading.blockRemoteImages,
+                EmailWebView(api: model.api, html: body.html, allowRemote: allowRemote || !model.settings.reading.blockRemoteImages,
                              dark: theme.dark && model.settings.appearance.emailBodyTheme == "adaptive",
-                             hideQuotes: EmailHTML.hasQuote(prepared.html) && !showQuote,
+                             hideQuotes: body.hasQuote && !showQuote,
                              onMailto: { model.compose = mailtoDraft($0) }, height: $height)
                     .frame(height: m.bodyPending == true && fetched == nil ? 0 : height)
                     .background(theme.dark && model.settings.appearance.emailBodyTheme == "adaptive" ? Color(hex: "1b1d25") : Color.white)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     .padding(.horizontal, 10)
-                if EmailHTML.hasQuote(prepared.html) {
+                if body.hasQuote {
                     Button { withAnimation { showQuote.toggle() } } label: {
                         HStack(spacing: 5) { Image(systemName: "ellipsis").auraFont(11, .bold); Text(showQuote ? "Hide quoted text" : "Show quoted text") }
                             .auraFont(12, .medium).foregroundStyle(.ink2).padding(.horizontal, 10).frame(height: 24).background(Color.washActive, in: Capsule())
@@ -293,8 +301,15 @@ struct MessageCard: View {
         .quickLookPreview($previewURL)
         .task(id: TaskKey(id: m.id, open: open)) {
             // Fetch the body only when the message is actually open, and only once.
-            guard open, m.bodyPending == true, fetched == nil else { return }
-            fetched = try? await model.api.message(m.id)
+            if open, m.bodyPending == true, fetched == nil {
+                fetched = try? await model.api.message(m.id)
+            }
+            // Scan the body once here rather than on every rebuild of this card.
+            if open, prepared == nil { prepared = EmailHTML.prepare(shown) }
+        }
+        .onChange(of: fetched?.id) { _, _ in
+            // The real body has arrived in place of the placeholder; it needs scanning in its own right.
+            prepared = EmailHTML.prepare(shown)
         }
         .debugHook(model) { a in if a == "load-images" { allowRemote = true } }
     }
