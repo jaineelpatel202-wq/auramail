@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { createLabel } from '../src/services/labels';
 import { listThreadSummaries } from '../src/services/mail/listing';
+import { applyMessageAction } from '../src/services/mail/operations';
 import { getThreadDetail } from '../src/services/store';
 import { addFolder, addMail, makeUser } from './fixtures';
 
@@ -97,4 +99,28 @@ test('a message in the bin is in the outline, because the reading pane shows it'
     detail.messages.map((x) => x.id),
     'the outline must include it too, or it appears from nowhere when the fetch lands',
   );
+});
+
+/**
+ * Labels for a whole page now come from one query keyed by `labelKey`, not a query per message, so the mapping
+ * from message back to its labels is code rather than a WHERE clause — and worth holding to.
+ */
+test('the outline carries each message its own labels', async () => {
+  const ctx = await makeUser('outline-labels@example.com');
+  const m = addMail(ctx, { subject: 'Needs a label', from: 'them@example.com', date: 1_000_000, messageId: '<l1@x>' });
+  const reply = addMail(ctx, { subject: 'Re: Needs a label', from: 'them@example.com', date: 2_000_000, messageId: '<l2@x>', inReplyTo: '<l1@x>' });
+  const plain = addMail(ctx, { subject: 'No label here', from: 'other@example.com', date: 3_000_000 });
+  const label = createLabel(ctx.userId, { name: 'Outline', color: 'violet' });
+  await applyMessageAction(ctx.userId, { messageIds: [reply.id], action: 'label', labelId: label.id });
+
+  const outline = outlineOf(ctx.userId, m.threadId)!;
+  assert.deepEqual(
+    outline.map((o) => o.labelIds),
+    [[], [label.id]],
+    'only the labelled message carries the label',
+  );
+  assert.deepEqual(outlineOf(ctx.userId, plain.threadId)!.map((o) => o.labelIds), [[]], 'an unlabelled conversation reads empty, not undefined');
+
+  const row = listThreadSummaries(ctx.userId, { view: 'unified', mailbox: 'inbox', threaded: true, limit: 50 }).items.find((t) => t.threadId === m.threadId)!;
+  assert.deepEqual(row.labelIds, [label.id], 'the row unions the labels of its messages');
 });

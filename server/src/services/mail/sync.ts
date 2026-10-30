@@ -518,6 +518,8 @@ export async function syncFolderMessages(ctx: SyncContext, folderId: string): Pr
       lastSeen.delete(folder.id);
       folder = freshFolder(folder.id)!;
     }
+    // `folder` is a reassignable binding, so a closure cannot keep its narrowing; the id never moves.
+    const fid = folder.id;
     const isInitial = folder.last_synced_at == null;
 
     const localRows = db
@@ -558,10 +560,10 @@ export async function syncFolderMessages(ctx: SyncContext, folderId: string): Pr
       if (isInitial || folder.uid_next == null) {
         const criteria = windowFrom == null ? { all: true } : { since: new Date(windowFrom) };
         // A UID on its way out of this folder (a move or delete not yet on the server) is not new mail.
-        newUids = (await searchUids(client, criteria)).filter((u) => !local.has(u) && !uidPending(folder.id, u));
+        newUids = (await searchUids(client, criteria)).filter((u) => !local.has(u) && !uidPending(fid, u));
       } else if (!unchanged) {
         const from = folder.uid_next;
-        newUids = (serverUids ?? (await searchUids(client, { uid: `${from}:*` }))).filter((u) => u >= from && !local.has(u) && !uidPending(folder.id, u));
+        newUids = (serverUids ?? (await searchUids(client, { uid: `${from}:*` }))).filter((u) => u >= from && !local.has(u) && !uidPending(fid, u));
       }
     }
     // Take the newest first; anything left over is picked up below, walking backwards.
@@ -582,7 +584,7 @@ export async function syncFolderMessages(ctx: SyncContext, folderId: string): Pr
       assertNotFlushed(ctx);
       const range = `1:${cursor - 1}`;
       const criteria = windowFrom == null ? { uid: range } : { uid: range, since: new Date(windowFrom) };
-      const step = planBackfill(await searchUids(client, criteria), cursor, { has: (u) => local.has(u) || uidPending(folder.id, u) });
+      const step = planBackfill(await searchUids(client, criteria), cursor, { has: (u) => local.has(u) || uidPending(fid, u) });
       const ranPastWindow = step.take.length
         ? (await ingestUids(ctx, folder, step.take, isInitial, result, arrivals, decoded.name, 'older', windowFrom)).stoppedAtWindow
         : false;

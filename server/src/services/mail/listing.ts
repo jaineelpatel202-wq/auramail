@@ -4,7 +4,20 @@
 import type { Address, Folder, MailCategory, MessageListQuery, MessageSummary, Paginated, SpecialUse, ThreadOutlineEntry, ThreadSummary } from '@shared/types';
 import { db, placeholders } from '../../db';
 import { HttpError } from '../../lib/http';
-import { decodeFolder, decodeMeta, dedupeThreadRows, getFolderRow, labelIdsOf, rowToSummary, SUMMARY_COLUMNS, type FolderRow, type MessageRow, type StoredMeta } from '../store';
+import {
+  decodeFolder,
+  decodeMeta,
+  dedupeThreadRows,
+  getFolderRow,
+  labelIdsFor,
+  labelKey,
+  NO_LABELS,
+  rowToSummary,
+  SUMMARY_COLUMNS,
+  type FolderRow,
+  type MessageRow,
+  type StoredMeta,
+} from '../store';
 import { decodeCursor, encodeCursor } from './util';
 
 /** Conversations longer than this ship no outline; the reading pane falls back to its skeleton. */
@@ -37,6 +50,20 @@ interface Scope {
 const NOT_BINNED_OR_VIRTUAL = "(f.special_use IS NULL OR f.special_use NOT IN ('trash', 'junk', 'all', 'flagged'))";
 const FROM_MESSAGES = 'messages m JOIN folders f ON f.id = m.folder_id';
 const FROM_FOLDERS_FIRST = 'folders f CROSS JOIN messages m ON m.folder_id = f.id';
+
+/**
+ * Reading the messages of the conversations on one page — by thread id, never by date.
+ *
+ * Left to itself SQLite walked `idx_messages_user_date`: every message the person owns, in date order, each row
+ * examined to see whether its thread is one of the fifty. It does that to get `ORDER BY m.date` free from the
+ * index and skip a sort — a trade worth making over a long table, and exactly wrong here, where the answer is
+ * two hundred rows found by fifty seeks and the sort is over those two hundred. The cost grew with the mailbox
+ * rather than with the page: measured on mailboxes of 2,000 / 8,000 / 20,000 / 44,000 messages, 0.90ms, 2.70ms,
+ * 6.90ms, 18.18ms per query, and this runs twice per page. Seeking the thread index instead: 0.42ms, 0.43ms,
+ * 0.44ms, 0.45ms — the page costs what the page is. Same rows, same order; `test/listing-plan.test.ts` holds
+ * the plan.
+ */
+const FROM_THREAD_ROWS = 'messages m INDEXED BY idx_messages_thread JOIN folders f ON f.id = m.folder_id';
 
 function buildScope(userId: string, q: MessageListQuery): Scope {
   const clauses = ['m.user_id = ?'];
@@ -122,6 +149,19 @@ export function threadListingPlan(userId: string, q: MessageListQuery): string[]
     .map((r) => r.detail);
 }
 
+/** …and the plan for reading the messages of those conversations, which must seek threads, not walk dates. */
+export function threadRowsPlan(userId: string, q: MessageListQuery, threadIds: string[]): string[] {
+  const scope = buildScope(userId, q);
+  return db
+    .prepare<(string | number)[], { detail: string }>(
+      `EXPLAIN QUERY PLAN SELECT ${M_COLUMNS}, f.special_use FROM ${FROM_THREAD_ROWS}
+       WHERE ${scope.where} AND m.thread_id IN (${placeholders(threadIds.length)})
+       ORDER BY m.date DESC, m.id DESC`,
+    )
+    .all(...scope.params, ...threadIds)
+    .map((r) => r.detail);
+}
+
 export function listMessageSummaries(userId: string, q: MessageListQuery): Paginated<MessageSummary> {
   const scope = buildScope(userId, q);
   const limit = Math.min(Math.max(q.limit ?? 50, 1), 200);
@@ -139,8 +179,9 @@ export function listMessageSummaries(userId: string, q: MessageListQuery): Pagin
     .all(...params, limit + 1);
   const page = rows.slice(0, limit);
   const last = page[page.length - 1];
+  const labels = labelIdsFor(userId, page);
   const result: Paginated<MessageSummary> = {
-    items: page.map((r) => rowToSummary(userId, r)),
+    items: page.map((r) => rowToSummary(userId, r, undefined, labels.get(labelKey(r)) ?? NO_LABELS)),
     nextCursor: rows.length > limit && last ? encodeCursor({ d: last.date, i: last.id }) : null,
   };
   if (!q.cursor) {
@@ -182,23 +223,35 @@ export function listThreadSummaries(userId: string, q: MessageListQuery): Pagina
   if (threadIds.length) {
     const inScope = db
       .prepare<(string | number)[], SummaryRow>(
-        `SELECT ${M_COLUMNS}, f.special_use FROM messages m JOIN folders f ON f.id = m.folder_id
+        `SELECT ${M_COLUMNS}, f.special_use FROM ${FROM_THREAD_ROWS}
          WHERE ${scope.where} AND m.thread_id IN (${placeholders(threadIds.length)})
          ORDER BY m.date DESC, m.id DESC`,
       )
       .all(...scope.params, ...threadIds);
     const whole = db
       .prepare<string[], SummaryRow>(
-        `SELECT ${M_COLUMNS}, f.special_use FROM messages m JOIN folders f ON f.id = m.folder_id
+        `SELECT ${M_COLUMNS}, f.special_use FROM ${FROM_THREAD_ROWS}
          WHERE m.user_id = ? AND m.thread_id IN (${placeholders(threadIds.length)})
          ORDER BY m.date ASC, m.id ASC`,
       )
       .all(userId, ...threadIds);
 
-    const scopeByThread = new Map<string, SummaryRow[]>();
-    for (const r of inScope) scopeByThread.set(r.thread_id, [...(scopeByThread.get(r.thread_id) ?? []), r]);
-    const wholeByThread = new Map<string, SummaryRow[]>();
-    for (const r of whole) wholeByThread.set(r.thread_id, [...(wholeByThread.get(r.thread_id) ?? []), r]);
+    // Appended, not rebuilt: grouping by `[...previous, r]` copied the thread's rows again for every row in it.
+    const group = (rows: SummaryRow[]) => {
+      const byThread = new Map<string, SummaryRow[]>();
+      for (const r of rows) {
+        const list = byThread.get(r.thread_id);
+        if (list) list.push(r);
+        else byThread.set(r.thread_id, [r]);
+      }
+      return byThread;
+    };
+    const scopeByThread = group(inScope);
+    const wholeByThread = group(whole);
+    // `whole` is every message of these threads the user owns, so it is a superset of `inScope`: one query
+    // here covers the rows, the outlines and the aggregate below.
+    const labels = labelIdsFor(userId, whole);
+    const labelsOf = (r: SummaryRow) => labels.get(labelKey(r)) ?? NO_LABELS;
     const metaCache = new Map<string, StoredMeta>();
     const metaOf = (r: SummaryRow) => {
       let m = metaCache.get(r.id);
@@ -251,11 +304,11 @@ export function listThreadSummaries(userId: string, q: MessageListQuery): Pagina
               isSpam: !!r.is_spam,
               hasAttachments: !!r.has_attachments,
               category: r.category as MailCategory,
-              labelIds: labelIdsOf(userId, r),
+              labelIds: [...labelsOf(r)],
             }));
       items.push({
         threadId: g.thread_id,
-        latest: rowToSummary(userId, latest, metaOf(latest)),
+        latest: rowToSummary(userId, latest, metaOf(latest), labelsOf(latest)),
         messageCount: rows.length,
         unreadCount: rows.filter((r) => !r.seen).length,
         hasAttachments: rows.some((r) => !!r.has_attachments),
@@ -265,7 +318,7 @@ export function listThreadSummaries(userId: string, q: MessageListQuery): Pagina
         hasOutgoing: rows.some((r) => !!r.is_outgoing),
         accountIds: [...new Set(rows.map((r) => r.account_id))],
         lastDate: g.last_date,
-        labelIds: [...new Set(rows.flatMap((r) => labelIdsOf(userId, r)))],
+        labelIds: [...new Set(rows.flatMap(labelsOf))],
         outline,
       });
     }

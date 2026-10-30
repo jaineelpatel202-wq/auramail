@@ -213,7 +213,13 @@ export function decodeMeta(userId: string, row: Pick<MessageRow, 'meta_enc'>): S
   return tryDecryptJson<StoredMeta>(userId, row.meta_enc, EMPTY_META);
 }
 
-export function rowToSummary(userId: string, row: Omit<MessageRow, 'body_enc'> | MessageRow, meta?: StoredMeta): MessageSummary {
+export function rowToSummary(
+  userId: string,
+  row: Omit<MessageRow, 'body_enc'> | MessageRow,
+  meta?: StoredMeta,
+  /** Labels already read for this row (see `labelIdsFor`); omitted, it queries for them. */
+  labelIds?: readonly string[],
+): MessageSummary {
   const m = meta ?? decodeMeta(userId, row);
   return {
     id: row.id,
@@ -239,7 +245,7 @@ export function rowToSummary(userId: string, row: Omit<MessageRow, 'body_enc'> |
     hasAttachments: !!row.has_attachments,
     attachments: m.attachments.filter((a) => !a.inline),
     isEncrypted: !!row.is_encrypted,
-    labelIds: labelIdsOf(userId, row),
+    labelIds: [...(labelIds ?? labelIdsOf(userId, row))],
   };
 }
 
@@ -253,6 +259,38 @@ export function labelIdsOf(userId: string, row: { id: string; message_id_hash: s
     .prepare<[string, string], { label_id: string }>('SELECT label_id FROM message_labels WHERE user_id = ? AND msg_key = ?')
     .all(userId, labelKey(row))
     .map((r) => r.label_id);
+}
+
+export const NO_LABELS: readonly string[] = [];
+
+/** Keys per query — SQLite caps bound parameters, and a page of long conversations can run to hundreds of rows. */
+const LABEL_KEY_CHUNK = 500;
+
+/**
+ * Labels for a set of messages, keyed by `labelKey`, in one query.
+ *
+ * `labelIdsOf` is a query per message, and drawing a page of conversations reads labels for every message in
+ * every thread on it — once for the row, once for the reading-pane outline. A list that asked SQLite several
+ * hundred times for a few hundred bytes now asks once. Messages with no labels are absent from the map, so
+ * callers read it through `?? NO_LABELS`.
+ */
+export function labelIdsFor(userId: string, rows: { id: string; message_id_hash: string | null }[]): Map<string, string[]> {
+  const index = new Map<string, string[]>();
+  const keys = [...new Set(rows.map(labelKey))];
+  for (let i = 0; i < keys.length; i += LABEL_KEY_CHUNK) {
+    const chunk = keys.slice(i, i + LABEL_KEY_CHUNK);
+    const found = db
+      .prepare<string[], { msg_key: string; label_id: string }>(
+        `SELECT msg_key, label_id FROM message_labels WHERE user_id = ? AND msg_key IN (${placeholders(chunk.length)})`,
+      )
+      .all(userId, ...chunk);
+    for (const r of found) {
+      const list = index.get(r.msg_key);
+      if (list) list.push(r.label_id);
+      else index.set(r.msg_key, [r.label_id]);
+    }
+  }
+  return index;
 }
 
 /** Conversations group by subject + a shared participant only within this window. */
