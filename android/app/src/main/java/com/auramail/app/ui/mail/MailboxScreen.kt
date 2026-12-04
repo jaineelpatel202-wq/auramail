@@ -221,6 +221,12 @@ private fun BulkBar(vm: MainViewModel, box: String?, modifier: Modifier) {
         "category" -> PickerSheet("Set category", CATEGORY_LABELS.map { (k, v) -> Triple(k, v.first, false) }, onDismiss = { sheet = null }) { k ->
             sheet = null; vm.bulk("categorize", category = k)
         }
+        "quick" -> PickerSheet("Quick steps", vm.settings.quickSteps.map { Triple(it.id, it.name, false) }, onDismiss = { sheet = null }) { id ->
+            sheet = null
+            val ids = vm.selected.toList()
+            vm.clearSelection()
+            vm.settings.quickSteps.firstOrNull { it.id == id }?.let { vm.runQuickStep(it, ids) }
+        }
         "snooze" -> com.auramail.app.ui.organize.TimeSheet("Snooze until", com.auramail.app.ui.organize.snoozePresets(), onDismiss = { sheet = null }) { t ->
             vm.bulkState(snoozeUntil = t, message = "Snoozed until ${com.auramail.app.ui.organize.formatWhen(t)}")
         }
@@ -228,6 +234,7 @@ private fun BulkBar(vm: MainViewModel, box: String?, modifier: Modifier) {
             Triple("pin", "Pin to top", false),
             Triple("unpin", "Unpin", false),
             Triple("snooze", "Snooze…", false),
+            if (vm.settings.quickSteps.isNotEmpty()) Triple("quick", "Quick steps…", false) else null,
             Triple("flag", "Flag", false),
             Triple("unflag", "Remove flag", false),
             Triple("category", "Set category…", false),
@@ -238,6 +245,7 @@ private fun BulkBar(vm: MainViewModel, box: String?, modifier: Modifier) {
                 "category" -> "category"
                 "unlabel" -> "unlabel"
                 "snooze" -> "snooze"
+                "quick" -> "quick"
                 "pin" -> { vm.bulkState(pinned = true, message = "Pinned to the top"); null }
                 "unpin" -> { vm.bulkState(pinned = false, message = "Unpinned"); null }
                 else -> { vm.bulk(k); null }

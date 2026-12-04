@@ -124,7 +124,7 @@ fun ComposeScreen(vm: MainViewModel, draft: ComposeDraft) {
     val bcc = remember { RecipientState(draft.bcc) }
     var showCc by remember { mutableStateOf(draft.cc.isNotEmpty() || draft.bcc.isNotEmpty()) }
     var subject by remember { mutableStateOf(draft.subject) }
-    val editor = remember { EditorController(draft.rawHtml ?: if (draft.body.isNotBlank()) textToParagraphs(draft.body) else "") }
+    val editor = remember { EditorController(draft.rawHtml ?: draft.initialHtml ?: if (draft.body.isNotBlank()) textToParagraphs(draft.body) else "") }
     var includeQuote by remember { mutableStateOf(true) }
     var sending by remember { mutableStateOf(false) }
     var accountMenu by remember { mutableStateOf(false) }

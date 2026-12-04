@@ -138,3 +138,46 @@ suspend fun Api.setContactPhones(id: String, phones: List<ContactPhone>): Contac
         phones.forEach { p -> add(buildJsonObject { put("number", p.number); put("type", p.type) }) }
     }
 })
+
+/* ───────── Council brokerage briefings (server: routes/brokerage.ts) ───────── */
+
+@Serializable
+data class BriefingCall(
+    val n: Int = 1,
+    val band: String = "",
+    val window: String? = null,
+    val visit: String? = null,
+    val minutes: Int? = null,
+    val carers: Int? = null,
+    val days: List<String> = emptyList(),
+)
+
+@Serializable
+data class Briefing(
+    val reference: String? = null,
+    val postcode: String? = null,
+    val urgency: String? = null,
+    val deadline: String? = null,
+    val carerGender: String? = null,
+    val calls: List<BriefingCall> = emptyList(),
+    val sleepIn: Boolean = false,
+    val liveIn: Boolean = false,
+    val officer: String? = null,
+    val warnings: List<String> = emptyList(),
+)
+
+@Serializable
+data class BriefingResponse(val messageId: String = "", val isBriefing: Boolean = false, val briefing: Briefing? = null, val company: String? = null)
+
+@Serializable
+data class OfferHtml(val html: String = "")
+
+suspend fun Api.briefing(messageId: String): BriefingResponse = get("/brokerage/${enc(messageId)}")
+
+/** The offer reply, built on the server with the web app's template. [startDate] is yyyy-mm-dd. */
+suspend fun Api.briefingOffer(messageId: String, startDate: String?, startVisit: String?, afterAssessment: Boolean): OfferHtml =
+    send("POST", "/brokerage/${enc(messageId)}/offer", buildJsonObject {
+        if (startDate != null) put("startDate", startDate) else put("startDate", JsonNull)
+        if (startVisit != null) put("startVisit", startVisit) else put("startVisit", JsonNull)
+        put("afterAssessment", afterAssessment)
+    })
