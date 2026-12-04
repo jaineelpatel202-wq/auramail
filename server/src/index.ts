@@ -59,6 +59,12 @@ async function main() {
 
   const server = app.listen(config.port, config.host, () => {
     console.log(`[auramail] API listening on http://${config.host}:${config.port} (${config.env})`);
+    if (config.isProd && !config.localMode && /^https?:\/\/(localhost|127\.0\.0\.1)([:/]|$)/i.test(config.publicUrl)) {
+      console.warn(
+        `[auramail] PUBLIC_URL is ${config.publicUrl}. Set it to this site's https:// address: Google/Microsoft sign-in, ` +
+          'passkeys and notification links all use it.',
+      );
+    }
     if (!config.localMode) return;
     /*
      * Started by AuraMail.app on this Mac: hand the app a session and let it open straight into the mailbox.
