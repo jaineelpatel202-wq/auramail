@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router';
 import { motion } from 'motion/react';
-import { CalendarDays, CalendarPlus, Check, ChevronLeft, ChevronRight, Clock, HelpCircle, Mail, MapPin, Repeat, Users, X } from 'lucide-react';
+import { CalendarDays, CalendarPlus, CalendarSync, Check, ChevronLeft, ChevronRight, Clock, HelpCircle, Mail, MapPin, Repeat, Sparkles, Trash2, Users, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { CalendarEntry, CalendarRsvp } from '@shared/types';
 import { Badge, Button, EmptyState, GlassPanel, Skeleton } from '@/components/ui';
@@ -10,6 +10,7 @@ import { errorMessage, get, post } from '@/lib/api';
 import { useAccounts, useLocalStorage } from '@/lib/hooks';
 import { cn } from '@/lib/utils';
 import { MeetingDialog } from '@/features/meetings/MeetingDialog';
+import { CalendarSyncDialog } from './CalendarSyncDialog';
 import { AccountDot, DAY, gridDays, groupByDay, rangeFor, startOfDay, step, time, titleFor, TimeGrid, WEEKDAYS, weekStart, YearGrid, type CalendarView } from './views';
 
 const dayLabel = (ms: number) => new Intl.DateTimeFormat(undefined, { weekday: 'long', day: 'numeric', month: 'long' }).format(ms);
@@ -34,6 +35,7 @@ export function CalendarPage() {
   const [selectedDay, setSelectedDay] = useState<number>(() => startOfDay(Date.now()));
   const [openEntry, setOpenEntry] = useState<CalendarEntry | null>(null);
   const [meetingOpen, setMeetingOpen] = useState(false);
+  const [syncOpen, setSyncOpen] = useState(false);
   const { data: accounts = [] } = useAccounts();
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -57,6 +59,16 @@ export function CalendarPage() {
       toast.success(updated.rsvp === 'declined' ? 'Declined — the organiser has been told' : updated.rsvp === 'tentative' ? 'Answered “maybe”' : 'Accepted — the organiser has been told');
     },
     onError: (err) => toast.error('Couldn’t send your reply', { description: errorMessage(err) }),
+  });
+
+  const dismiss = useMutation({
+    mutationFn: (id: string) => post(`/calendar/entries/${id}/dismiss`),
+    onSuccess: () => {
+      setOpenEntry(null);
+      qc.invalidateQueries({ queryKey: ['calendar'] });
+      toast.success('Removed from your calendar');
+    },
+    onError: (err) => toast.error('Couldn’t remove it', { description: errorMessage(err) }),
   });
 
   // This detail panel is hand-rolled rather than the shared Modal, which handles this itself — so Escape has to be
@@ -127,6 +139,9 @@ export function CalendarPage() {
               ))}
             </div>
           )}
+          <Button variant="secondary" icon={<CalendarSync className="size-4" />} onClick={() => setSyncOpen(true)}>
+            Sync to my calendar
+          </Button>
           <Button variant="primary" icon={<CalendarPlus className="size-4" />} onClick={() => setMeetingOpen(true)}>
             New meeting
           </Button>
@@ -243,7 +258,7 @@ export function CalendarPage() {
             {isLoading ? (
               Array.from({ length: 3 }, (_, i) => <Skeleton key={i} className="h-16 rounded-[12px]" />)
             ) : todayList.length === 0 ? (
-              <p className="text-[0.8125rem] text-fg-2">Invitations people email you appear here automatically, alongside meetings you organise in AuraMail.</p>
+              <p className="text-[0.8125rem] text-fg-2">Invitations and appointments people email you appear here automatically, alongside meetings you organise in AuraMail.</p>
             ) : (
               todayList.map((e) => (
                 <motion.button
@@ -256,6 +271,11 @@ export function CalendarPage() {
                   <div className="flex items-center gap-2">
                     <span className={cn('truncate text-sm font-medium', e.status === 'cancelled' ? 'text-fg-2 line-through' : 'text-fg')}>{e.title}</span>
                     {e.source === 'meeting' && <Badge tone="accent">Organised by you</Badge>}
+                    {e.source === 'detected' && (
+                      <Badge tone="neutral" icon={<Sparkles className="size-3" />}>
+                        From email
+                      </Badge>
+                    )}
                     {e.rsvp === 'accepted' && <Badge tone="success">Going</Badge>}
                     {e.rsvp === 'declined' && <Badge tone="neutral">Not going</Badge>}
                     {e.rsvp === 'tentative' && <Badge tone="warning">Maybe</Badge>}
@@ -357,6 +377,15 @@ export function CalendarPage() {
                   ))
                 ) : openEntry.status === 'cancelled' ? (
                   <Badge tone="danger">Cancelled</Badge>
+                ) : openEntry.source === 'detected' ? (
+                  <>
+                    <Badge tone="neutral" icon={<Sparkles className="size-3" />}>
+                      Added from an email
+                    </Badge>
+                    <Button size="sm" variant="ghost" icon={<Trash2 className="size-3.5" />} loading={dismiss.isPending} onClick={() => dismiss.mutate(openEntry.id)}>
+                      Remove
+                    </Button>
+                  </>
                 ) : null}
               </div>
               {openEntry.messageId && (
@@ -376,6 +405,7 @@ export function CalendarPage() {
       )}
 
       <MeetingDialog open={meetingOpen} onClose={() => setMeetingOpen(false)} />
+      <CalendarSyncDialog open={syncOpen} onClose={() => setSyncOpen(false)} />
     </div>
   );
 }

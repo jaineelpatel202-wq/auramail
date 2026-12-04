@@ -564,6 +564,19 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (user_id, account_id, sender_hash)
   ) WITHOUT ROWID;
   `,
+  /*
+   * v13 — a private calendar subscription link (webcal://…/feed/<token>.ics) so the phone's or computer's own
+   * calendar app shows AuraMail's calendar and keeps it up to date by itself. Only a hash of the token is
+   * looked up; the token itself is kept encrypted so Settings can show the link again.
+   */ `
+  CREATE TABLE calendar_feeds (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL UNIQUE,
+    token_enc TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    last_fetched_at INTEGER
+  );
+  `,
 ];
 
 export function migrate() {

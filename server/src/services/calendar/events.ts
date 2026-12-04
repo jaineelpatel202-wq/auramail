@@ -21,6 +21,7 @@ import { buildIcs } from '../integrations/calendar';
 import { escapeHtml } from '../ai/text';
 import { listMeetings } from './meetings';
 import { looksLikeCalendar, parseIcs, type IcsEvent, type IcsPerson } from './ics';
+import { backfillDetected, forgetDetectedBackfill, ingestDetectedAppointment } from './detected';
 
 /** How far back the first scan looks for invitations already sitting in the mailbox. */
 const BACKFILL_DAYS = 90;
@@ -38,6 +39,8 @@ interface StoredInvite {
   rsvp?: CalendarRsvp;
   /** the address in this mailbox that was invited */
   me?: string;
+  /** found in an ordinary email by the appointment detector (detected.ts), not sent as an invitation */
+  detected?: boolean;
 }
 
 interface InviteRow {
@@ -173,7 +176,7 @@ function inviteToEntry(userId: string, row: InviteRow): CalendarEntry | null {
   if (!d) return null;
   return {
     id: row.id,
-    source: 'invite',
+    source: d.detected ? 'detected' : 'invite',
     accountId: row.account_id,
     uid: row.uid,
     title: d.summary,
@@ -188,7 +191,7 @@ function inviteToEntry(userId: string, row: InviteRow): CalendarEntry | null {
     ...(d.rsvp ? { rsvp: d.rsvp } : {}),
     ...(row.message_id ? { messageId: row.message_id } : {}),
     recurring: d.recurring,
-    canRsvp: !!d.me && row.status !== 'cancelled',
+    canRsvp: !d.detected && !!d.me && row.status !== 'cancelled',
   };
 }
 
@@ -196,7 +199,7 @@ function inviteToEntry(userId: string, row: InviteRow): CalendarEntry | null {
 export function listCalendar(userId: string, opts: { from: number; to: number; accountId?: string }): CalendarEntry[] {
   const invites = db
     .prepare<[string, number, number], InviteRow>(
-      'SELECT id, account_id, message_id, uid, sequence, starts_at, ends_at, all_day, status, data_enc, updated_at FROM calendar_events WHERE user_id = ? AND starts_at < ? AND ends_at > ? ORDER BY starts_at LIMIT 1000',
+      `SELECT id, account_id, message_id, uid, sequence, starts_at, ends_at, all_day, status, data_enc, updated_at FROM calendar_events WHERE user_id = ? AND starts_at < ? AND ends_at > ? AND status != 'dismissed' ORDER BY starts_at LIMIT 1000`,
     )
     .all(userId, opts.to, opts.from)
     .map((row) => inviteToEntry(userId, row))
@@ -245,7 +248,7 @@ export function listCalendar(userId: string, opts: { from: number; to: number; a
 export function getInviteForMessage(userId: string, messageId: string): CalendarEntry | null {
   const row = db
     .prepare<[string, string], InviteRow>(
-      'SELECT id, account_id, message_id, uid, sequence, starts_at, ends_at, all_day, status, data_enc, updated_at FROM calendar_events WHERE user_id = ? AND message_id = ? LIMIT 1',
+      `SELECT id, account_id, message_id, uid, sequence, starts_at, ends_at, all_day, status, data_enc, updated_at FROM calendar_events WHERE user_id = ? AND message_id = ? AND uid NOT LIKE 'auramail-detected-%' LIMIT 1`,
     )
     .get(userId, messageId);
   return row ? inviteToEntry(userId, row) : null;
@@ -255,7 +258,7 @@ export function getCalendarEntry(userId: string, id: string): CalendarEntry {
   const row = db
     .prepare<[string, string], InviteRow>('SELECT id, account_id, message_id, uid, sequence, starts_at, ends_at, all_day, status, data_enc, updated_at FROM calendar_events WHERE id = ? AND user_id = ?')
     .get(id, userId);
-  const entry = row ? inviteToEntry(userId, row) : null;
+  const entry = row && row.status !== 'dismissed' ? inviteToEntry(userId, row) : null;
   if (!entry) throw new HttpError(404, 'Event not found');
   return entry;
 }
@@ -324,12 +327,21 @@ export function startCalendar(): void {
   started = true;
   bus.on('message:stored', ({ userId, messageId, isOutgoing }) => {
     if (isOutgoing) return;
-    void ingestMessageInvites(userId, messageId).catch((err) => console.warn('[calendar] invitation ingest failed:', (err as Error).message));
+    // Invitations first: an email that carries a real one must not also get a guessed entry
+    void ingestMessageInvites(userId, messageId)
+      .catch((err) => {
+        console.warn('[calendar] invitation ingest failed:', (err as Error).message);
+        return 0;
+      })
+      .then(() => ingestDetectedAppointment(userId, messageId))
+      .then(() => backfillDetected(userId))
+      .catch((err) => console.warn('[calendar] appointment detection failed:', (err as Error).message));
   });
   bus.on('data:flushed', ({ userId, scope }) => {
     if (scope === 'mail' || scope === 'everything') {
       db.prepare('DELETE FROM calendar_events WHERE user_id = ?').run(userId);
       backfilled.delete(userId);
+      forgetDetectedBackfill(userId);
     }
   });
 }
