@@ -89,6 +89,8 @@ export interface UserSettings {
   sidebar: {
     /** Pinned entries at the top of the mail side panel, in display order */
     favorites: FavoriteItem[];
+    /** Favourites folded away to a single header line (Outlook's "hide Favourites") */
+    favoritesCollapsed: boolean;
   };
   sending: {
     /** Seconds an outgoing email is held so it can be cancelled (0 = send immediately) */

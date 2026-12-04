@@ -49,7 +49,7 @@ export interface MessageCardProps {
   bodyTheme: 'paper' | 'adaptive';
   activeAttachmentId?: string | null;
   onOpenAttachment: (ref: AttachmentRef) => void;
-  /** Rendered between the header and the body (AI assist, calendar) */
+  /** Rendered after the body and attachments (AI assist, briefing, calendar) */
   assist?: ReactNode;
   folderName?: string;
 }
@@ -244,8 +244,6 @@ function MessageCardImpl({ message: m, expanded, onToggle, account, commands, bl
 
       {!m.isDraft && <MessageExtras message={m} translateTo={translateTo} onCloseTranslation={() => setTranslateTo(null)} />}
 
-      {assist && <div className="mx-0.5 mb-2.5 flex flex-col gap-2">{assist}</div>}
-
       <div className="mx-0.5">
         {pendingBody ? (
           <div className="flex items-center gap-2 py-6 text-[0.8125rem] text-fg-3">
@@ -261,6 +259,9 @@ function MessageCardImpl({ message: m, expanded, onToggle, account, commands, bl
           <AttachmentList message={m} attachments={attachments} activeId={activeAttachmentId} onOpen={onOpenAttachment} />
         </div>
       )}
+
+      {/* AI help, the briefing card and invite/event suggestions come after the email, so the email is read first. */}
+      {assist && <div className="mx-0.5 mt-3 flex flex-col gap-2">{assist}</div>}
     </motion.article>
   );
 }
