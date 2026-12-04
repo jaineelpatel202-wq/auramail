@@ -75,6 +75,9 @@ suspend fun Api.clearDiverts(): ClearDivertsResult = delete("/filters/diverts")
 
 suspend fun Api.notifications(): List<AppNotification> = get("/notifications")
 suspend fun Api.fcmStatus(): FcmStatus = get("/push/fcm/status")
+
+/** Firebase options for this app, from the google-services.json an admin uploaded (404 until then). */
+suspend fun Api.fcmClient(packageName: String): FcmClientOptions = get("/push/fcm/client", mapOf("package" to packageName))
 suspend fun Api.fcmRegister(token: String, name: String): OkResult = send("POST", "/push/fcm/register", buildJsonObject {
     put("token", token); put("platform", "android"); put("name", name.take(100))
 })

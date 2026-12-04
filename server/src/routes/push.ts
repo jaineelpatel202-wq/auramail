@@ -1,11 +1,13 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { parse, route } from '../lib/http';
+import { HttpError, parse, route } from '../lib/http';
 import { currentSessionId, requireAdmin, uid } from '../auth/sessions';
 import { countAttempt } from '../auth/throttle';
 import {
+  clearFcmClientConfig,
   clearFcmServiceAccount,
   countDevices,
+  fcmClientOptions,
   getFcmStatus,
   getVapidPublicKey,
   registerDevice,
@@ -13,6 +15,7 @@ import {
   saveSubscription,
   sendFcmToUser,
   sendPushToUser,
+  setFcmClientConfig,
   setFcmServiceAccount,
   unregisterDevice,
 } from '../services/notifications';
@@ -75,7 +78,12 @@ pushRouter.get(
   route((req, res) => {
     const status = getFcmStatus();
     // Only admins learn which Firebase project is configured.
-    res.json({ configured: status.configured, devices: countDevices(uid(req)), ...(req.user?.role === 'admin' ? { projectId: status.projectId, source: status.source } : {}) });
+    res.json({
+      configured: status.configured,
+      clientConfigured: status.clientConfigured,
+      devices: countDevices(uid(req)),
+      ...(req.user?.role === 'admin' ? { projectId: status.projectId, source: status.source } : {}),
+    });
   }),
 );
 
@@ -119,6 +127,35 @@ pushRouter.delete(
   requireAdmin,
   route((_req, res) => {
     clearFcmServiceAccount();
+    res.json({ ok: true });
+  }),
+);
+
+/** The Android app's Firebase client options (from the uploaded google-services.json), for a signed-in app. */
+pushRouter.get(
+  '/fcm/client',
+  route((req, res) => {
+    const pkg = typeof req.query.package === 'string' ? req.query.package.slice(0, 160) : undefined;
+    const opts = fcmClientOptions(pkg);
+    if (!opts) throw new HttpError(404, 'The Android app’s Firebase config hasn’t been uploaded yet');
+    res.json(opts);
+  }),
+);
+
+pushRouter.put(
+  '/fcm/client',
+  requireAdmin,
+  route((req, res) => {
+    const body = parse(z.object({ googleServicesJson: z.string().min(50).max(50_000) }), req.body);
+    res.json(setFcmClientConfig(body.googleServicesJson));
+  }),
+);
+
+pushRouter.delete(
+  '/fcm/client',
+  requireAdmin,
+  route((_req, res) => {
+    clearFcmClientConfig();
     res.json({ ok: true });
   }),
 );

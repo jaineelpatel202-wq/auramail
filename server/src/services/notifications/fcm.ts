@@ -31,6 +31,8 @@ export interface FcmStatus {
   configured: boolean;
   projectId: string | null;
   source: 'environment' | 'app' | null;
+  /** The Android app's Firebase client config (google-services.json) has been uploaded. */
+  clientConfigured: boolean;
 }
 
 /* ───────────── Configuration ───────────── */
@@ -82,7 +84,7 @@ function account(): { account: ServiceAccount; source: FcmStatus['source'] } | n
 
 export function getFcmStatus(): FcmStatus {
   const a = account();
-  return { configured: !!a, projectId: a?.account.projectId ?? null, source: a?.source ?? null };
+  return { configured: !!a, projectId: a?.account.projectId ?? null, source: a?.source ?? null, clientConfigured: !!getFcmClientConfig() };
 }
 
 export function setFcmServiceAccount(raw: string): FcmStatus {
@@ -96,6 +98,70 @@ export function clearFcmServiceAccount() {
   if (fromEnvironment()) throw new HttpError(409, 'Firebase is configured by the server environment and cannot be removed here.');
   deleteAppConfig(CONFIG_KEY);
   cachedToken = null;
+}
+
+/* ───────────── Android client config (google-services.json) ───────────── */
+
+/*
+ * The Android app initialises Firebase from this instead of a google-services.json baked into the APK, so the config
+ * lives with the server (uploaded by an admin) rather than in the repository. These are client identifiers that a
+ * signed-in app is given; the service-account key above is the secret and is never sent to clients.
+ */
+const CLIENT_KEY = 'fcm_client_config';
+
+export interface FcmClientApp {
+  packageName: string;
+  appId: string;
+  apiKey: string;
+}
+
+export interface FcmClientConfig {
+  projectId: string;
+  senderId: string;
+  apps: FcmClientApp[];
+}
+
+export function parseClientConfig(raw: string): FcmClientConfig {
+  let json: Record<string, unknown>;
+  try {
+    json = JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    throw badRequest('That is not valid JSON. Upload the google-services.json file from Firebase.');
+  }
+  const info = (json.project_info ?? {}) as Record<string, unknown>;
+  const projectId = typeof info.project_id === 'string' ? info.project_id.trim() : '';
+  const senderId = typeof info.project_number === 'string' ? info.project_number.trim() : '';
+  if (!/^[a-z0-9-]{4,64}$/.test(projectId) || !/^\d{6,20}$/.test(senderId)) throw badRequest('This is not a google-services.json file (no project_info).');
+  const apps: FcmClientApp[] = [];
+  for (const c of Array.isArray(json.client) ? (json.client as Record<string, any>[]) : []) {
+    const packageName = String(c?.client_info?.android_client_info?.package_name ?? '').trim();
+    const appId = String(c?.client_info?.mobilesdk_app_id ?? '').trim();
+    const apiKey = String(c?.api_key?.[0]?.current_key ?? '').trim();
+    if (/^[a-zA-Z][\w.]{2,150}$/.test(packageName) && /^1:\d+:android:[0-9a-f]+$/.test(appId) && /^[\w-]{20,100}$/.test(apiKey)) apps.push({ packageName, appId, apiKey });
+  }
+  if (!apps.length) throw badRequest('The file has no Android app in it. Register the Android app in Firebase first.');
+  return { projectId, senderId, apps };
+}
+
+export function getFcmClientConfig(): FcmClientConfig | null {
+  return getAppConfig<FcmClientConfig>(CLIENT_KEY);
+}
+
+export function setFcmClientConfig(raw: string): FcmStatus {
+  setAppConfig(CLIENT_KEY, parseClientConfig(raw));
+  return getFcmStatus();
+}
+
+export function clearFcmClientConfig() {
+  deleteAppConfig(CLIENT_KEY);
+}
+
+/** The Firebase options for one Android package (falls back to the first app in the file). */
+export function fcmClientOptions(packageName: string | undefined): { projectId: string; senderId: string; appId: string; apiKey: string } | null {
+  const cfg = getFcmClientConfig();
+  if (!cfg) return null;
+  const app = cfg.apps.find((a) => a.packageName === packageName) ?? cfg.apps[0];
+  return { projectId: cfg.projectId, senderId: cfg.senderId, appId: app.appId, apiKey: app.apiKey };
 }
 
 /* ───────────── Devices ───────────── */

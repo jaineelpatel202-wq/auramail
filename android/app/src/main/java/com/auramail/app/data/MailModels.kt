@@ -176,7 +176,10 @@ data class AppNotification(
 )
 
 @Serializable
-data class FcmStatus(val configured: Boolean = false, val devices: Int = 0, val projectId: String? = null, val source: String? = null)
+data class FcmStatus(val configured: Boolean = false, val devices: Int = 0, val projectId: String? = null, val source: String? = null, val clientConfigured: Boolean = false)
+
+@Serializable
+data class FcmClientOptions(val projectId: String, val senderId: String, val appId: String, val apiKey: String)
 
 @Serializable
 data class PushTestResult(val ok: Boolean = false, val sent: Int = 0)

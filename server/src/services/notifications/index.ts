@@ -21,7 +21,7 @@ export {
   clearNotifications,
 } from './store';
 export { getVapidPublicKey, saveSubscription, removeSubscription, sendPushToUser, countSubscriptions } from './push';
-export { getFcmStatus, setFcmServiceAccount, clearFcmServiceAccount, registerDevice, unregisterDevice, countDevices, sendFcmToUser } from './fcm';
+export { getFcmStatus, setFcmServiceAccount, clearFcmServiceAccount, registerDevice, unregisterDevice, countDevices, sendFcmToUser, setFcmClientConfig, clearFcmClientConfig, fcmClientOptions } from './fcm';
 
 let started = false;
 
