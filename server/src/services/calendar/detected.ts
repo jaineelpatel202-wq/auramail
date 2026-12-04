@@ -21,8 +21,12 @@ import { encryptJson } from '../../crypto/cipher';
 import { newId } from '../../lib/ids';
 import { HttpError } from '../../lib/http';
 import { getSettings } from '../settings';
-import { decodeMeta, type MessageRow } from '../store';
-import { extractCalendarEventImpl } from '../ai/event';
+import crypto from 'node:crypto';
+import { decodeMeta, getMessageRow, type StoredBody } from '../store';
+import { tryDecryptJson } from '../../crypto/cipher';
+import { readTimeZone } from '../settings';
+import { confirmWithAI, detectEventDetailed } from '../ai/event';
+import { bodyText, isNoReplyAddress } from '../ai/text';
 
 /** How far back the first scan looks for appointments already sitting in the mailbox. */
 const BACKFILL_DAYS = 45;
@@ -30,8 +34,6 @@ const BACKFILL_MAX_MESSAGES = 300;
 const BACKFILL_INTERVAL_MS = 6 * 3_600_000;
 /** Folders whose mail is never somebody inviting the user. */
 const SKIP_FOLDERS = new Set(['sent', 'drafts', 'junk', 'trash']);
-
-export const detectedUid = (messageId: string) => `auramail-detected-${messageId}`;
 
 export function autoAddEnabled(userId: string): boolean {
   return getSettings(userId).calendar?.autoAddAppointments !== false;
@@ -49,7 +51,28 @@ export function appointmentTimes(draft: CalendarEventDraft, now = Date.now()): {
   return { start, end };
 }
 
-type Row = Pick<MessageRow, 'id' | 'account_id' | 'folder_id' | 'date' | 'meta_enc' | 'is_draft' | 'is_spam' | 'is_outgoing'>;
+/** Words that say the time is when something must be SENT or done, not when the user has to be somewhere. */
+const DEADLINE_CUES = /\b(deadline|due|respon(?:se|d|ses)\b|reply by|replies by|no later than|closing (?:date|time)|closes|submit|submission|expir\w*|offers? (?:by|before)|return (?:it|this|the form)? ?by)\b/i;
+/** Words that say a person is expected at a time: an appointment, a meeting, a visit, a call. */
+const APPOINTMENT_CUES = /\b(appointments?|meet(?:ing|ings)?|interviews?|visits?|calls?|consultations?|assessments?|reviews?|sessions?|training|inductions?|webinars?|workshops?|bookings?|booked|reservations?|see you|catch[- ]?up|check-?in|surgery|clinic|hearing)\b/i;
+/** Recipients above this, it's a circular, not something arranged with the user. */
+const MAX_RECIPIENTS = 8;
+
+/**
+ * Stricter than the reading pane's "Add to calendar" card, because nobody is there to say no: the time has to be an
+ * appointment ("meeting at 2pm", "visit on Friday at 10:00"), not a deadline ("the deadline for response is
+ * 10:00"), and the email has to be written to the user rather than broadcast to a list.
+ */
+export function isAppointment(subject: string, sentence: string): boolean {
+  if (DEADLINE_CUES.test(sentence)) return false;
+  return APPOINTMENT_CUES.test(sentence) || APPOINTMENT_CUES.test(subject);
+}
+
+/** One entry per email however many copies of it exist (folders, both mailboxes, a resync). */
+export function detectedUidFor(messageIdHeader: string | null | undefined, rowId: string): string {
+  const key = (messageIdHeader || '').trim().toLowerCase() || rowId;
+  return `auramail-detected-${crypto.createHash('sha256').update(key).digest('hex').slice(0, 32)}`;
+}
 
 /**
  * Look at one stored email and, if it holds an appointment, put it in the calendar. Returns true when an entry was
@@ -57,25 +80,34 @@ type Row = Pick<MessageRow, 'id' | 'account_id' | 'folder_id' | 'date' | 'meta_e
  */
 export async function ingestDetectedAppointment(userId: string, messageId: string, now = Date.now()): Promise<boolean> {
   if (!autoAddEnabled(userId)) return false;
-  const row = db
-    .prepare<[string, string], Row>('SELECT id, account_id, folder_id, date, meta_enc, is_draft, is_spam, is_outgoing FROM messages WHERE id = ? AND user_id = ?')
-    .get(messageId, userId);
+  const row = getMessageRow(userId, messageId);
   if (!row || row.is_draft || row.is_spam || row.is_outgoing) return false;
   const folder = db.prepare<[string], { special_use: string | null }>('SELECT special_use FROM folders WHERE id = ?').get(row.folder_id);
   if (folder?.special_use && SKIP_FOLDERS.has(folder.special_use)) return false;
 
-  // An email with a real invitation is already in the calendar with its proper UID; don't add a second copy.
+  const meta = decodeMeta(userId, row);
+  const uid = detectedUidFor(meta.messageId, messageId);
+  // Already handled: a real invitation from this email, or this email (or a copy of it) seen before
   const already = db
     .prepare<[string, string, string], { n: number }>('SELECT COUNT(*) AS n FROM calendar_events WHERE user_id = ? AND (message_id = ? OR uid = ?)')
-    .get(userId, messageId, detectedUid(messageId));
+    .get(userId, messageId, uid);
   if (already && already.n > 0) return false;
 
-  const draft = await extractCalendarEventImpl(userId, messageId);
-  if (!draft) return false;
-  const times = appointmentTimes(draft, now);
-  if (!times) return false;
+  // Newsletters, no-reply senders and circulars (Bcc'd lists, long recipient lists) are never the user's appointments
+  const recipients = [...(meta.to ?? []), ...(meta.cc ?? [])];
+  if (recipients.length === 0 || recipients.length > MAX_RECIPIENTS) return false;
+  if (isNoReplyAddress(meta.from.address) || meta.headers['list-unsubscribe'] || meta.headers['list-id'] || row.category === 'promotions') return false;
 
-  const meta = decodeMeta(userId, row as MessageRow);
+  const body = tryDecryptJson<StoredBody | null>(userId, row.body_enc, null);
+  const text = body ? bodyText(body) : meta.snippet;
+  const found = detectEventDetailed({ subject: meta.subject, text, date: row.date, fromName: meta.from.name || meta.from.address, messageId, timeZone: readTimeZone(userId) }, now);
+  // The day must be written next to the time: "at 10:00" alone, with "Thursday" somewhere else, is a guess
+  if (!found || !found.dated || !isAppointment(found.subject, found.sentence)) return false;
+  const times = appointmentTimes(found.draft, now);
+  if (!times) return false;
+  if (!(await confirmWithAI(userId, meta.subject, text, found.draft))) return false;
+  const draft = found.draft;
+
   const data = {
     summary: draft.title || meta.subject || 'Appointment',
     ...(draft.description ? { description: draft.description } : {}),
@@ -92,7 +124,7 @@ export async function ingestDetectedAppointment(userId: string, messageId: strin
       `INSERT OR IGNORE INTO calendar_events (id, user_id, account_id, message_id, uid, sequence, starts_at, ends_at, all_day, status, data_enc, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, 0, ?, ?, 0, 'confirmed', ?, ?, ?)`,
     )
-    .run(newId(), userId, row.account_id, messageId, detectedUid(messageId), times.start, times.end, encryptJson(userId, data), stamp, stamp);
+    .run(newId(), userId, row.account_id, messageId, uid, times.start, times.end, encryptJson(userId, data), stamp, stamp);
   return res.changes > 0;
 }
 

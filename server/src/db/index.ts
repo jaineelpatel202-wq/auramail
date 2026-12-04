@@ -577,6 +577,12 @@ const MIGRATIONS: string[] = [
     last_fetched_at INTEGER
   );
   `,
+  /*
+   * v14 — the first automatic-appointment pass was too eager (council deadlines and Bcc'd circulars, one entry per
+   * copy of an email). Clear what it added; the stricter detector re-reads recent mail on its own.
+   */ `
+  DELETE FROM calendar_events WHERE uid LIKE 'auramail-detected-%';
+  `,
 ];
 
 export function migrate() {
