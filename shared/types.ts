@@ -743,6 +743,29 @@ export interface Contact {
   accountIds: ID[];
   notes: string;
   source: 'auto' | 'manual';
+  /** Phone numbers: found in the contact's email signatures, or added by hand */
+  phones: ContactPhone[];
+}
+
+export type ContactPhoneType = 'mobile' | 'work' | 'other';
+
+export interface ContactPhone {
+  /** As written, e.g. "0116 454 1004" or "+44 7700 900123 ext 12" */
+  number: string;
+  type: ContactPhoneType;
+  /** 'signature' = picked up from a received email's signature; 'manual' = saved or typed by the user */
+  source: 'signature' | 'manual';
+  /** Last time this number was seen in a signature (or when it was saved) */
+  seenAt: Millis;
+}
+
+/** Phone numbers in the sender's signature of one message (GET /contacts/signature). */
+export interface SignaturePhones {
+  email: string;
+  name: string;
+  /** The sender's contact, when there is one */
+  contactId: ID | null;
+  phones: (ContactPhone & { saved: boolean })[];
 }
 
 export interface ContactsResponse {

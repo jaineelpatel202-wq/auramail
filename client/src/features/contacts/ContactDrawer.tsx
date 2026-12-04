@@ -10,6 +10,7 @@ import { useAccounts } from '@/lib/hooks';
 import { useComposer } from '@/lib/stores';
 import { formatFullDate, timeAgo } from '@/lib/utils';
 import { ColorDot } from '../dashboard/FilterPicker';
+import { ContactPhones } from './ContactPhones';
 import { FavoriteButton } from './ContactViews';
 import { useContactMutations } from './useContacts';
 
@@ -185,6 +186,8 @@ function DrawerBody({ contact: c, onClose }: { contact: Contact; onClose: () => 
             </Button>
           </div>
         </motion.div>
+
+        <ContactPhones contact={c} />
 
         {/* Stats */}
         <div className="grid grid-cols-2 gap-2.5">

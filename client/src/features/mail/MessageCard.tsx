@@ -37,6 +37,7 @@ import { FolderPickerList } from './FolderPicker';
 import { targetFromMessage, type MailCommands } from './mailApi';
 import { springs } from './motion';
 import { MessageExtraMenu, MessageExtras, readerLanguage } from '@/features/organize/MessageExtras';
+import { SenderPhones } from '@/features/contacts/SenderPhones';
 
 export interface MessageCardProps {
   message: MessageDetail;
@@ -143,6 +144,7 @@ function MessageCardImpl({ message: m, expanded, onToggle, account, commands, bl
             <ChevronLeft className={cn('size-3 shrink-0 text-fg-3 transition-transform', details ? 'rotate-90' : '-rotate-90')} />
           </button>
           <SecurityBadges message={m} />
+          <SenderPhones message={m} bodyReady={!pendingBody} />
         </div>
         <div className="flex shrink-0 flex-col items-end gap-1">
           <time className="text-xs whitespace-nowrap text-fg-3" dateTime={new Date(m.date).toISOString()} title={formatFullDate(m.date)}>
