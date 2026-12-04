@@ -20,6 +20,8 @@ import { detectKind } from '../attachments/extract';
 import { SYSTEM_BASE } from './prompts';
 import { getSettings } from '../settings';
 import { notesFor } from './aura/memory';
+import { looksLikeCalendarCommand } from '@shared/calendarCommand';
+import { runCalendarCommand, titleFromCommand } from '../calendar/aiCommand';
 import { bodyText, capText, contentTokens, fold, formatDateTime, formatDay, splitSentences, stripQuotedAndSignature } from './text';
 
 /* ───────────── Types ───────────── */
@@ -39,6 +41,8 @@ export interface AskState {
   rangeLabel?: string;
   hasAttachment?: boolean;
   lastRefIds: string[];
+  /** the calendar entry the last calendar command added or changed ("remind me an hour before too") */
+  lastEventId?: string;
 }
 
 interface StoredConversation {
@@ -544,6 +548,10 @@ export async function ask(userId: string, req: AskRequest): Promise<AskResponse>
     if (!conv) throw new HttpError(404, 'Conversation not found');
   }
   const previous = conv?.state;
+  if (looksLikeCalendarCommand(question)) {
+    const done = await calendarTurn(userId, question, req, previous, accountId);
+    return persistTurn(userId, conversationId, conv, question, done.answer, done.references, done.state, done.provider, false, done.calendarEntry);
+  }
   const { state, intent, followUp } = parseQuestion(userId, question, previous);
   const resolved = await resolveProvider(userId);
   // AuraAI notes: facts the user told AuraAI (only the ones for this account, or for every account)
@@ -600,7 +608,22 @@ export async function ask(userId: string, req: AskRequest): Promise<AskResponse>
     return { value: { answer: r.value.trim(), references: refs.map(toRef), provider: r.label }, cacheable: r.cacheable };
   });
 
-  // Persist the turn (cached answers still extend the conversation)
+  return persistTurn(userId, conversationId, conv, question, value.answer, value.references, { ...state, lastRefIds: value.references.map((r) => r.messageId), ...(previous?.lastEventId ? { lastEventId: previous.lastEventId } : {}) }, value.provider, hit);
+}
+
+/** Save one question and its answer (cached answers still extend the conversation). */
+function persistTurn(
+  userId: string,
+  conversationId: string | null,
+  conv: StoredConversation | null,
+  question: string,
+  answer: string,
+  references: AskReference[],
+  state: AskState,
+  provider: string,
+  hit: boolean,
+  calendarEntry?: AskResponse['calendarEntry'],
+): AskResponse {
   const ts = Date.now();
   const isNew = !conv;
   if (!conv) {
@@ -608,12 +631,48 @@ export async function ask(userId: string, req: AskRequest): Promise<AskResponse>
     conv = { title: capText(question.replace(/\s+/g, ' '), 60).replace(/ …$/, '…'), messages: [] };
   }
   conv.messages.push({ role: 'user', content: question, createdAt: ts });
-  conv.messages.push({ role: 'assistant', content: value.answer, references: value.references, createdAt: ts + 1 });
+  conv.messages.push({ role: 'assistant', content: answer, references, createdAt: ts + 1 });
   if (conv.messages.length > 200) conv.messages.splice(0, conv.messages.length - 200);
-  conv.state = { ...state, lastRefIds: value.references.map((r) => r.messageId) };
+  conv.state = state;
   saveConversation(userId, conversationId!, conv, isNew);
 
-  return { answer: value.answer, references: value.references, conversationId: conversationId!, cached: hit, provider: value.provider };
+  return { answer, references, conversationId: conversationId!, cached: hit, provider, ...(calendarEntry ? { calendarEntry } : {}) };
+}
+
+/**
+ * "Add this appointment to my calendar", "remind me twice, one day before". Which email "this" is: the one on
+ * screen, then whatever the words name ("my dentist appointment"), then the email the conversation was last about.
+ */
+async function calendarTurn(userId: string, question: string, req: AskRequest, previous: AskState | undefined, accountId: string | null) {
+  const named = titleFromCommand(question.replace(/(?:[,;.]?\s*(?:and\s+)?remind.*$)/is, ''));
+  let searched: string[] = [];
+  if (named !== 'Appointment') {
+    const { state } = parseQuestion(userId, named);
+    if (state.people.length || state.topics.length) {
+      searched = retrieve(userId, state, accountId, [])
+        .all.slice()
+        .sort((a, b) => b.date - a.date)
+        .slice(0, 10)
+        .map((h) => h.id);
+    }
+  }
+  const result = await runCalendarCommand(userId, {
+    text: question,
+    messageId: req.messageId ?? null,
+    accountId,
+    entryId: previous?.lastEventId ?? null,
+    candidates: [...searched, ...(previous?.lastRefIds ?? []).slice(0, 3)],
+  });
+  const refId = result.messageId;
+  const references = refId ? summaryLoader(userId)([refId]).map(toRef) : [];
+  const base: AskState = previous ?? { people: [], direction: 'any', topics: [], lastRefIds: [] };
+  return {
+    answer: result.answer,
+    references,
+    provider: 'AuraMail calendar',
+    calendarEntry: result.entry,
+    state: { ...base, lastRefIds: references.length ? references.map((r) => r.messageId) : base.lastRefIds, ...(result.entry ? { lastEventId: result.entry.id } : base.lastEventId ? { lastEventId: base.lastEventId } : {}) },
+  };
 }
 
 /** Notes that share meaningful words with the question, best first (at most 3). */

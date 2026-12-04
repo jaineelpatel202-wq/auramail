@@ -21,6 +21,7 @@ import { buildIcs } from '../integrations/calendar';
 import { escapeHtml } from '../ai/text';
 import { listMeetings } from './meetings';
 import { looksLikeCalendar, parseIcs, type IcsEvent, type IcsPerson } from './ics';
+import { normaliseReminders } from '@shared/calendarCommand';
 import { backfillDetected, forgetDetectedBackfill, ingestDetectedAppointment } from './detected';
 
 /** How far back the first scan looks for invitations already sitting in the mailbox. */
@@ -41,6 +42,10 @@ interface StoredInvite {
   me?: string;
   /** found in an ordinary email by the appointment detector (detected.ts), not sent as an invitation */
   detected?: boolean;
+  /** added because the user asked the AI assistant to ("add this appointment to my calendar") */
+  addedByAi?: boolean;
+  /** alerts, in minutes before the start (largest first) — set by the user, e.g. "remind me twice, one day before" */
+  reminders?: number[];
 }
 
 interface InviteRow {
@@ -114,6 +119,8 @@ function upsertInvite(userId: string, accountId: string, messageId: string, even
     // keep what we answered unless this update restates it
     ...(me?.status && me.status !== 'needs-action' ? { rsvp: me.status as CalendarRsvp } : previous?.rsvp ? { rsvp: previous.rsvp } : {}),
     ...(me ? { me: me.email } : previous?.me ? { me: previous.me } : {}),
+    // reminders are the user's, not the organiser's: an updated invitation keeps them
+    ...(previous?.reminders?.length ? { reminders: previous.reminders } : {}),
   };
   const now = Date.now();
   if (existing) {
@@ -192,6 +199,8 @@ function inviteToEntry(userId: string, row: InviteRow): CalendarEntry | null {
     ...(row.message_id ? { messageId: row.message_id } : {}),
     recurring: d.recurring,
     canRsvp: !d.detected && !!d.me && row.status !== 'cancelled',
+    ...(d.reminders?.length ? { reminders: normaliseReminders(d.reminders) } : {}),
+    ...(d.addedByAi ? { addedByAi: true } : {}),
   };
 }
 
@@ -261,6 +270,30 @@ export function getCalendarEntry(userId: string, id: string): CalendarEntry {
   const entry = row && row.status !== 'dismissed' ? inviteToEntry(userId, row) : null;
   if (!entry) throw new HttpError(404, 'Event not found');
   return entry;
+}
+
+/**
+ * Set the alerts on an entry (minutes before the start). Calendar apps that subscribe to the feed get them as VALARMs,
+ * and the Android app writes them to the phone's calendar as reminders. Meetings organised here are stored elsewhere
+ * and are not covered.
+ */
+export function setEntryReminders(userId: string, id: string, minutes: number[]): CalendarEntry {
+  const row = db
+    .prepare<[string, string], InviteRow>('SELECT id, account_id, message_id, uid, sequence, starts_at, ends_at, all_day, status, data_enc, updated_at FROM calendar_events WHERE id = ? AND user_id = ?')
+    .get(id, userId);
+  const data = row ? tryData(userId, row.data_enc) : null;
+  if (!row || !data) throw new HttpError(404, 'Event not found');
+  const reminders = normaliseReminders(minutes);
+  const next: StoredInvite = { ...data };
+  if (reminders.length) next.reminders = reminders;
+  else delete next.reminders;
+  db.prepare("UPDATE calendar_events SET data_enc = ?, status = CASE WHEN status = 'dismissed' THEN 'confirmed' ELSE status END, updated_at = ? WHERE id = ? AND user_id = ?").run(
+    encryptJson(userId, next),
+    Date.now(),
+    id,
+    userId,
+  );
+  return getCalendarEntry(userId, id);
 }
 
 /* ───────────── Replying to an invitation ───────────── */

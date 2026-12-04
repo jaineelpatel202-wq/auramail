@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { Backdrop } from './Backdrop';
 import { NavRail } from './NavRail';
 import { TopBar } from './TopBar';
+import { WhatsNewDialog } from './WhatsNewDialog';
 import { ComposerHost } from '@/features/compose/ComposerHost';
 import { AdminSettingsModal } from '@/features/settings/AdminSettingsModal';
 import { NotificationsBridge } from '@/features/notifications/NotificationsBridge';
@@ -73,6 +74,7 @@ export function AppShell() {
       <ComposerHost />
       <AdminSettingsModal />
       <NotificationsBridge />
+      <WhatsNewDialog />
     </div>
   );
 }

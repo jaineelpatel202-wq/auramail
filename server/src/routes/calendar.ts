@@ -5,7 +5,7 @@ import { uid } from '../auth/sessions';
 import { countAttempt } from '../auth/throttle';
 import { buildIcs, createCalendarEvent, icsFilename } from '../services/integrations';
 import { cancelMeeting, createMeeting, getMeeting, listMeetings } from '../services/calendar/meetings';
-import { backfillInvites, getCalendarEntry, getInviteForMessage, listCalendar, rsvpToInvite } from '../services/calendar/events';
+import { backfillInvites, getCalendarEntry, getInviteForMessage, listCalendar, rsvpToInvite, setEntryReminders } from '../services/calendar/events';
 import { backfillDetected, dismissDetected } from '../services/calendar/detected';
 import { createFeed, deleteFeed, feedFor, feedOwner, getFeedInfo } from '../services/calendar/feed';
 
@@ -166,6 +166,15 @@ calendarRouter.post(
   route((req, res) => {
     dismissDetected(uid(req), String(req.params.id));
     res.json({ ok: true });
+  }),
+);
+
+/** Set an entry's alerts, in minutes before the start (an empty list removes them). */
+calendarRouter.post(
+  '/entries/:id/reminders',
+  route((req, res) => {
+    const body = parse(z.object({ minutes: z.array(z.number().int().min(0).max(40_320)).max(5) }), req.body);
+    res.json(setEntryReminders(uid(req), String(req.params.id), body.minutes));
   }),
 );
 

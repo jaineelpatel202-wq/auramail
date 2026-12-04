@@ -236,16 +236,32 @@ object DeviceCalendarSync {
         }
         put(CalendarContract.Events.DESCRIPTION, listOfNotNull(e.description?.takeIf { it.isNotBlank() }, note).joinToString("\n\n"))
         put(CalendarContract.Events.STATUS, if (e.rsvp == CalendarRsvp.TENTATIVE) CalendarContract.Events.STATUS_TENTATIVE else CalendarContract.Events.STATUS_CONFIRMED)
-        put(CalendarContract.Events.HAS_ALARM, 0)
+        put(CalendarContract.Events.HAS_ALARM, if (e.reminders.isEmpty()) 0 else 1)
+    }
+
+    /** Replace the phone event's reminders with the ones AuraMail holds (one alert per entry). */
+    private fun writeReminders(ctx: Context, eventId: Long, e: CalendarEntry) {
+        runCatching {
+            ctx.contentResolver.delete(CalendarContract.Reminders.CONTENT_URI, "${CalendarContract.Reminders.EVENT_ID} = ?", arrayOf(eventId.toString()))
+            for (minutes in e.reminders.distinct().take(5)) {
+                ctx.contentResolver.insert(CalendarContract.Reminders.CONTENT_URI, ContentValues().apply {
+                    put(CalendarContract.Reminders.EVENT_ID, eventId)
+                    put(CalendarContract.Reminders.MINUTES, minutes)
+                    put(CalendarContract.Reminders.METHOD, CalendarContract.Reminders.METHOD_ALERT)
+                })
+            }
+        }
     }
 
     private fun insertEvent(ctx: Context, calendarId: Long, e: CalendarEntry): Long? = runCatching {
         val v = values(e).apply { put(CalendarContract.Events.CALENDAR_ID, calendarId) }
         ctx.contentResolver.insert(CalendarContract.Events.CONTENT_URI, v)?.let { ContentUris.parseId(it) }
+            ?.also { id -> if (e.reminders.isNotEmpty()) writeReminders(ctx, id, e) }
     }.getOrNull()
 
     private fun updateEvent(ctx: Context, eventId: Long, e: CalendarEntry): Boolean = runCatching {
-        ctx.contentResolver.update(ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, eventId), values(e), null, null) > 0
+        (ctx.contentResolver.update(ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, eventId), values(e), null, null) > 0)
+            .also { ok -> if (ok) writeReminders(ctx, eventId, e) }
     }.getOrDefault(false)
 
     private fun deleteEvent(ctx: Context, eventId: Long) {
@@ -261,7 +277,7 @@ object DeviceCalendarSync {
     }.getOrDefault(true)
 
     internal fun hashOf(e: CalendarEntry): Int =
-        listOf(e.title, e.start, e.end, e.allDay, e.location, e.description, e.rsvp, e.source).hashCode()
+        listOf(e.title, e.start, e.end, e.allDay, e.location, e.description, e.rsvp, e.source, e.reminders).hashCode()
 
     /* ───────────── What we've copied (ids only — no event details are kept here) ───────────── */
 

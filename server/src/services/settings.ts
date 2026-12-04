@@ -82,6 +82,10 @@ export const DEFAULT_SETTINGS: UserSettings = {
   calendar: {
     autoAddAppointments: true,
   },
+  whatsNew: {
+    acknowledged: '',
+    acknowledgedAt: null,
+  },
   autoReply: {
     enabled: false,
     scheduled: false,

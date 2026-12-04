@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
-import { Clock, Globe, History, MessageSquareQuote, Receipt, Sparkles, SquarePen, X } from 'lucide-react';
+import { CalendarPlus, Clock, History, MessageSquareQuote, Receipt, Sparkles, SquarePen, X } from 'lucide-react';
 import type { AskConversation } from '@shared/types';
 import { Badge, Button, IconButton, Skeleton } from '@/components/ui';
 import { errorMessage } from '@/lib/api';
@@ -17,9 +17,9 @@ import { useAIStatus, useAsk, useConversation, useConversations, useDeleteConver
 
 const EXAMPLES: { icon: ReactNode; text: string; select?: string }[] = [
   { icon: <Clock />, text: 'When did I last receive an email from …?', select: '…' },
-  { icon: <Globe />, text: 'How many emails did I get from acme-corp.com this month?' },
   { icon: <MessageSquareQuote />, text: 'Summarise what Priya said about the budget' },
   { icon: <Receipt />, text: 'Which invoices are due this month?' },
+  { icon: <CalendarPlus />, text: 'Add my appointment with … to my calendar, remind me twice, one day before', select: '…' },
 ];
 
 interface Pending {

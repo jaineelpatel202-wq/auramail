@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AnimatePresence, motion } from 'motion/react';
-import { ChevronDown, ListChecks, PenLine, RotateCw, Sparkles, WandSparkles } from 'lucide-react';
+import { CalendarPlus, ChevronDown, ListChecks, PenLine, RotateCw, Sparkles, WandSparkles } from 'lucide-react';
 import { toast } from 'sonner';
-import type { AIDraftResponse, AISuggestionsResponse, AISummary, MessageDetail, ReplySuggestion } from '@shared/types';
+import type { AIDraftResponse, AISuggestionsResponse, AISummary, CalendarCommandResponse, MessageDetail, ReplySuggestion } from '@shared/types';
+import { looksLikeCalendarCommand } from '@shared/calendarCommand';
+import { useNavigate } from 'react-router';
 import { Button, Input, Skeleton, Spinner } from '@/components/ui';
 import { errorMessage, get, post } from '@/lib/api';
 import { useLocalStorage, useSettings } from '@/lib/hooks';
@@ -27,6 +29,10 @@ export function AiAssist({ message, threadId, messageCount }: { message: Message
   useEffect(() => () => void (mounted.current = false), []);
   const [asking, setAsking] = useState(false);
   const [ask, setAsk] = useState('');
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  /** The calendar entry the last command here made, so "remind me an hour before too" changes it. */
+  const lastEntry = useRef<string | null>(null);
 
   /** The named things a reply can be told to do. Static on the server, so fetched once. */
   const commands = useQuery({
@@ -69,6 +75,7 @@ export function AiAssist({ message, threadId, messageCount }: { message: Message
    * composer must not spring open over whatever they are reading now.
    */
   const runCommand = async (command: string, key = command) => {
+    if (key === FREE_TEXT && looksLikeCalendarCommand(command)) return runCalendarCommand(command);
     setRunning(key);
     try {
       const draft = await post<AIDraftResponse>('/ai/command', { messageId: message.id, accountId: message.accountId, command });
@@ -78,6 +85,31 @@ export function AiAssist({ message, threadId, messageCount }: { message: Message
       setAsk('');
     } catch (err) {
       if (mounted.current) toast.error('Couldn’t write that reply', { description: errorMessage(err) });
+    } finally {
+      if (mounted.current) setRunning(null);
+    }
+  };
+
+  /** "Add this appointment to my calendar, remind me twice, one day before" — done here, no reply is written. */
+  const runCalendarCommand = async (text: string) => {
+    setRunning(FREE_TEXT);
+    try {
+      const res = await post<CalendarCommandResponse>('/ai/calendar', { text, messageId: message.id, accountId: message.accountId, entryId: lastEntry.current });
+      if (!mounted.current) return;
+      if (!res.ok) {
+        toast.error('Nothing added to your calendar', { description: plain(res.answer), duration: 9000 });
+        return;
+      }
+      if (res.entry) lastEntry.current = res.entry.id;
+      void qc.invalidateQueries({ queryKey: ['calendar'] });
+      toast.success(res.entry?.title ? `Calendar: ${res.entry.title}` : 'Added to your calendar', {
+        description: plain(res.answer),
+        duration: 9000,
+        action: { label: 'Open calendar', onClick: () => navigate('/calendar') },
+      });
+      setAsk('');
+    } catch (err) {
+      if (mounted.current) toast.error('Couldn’t add it to your calendar', { description: errorMessage(err) });
     } finally {
       if (mounted.current) setRunning(null);
     }
@@ -205,7 +237,19 @@ export function AiAssist({ message, threadId, messageCount }: { message: Message
                       onClick={() => setAsking((v) => !v)}
                       className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold text-accent-text hover:underline"
                     >
-                      Tell it what to say…
+                      Tell it what to do…
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!!running}
+                      onClick={() => {
+                        setAsking(true);
+                        setAsk('Add this appointment to my calendar and remind me a day before');
+                      }}
+                      className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold text-accent-text hover:underline disabled:opacity-50"
+                    >
+                      <CalendarPlus className="size-3" />
+                      Add to calendar…
                     </button>
                   </div>
                   {asking && (
@@ -213,7 +257,7 @@ export function AiAssist({ message, threadId, messageCount }: { message: Message
                       <Input
                         value={ask}
                         autoFocus
-                        placeholder="e.g. tell them I’m on leave until the 4th"
+                        placeholder="e.g. tell them I’m on leave until the 4th — or: add this appointment to my calendar, remind me twice"
                         onChange={(e) => setAsk(e.target.value)}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' && ask.trim() && !running) void runCommand(ask.trim(), FREE_TEXT);
@@ -221,7 +265,7 @@ export function AiAssist({ message, threadId, messageCount }: { message: Message
                         }}
                       />
                       <Button size="sm" variant="primary" loading={running === FREE_TEXT} disabled={!ask.trim() || !!running} onClick={() => void runCommand(ask.trim(), FREE_TEXT)}>
-                        Write it
+                        {looksLikeCalendarCommand(ask) ? 'Do it' : 'Write it'}
                       </Button>
                     </div>
                   )}
@@ -276,4 +320,9 @@ function SummaryBlock({ state }: { state: { data?: AISummary; isLoading: boolean
       )}
     </motion.div>
   );
+}
+
+/** The server's answers use **bold** for the Ask page; a toast shows plain text. */
+function plain(text: string): string {
+  return text.replace(/\*\*/g, '');
 }
