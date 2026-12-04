@@ -191,31 +191,31 @@ private class BrandTokens(
 
 private val brandTokens: Map<String, Pair<BrandTokens, BrandTokens>> = mapOf(
     "halo" to (BrandTokens(
-        0xf4f4f2, 0x0b0b0f, 0x3a3a44, 0x5a5a66, 0xffffff, 0.82f,
+        0xf4f4f2L, 0x0b0b0fL, 0x3a3a44L, 0x5a5a66L, 0xffffffL, 0.82f,
         rgba(255, 255, 255, 0.9f), rgba(11, 11, 15, 0.04f), rgba(11, 11, 15, 0.095f), rgba(11, 11, 15, 0.08f), null, null,
-        0x5b3df5, 0x4327d9, rgba(91, 61, 245, 0.1f), listOf(0xcfc7ff, 0xecebf3, 0xffffff, 0xddd7ff), 0.5f,
+        0x5b3df5L, 0x4327d9L, rgba(91, 61, 245, 0.1f), listOf(0xcfc7ffL, 0xecebf3L, 0xffffffL, 0xddd7ffL), 0.5f,
     ) to BrandTokens(
-        0x0b0b0f, 0xf5f5f7, 0xc8c8d0, 0x9a9aa6, 0x16161c, 0.80f,
+        0x0b0b0fL, 0xf5f5f7L, 0xc8c8d0L, 0x9a9aa6L, 0x16161cL, 0.80f,
         rgba(255, 255, 255, 0.07f), rgba(255, 255, 255, 0.055f), rgba(255, 255, 255, 0.12f), rgba(255, 255, 255, 0.08f), null, null,
-        0x6a4fff, 0xb3a6ff, rgba(123, 99, 255, 0.22f), listOf(0x3b2a9e, 0x1e1b3a, 0x241f4f, 0x2a1f6e), 0.4f,
+        0x6a4fffL, 0xb3a6ffL, rgba(123, 99, 255, 0.22f), listOf(0x3b2a9eL, 0x1e1b3aL, 0x241f4fL, 0x2a1f6eL), 0.4f,
     )),
     "obsidian" to (BrandTokens(
-        0xededef, 0x0a0a0c, 0x34343c, 0x55555f, 0xffffff, 0.86f,
+        0xededefL, 0x0a0a0cL, 0x34343cL, 0x55555fL, 0xffffffL, 0.86f,
         rgba(10, 10, 12, 0.1f), rgba(10, 10, 12, 0.045f), rgba(10, 10, 12, 0.11f), rgba(10, 10, 12, 0.1f), null, null,
-        0x1a1a1f, 0x0a0a0c, rgba(10, 10, 12, 0.08f), listOf(0xc8ff3d, 0xd4d4da, 0xe4e4e8, 0xc9c9cf), 0.28f,
+        0x1a1a1fL, 0x0a0a0cL, rgba(10, 10, 12, 0.08f), listOf(0xc8ff3dL, 0xd4d4daL, 0xe4e4e8L, 0xc9c9cfL), 0.28f,
     ) to BrandTokens(
-        0x0a0a0c, 0xf4f4f6, 0xc9c9d1, 0xa3a3ae, 0x141418, 0.86f,
+        0x0a0a0cL, 0xf4f4f6L, 0xc9c9d1L, 0xa3a3aeL, 0x141418L, 0.86f,
         rgba(255, 255, 255, 0.08f), rgba(255, 255, 255, 0.05f), rgba(255, 255, 255, 0.12f), rgba(255, 255, 255, 0.08f), rgba(0, 0, 0, 0.45f), null,
-        0xc8ff3d, 0xc8ff3d, rgba(200, 255, 61, 0.14f), listOf(0x3a4a12, 0x1c1d24, 0x26272f, 0x1a2408), 0.55f,
+        0xc8ff3dL, 0xc8ff3dL, rgba(200, 255, 61, 0.14f), listOf(0x3a4a12L, 0x1c1d24L, 0x26272fL, 0x1a2408L), 0.55f,
     )),
     "fold" to (BrandTokens(
-        0xf3efe7, 0x1c1a17, 0x3f3a33, 0x5c564d, 0xfbf8f2, 0.90f,
+        0xf3efe7L, 0x1c1a17L, 0x3f3a33L, 0x5c564dL, 0xfbf8f2L, 0.90f,
         rgba(28, 26, 23, 0.08f), rgba(60, 40, 20, 0.05f), rgba(60, 40, 20, 0.12f), rgba(60, 40, 20, 0.1f), hex(0xfffdf9), rgba(60, 40, 20, 0.2f),
-        0xc93a12, 0xa82f0d, rgba(201, 58, 18, 0.1f), listOf(0xecd3b6, 0xf4e4cf, 0xe9d7bd, 0xf7eadb), 0.6f,
+        0xc93a12L, 0xa82f0dL, rgba(201, 58, 18, 0.1f), listOf(0xecd3b6L, 0xf4e4cfL, 0xe9d7bdL, 0xf7eadbL), 0.6f,
     ) to BrandTokens(
-        0x171410, 0xf3efe7, 0xd6cfc2, 0xa79f92, 0x221e19, 0.88f,
+        0x171410L, 0xf3efe7L, 0xd6cfc2L, 0xa79f92L, 0x221e19L, 0.88f,
         rgba(255, 240, 220, 0.08f), rgba(255, 240, 220, 0.05f), rgba(255, 240, 220, 0.12f), rgba(255, 240, 220, 0.09f), rgba(0, 0, 0, 0.3f), rgba(255, 240, 220, 0.16f),
-        0xc2451b, 0xff9a73, rgba(232, 88, 44, 0.2f), listOf(0x5a2a14, 0x2e241a, 0x3a2b1d, 0x4a2010), 0.45f,
+        0xc2451bL, 0xff9a73L, rgba(232, 88, 44, 0.2f), listOf(0x5a2a14L, 0x2e241aL, 0x3a2b1dL, 0x4a2010L), 0.45f,
     )),
 )
 

@@ -94,8 +94,10 @@ fun AutoRepliesSection(vm: MainViewModel) {
             putJsonObject("autoReply") {
                 put("enabled", enabled)
                 put("scheduled", scheduled)
-                startAt?.let { put("startAt", it) } ?: put("startAt", JsonNull)
-                endAt?.let { put("endAt", it) } ?: put("endAt", JsonNull)
+                val start = startAt
+                val end = endAt
+                if (start != null) put("startAt", start) else put("startAt", JsonNull)
+                if (end != null) put("endAt", end) else put("endAt", JsonNull)
                 put("subject", subject.trim().ifBlank { "Out of office" })
                 // Keep the web's formatting when the text wasn't touched here.
                 put("html", if (body == htmlToPlain(saved.html)) saved.html else textToHtml(body))
