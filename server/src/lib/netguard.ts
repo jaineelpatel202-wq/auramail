@@ -50,18 +50,47 @@ export function isPrivateAddress(ip: string): boolean {
     return V4_BLOCKED.some(([base, bits]) => (n & (bits === 0 ? 0 : (~0 << (32 - bits)) >>> 0)) >>> 0 === ipv4ToInt(base));
   }
   if (!net.isIPv6(ip)) return true;
-  const v6 = ip.toLowerCase();
-  const mapped = v6.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/) ?? v6.match(/^::(\d+\.\d+\.\d+\.\d+)$/);
-  if (mapped) return isPrivateAddress(mapped[1]);
-  if (v6 === '::' || v6 === '::1') return true;
-  const first = parseInt(v6.split(':')[0] || '0', 16);
+  const h = expandIPv6(ip);
+  if (!h) return true;
+  // Forms that carry an IPv4 address inside: judge the IPv4 address. The URL parser and the resolver write these in
+  // hex (`::ffff:7f00:1`), so matching only the dotted form let `https://[::ffff:7f00:1]/` reach loopback.
+  const v4 = (hi: number, lo: number) => `${hi >> 8}.${hi & 0xff}.${lo >> 8}.${lo & 0xff}`;
+  const zeros = (n: number) => h.slice(0, n).every((x) => x === 0);
+  if (zeros(5) && h[5] === 0xffff) return isPrivateAddress(v4(h[6], h[7])); // ::ffff:a.b.c.d (IPv4-mapped)
+  if (zeros(4) && h[4] === 0xffff && h[5] === 0) return isPrivateAddress(v4(h[6], h[7])); // ::ffff:0:a.b.c.d (translated)
+  if (zeros(6)) return true; // ::, ::1 and the deprecated IPv4-compatible ::a.b.c.d
+  if (h[0] === 0x64 && h[1] === 0xff9b) return true; // NAT64 64:ff9b::/96 and 64:ff9b:1::/48
+  if (h[0] === 0x2002) return isPrivateAddress(v4(h[1], h[2])); // 6to4 embeds an IPv4 address
+  if (h[0] === 0x2001 && h[1] === 0) return true; // Teredo
   return (
-    (first & 0xfe00) === 0xfc00 || // unique local fc00::/7
-    (first & 0xffc0) === 0xfe80 || // link-local fe80::/10
-    (first & 0xff00) === 0xff00 || // multicast
-    v6.startsWith('64:ff9b:') || // NAT64 (maps onto IPv4)
-    v6.startsWith('2001:db8:') // documentation
+    (h[0] & 0xfe00) === 0xfc00 || // unique local fc00::/7
+    (h[0] & 0xffc0) === 0xfe80 || // link-local fe80::/10
+    (h[0] & 0xffc0) === 0xfec0 || // site-local fec0::/10 (deprecated)
+    (h[0] & 0xff00) === 0xff00 || // multicast
+    (h[0] === 0x2001 && h[1] === 0x0db8) || // documentation
+    h[0] === 0x0100 // discard-only 100::/64
   );
+}
+
+/** An IPv6 address as its eight 16-bit groups, or null if it isn't one. Handles `::` and a trailing dotted IPv4. */
+export function expandIPv6(ip: string): number[] | null {
+  let s = ip.toLowerCase().replace(/%.*$/, '');
+  const dotted = s.match(/(\d+\.\d+\.\d+\.\d+)$/);
+  if (dotted) {
+    if (!net.isIPv4(dotted[1])) return null;
+    const [a, b, c, d] = dotted[1].split('.').map(Number);
+    s = s.slice(0, -dotted[1].length) + `${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const halves = s.split('::');
+  if (halves.length > 2) return null;
+  const part = (x: string) => (x ? x.split(':') : []);
+  const head = part(halves[0]);
+  const tail = halves.length === 2 ? part(halves[1]) : [];
+  const fill = 8 - head.length - tail.length;
+  if (halves.length === 1 ? fill !== 0 : fill < 1) return null;
+  const groups = [...head, ...Array(halves.length === 2 ? fill : 0).fill('0'), ...tail];
+  if (groups.length !== 8 || groups.some((g) => !/^[0-9a-f]{1,4}$/.test(g))) return null;
+  return groups.map((g) => parseInt(g, 16));
 }
 
 export interface PinnedHost {
