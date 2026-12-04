@@ -97,6 +97,15 @@ class DevicePrefs(context: Context) {
         get() = prefs.getBoolean("askedNotifications", false)
         set(v) = prefs.edit().putBoolean("askedNotifications", v).apply()
 
+    /** Keep a live connection in the background so new-mail alerts arrive while the app is closed. */
+    var backgroundListening: Boolean
+        get() = prefs.getBoolean("backgroundListening", true)
+        set(v) = prefs.edit().putBoolean("backgroundListening", v).apply()
+
+    var askedBatteryExemption: Boolean
+        get() = prefs.getBoolean("askedBatteryExemption", false)
+        set(v) = prefs.edit().putBoolean("askedBatteryExemption", v).apply()
+
     /** Re-lock after the app has been in the background this long (0 = immediately). */
     var lockAfterMinutes: Int
         get() = prefs.getInt("lockAfterMinutes", 5)

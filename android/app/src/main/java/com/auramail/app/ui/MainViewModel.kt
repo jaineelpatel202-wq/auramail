@@ -360,9 +360,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         phase = Phase.SignedOut
     }
 
-    suspend fun login(email: String, password: String) {
-        val u = api.login(email, password)
-        enter(u)
+    /** Signs in, or returns the second step the server wants (authenticator code, or setting one up). */
+    suspend fun login(email: String, password: String): com.auramail.app.data.MfaChallenge? {
+        val r = api.login(email, password)
+        r.user?.let { enter(it); return null }
+        return r.mfa ?: throw IllegalStateException("The server didn’t sign you in. Check AuraMail is up to date and try again.")
+    }
+
+    suspend fun verifySecondFactor(code: String) = enter(api.verifySecondFactor(code))
+
+    /** After enrolling an authenticator mid sign-in: the recovery codes to show, then [finishEnrolment] signs in. */
+    suspend fun enrolAuthenticator(secret: String, code: String): com.auramail.app.data.EnrolResult = api.finishTotpEnrolment(secret, code)
+
+    fun finishEnrolment(u: User) = enter(u)
+
+    fun cancelSecondStep() {
+        api.clearSession()
     }
 
     private fun enter(u: User) {
@@ -376,11 +389,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         pendingThread?.let { navigate(Route.Thread(it, "")); pendingThread = null }
         // Register this phone for push (no-op without a Firebase config in the build).
         viewModelScope.launch { com.auramail.app.push.PushRegistration.register(getApplication(), api) }
+        com.auramail.app.push.MailListenerService.start(getApplication())
     }
 
     fun logout() {
         viewModelScope.launch {
             // Stop push to this phone first (needs the session).
+            com.auramail.app.push.MailListenerService.stop(getApplication())
             com.auramail.app.push.PushRegistration.unregister(getApplication(), api)
             com.auramail.app.push.Notifier.cancelAll(getApplication())
             api.logout()

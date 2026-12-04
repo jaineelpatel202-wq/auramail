@@ -22,10 +22,10 @@ suspend fun Api.setup(name: String, email: String, password: String): User =
         put("name", name)
         put("email", email)
         put("password", password)
-    }).user
+    }).require()
 
 suspend fun Api.updateProfile(name: String): User =
-    send<UserEnvelope, JsonObject>("PATCH", "/auth/profile", buildJsonObject { put("name", name) }).user
+    send<UserEnvelope, JsonObject>("PATCH", "/auth/profile", buildJsonObject { put("name", name) }).require()
 
 suspend fun Api.changePassword(current: String, next: String) {
     send<OkResult, JsonObject>("POST", "/auth/change-password", buildJsonObject {

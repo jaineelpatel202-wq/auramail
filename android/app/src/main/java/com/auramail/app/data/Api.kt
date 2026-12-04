@@ -10,6 +10,9 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -195,8 +198,17 @@ class Api(context: Context) {
     /* ───────────── Endpoints ───────────── */
 
     suspend fun authState(): AuthState = get("/auth/state")
-    suspend fun login(email: String, password: String): User =
-        send<UserEnvelope, LoginRequest>("POST", "/auth/login", LoginRequest(email, password)).user
+    suspend fun login(email: String, password: String): LoginResponse =
+        send<LoginResponse, LoginRequest>("POST", "/auth/login", LoginRequest(email, password))
+
+    /** Second step of sign-in: a code from the authenticator app, or a recovery code. */
+    suspend fun verifySecondFactor(code: String): User =
+        send<UserEnvelope, JsonObject>("POST", "/auth/2fa/verify", buildJsonObject { put("code", code.filterNot { it.isWhitespace() }) }).require()
+
+    suspend fun startTotpEnrolment(): TotpStart = post("/auth/2fa/enrol/totp/start")
+
+    suspend fun finishTotpEnrolment(secret: String, code: String): EnrolResult =
+        send("POST", "/auth/2fa/enrol/totp", buildJsonObject { put("secret", secret); put("code", code.filterNot { it.isWhitespace() }); put("name", "Android") })
 
     suspend fun logout() {
         runCatching { post<JsonElement>("/auth/logout") }

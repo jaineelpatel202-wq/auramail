@@ -45,6 +45,9 @@ fun AuraBackdrop(modifier: Modifier = Modifier) {
         orb(c.orbs[1], o, Offset(w * (0.98f - 0.2f * b.value), h * (0.24f + 0.1f * b.value)), unit * 0.4f * (1f - 0.08f * b.value))
         orb(c.orbs[2], o, Offset(w * (0.38f + 0.12f * d.value), h * (0.98f - 0.1f * d.value)), unit * 0.4f * (1.05f - 0.1f * d.value))
         orb(c.orbs[3], o, Offset(w * (0.78f - 0.1f * e.value), h * (0.7f - 0.05f * e.value)), unit * 0.28f)
+        // Two floating glass lenses give the colour field depth: they catch light on top and cast a soft shadow.
+        lens(Offset(w * (0.84f - 0.05f * b.value), h * (0.13f + 0.035f * a.value)), unit * 0.13f, c.dark)
+        lens(Offset(w * (0.1f + 0.05f * e.value), h * (0.58f - 0.04f * d.value)), unit * 0.085f, c.dark)
     }
 }
 
@@ -71,4 +74,26 @@ private fun DrawScope.orb(color: Color, opacity: Float, center: Offset, radius: 
 
 private fun DrawScope.wash(color: Color, center: Offset, radius: Float) {
     drawCircle(Brush.radialGradient(listOf(color, Color.Transparent), center, radius), radius, center)
+}
+
+/** A floating glass disc: shadow beneath, frosted body lit from the top left, a bevel rim and a specular glint. */
+private fun DrawScope.lens(center: Offset, radius: Float, dark: Boolean) {
+    val shadowCenter = Offset(center.x + radius * 0.18f, center.y + radius * 0.45f)
+    drawCircle(Brush.radialGradient(listOf(Color.Black.copy(alpha = if (dark) 0.35f else 0.10f), Color.Transparent), shadowCenter, radius * 1.25f), radius * 1.25f, shadowCenter)
+    drawCircle(
+        Brush.linearGradient(
+            listOf(Color.White.copy(alpha = if (dark) 0.16f else 0.55f), Color.White.copy(alpha = if (dark) 0.03f else 0.12f)),
+            start = Offset(center.x - radius, center.y - radius), end = Offset(center.x + radius, center.y + radius),
+        ),
+        radius, center,
+    )
+    drawCircle(
+        Brush.linearGradient(
+            listOf(Color.White.copy(alpha = if (dark) 0.45f else 0.95f), Color.White.copy(alpha = 0.04f)),
+            start = Offset(center.x - radius, center.y - radius), end = Offset(center.x + radius, center.y + radius),
+        ),
+        radius, center, style = androidx.compose.ui.graphics.drawscope.Stroke(width = radius * 0.035f),
+    )
+    val glint = Offset(center.x - radius * 0.38f, center.y - radius * 0.42f)
+    drawCircle(Brush.radialGradient(listOf(Color.White.copy(alpha = if (dark) 0.4f else 0.85f), Color.Transparent), glint, radius * 0.32f), radius * 0.32f, glint)
 }

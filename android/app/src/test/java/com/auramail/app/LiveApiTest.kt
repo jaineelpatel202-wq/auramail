@@ -43,7 +43,7 @@ class LiveApiTest {
     fun settingsEndpoints() = runBlocking {
         assumeTrue(runCatching { Socket("127.0.0.1", 4190).close() }.isSuccess)
         val api = api()
-        val me = api.login("admin@aura.test", "Correct-Horse-Battery-92!")
+        val me = api.login("admin@aura.test", "Correct-Horse-Battery-92!").user!!
         assertTrue(me.isAdmin)
         val log = StringBuilder()
 
