@@ -54,7 +54,7 @@ export function ReadingEmpty() {
     <div className="flex h-full flex-col items-center justify-center gap-7 px-8 py-10 text-center">
       <GlassStack />
       <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ ...springs.snappy, delay: 0.08 }} className="flex max-w-sm flex-col items-center gap-1.5">
-        <h2 className="text-[1.1875rem] font-semibold tracking-[-0.015em] text-fg">Select a conversation</h2>
+        <h2 className="font-display text-[1.1875rem] font-semibold tracking-[-0.015em] text-fg">Select a conversation</h2>
         <p className="text-sm leading-relaxed text-fg-2">
           {manualRead ? 'Opening an email never marks it as read — you stay in control.' : 'Pick an email from the list to read it here.'}
         </p>

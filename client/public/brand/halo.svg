@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="AuraMail">
+  <defs>
+    <radialGradient id="core" cx="0.36" cy="0.3" r="0.75">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.35" stop-color="#c9c1ff"/>
+      <stop offset="0.75" stop-color="#5b3df5"/>
+      <stop offset="1" stop-color="#2a1a8f"/>
+    </radialGradient>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="#0b0b0f"/>
+  <ellipse cx="32" cy="32" rx="23" ry="9" fill="none" stroke="#6a4fff" stroke-width="4.5" transform="rotate(-24 32 32)"/>
+  <circle cx="32" cy="32" r="10.5" fill="url(#core)"/>
+</svg>

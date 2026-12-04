@@ -17,6 +17,9 @@
           var mode = a.mode || 'light';
           var dark = mode === 'dark' || (mode === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
           d.classList.toggle('dark', dark);
+          var brand = a.brand || 'halo';
+          d.dataset.brand = brand;
+          if (brand !== 'classic') document.querySelector('link[rel="icon"]').setAttribute('href', '/brand/' + brand + '.svg');
           d.dataset.accent = a.accent || 'blue';
           d.dataset.backdrop = a.backdrop || 'aurora';
           d.dataset.glass = a.glass || 'standard';

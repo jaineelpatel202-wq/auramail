@@ -151,11 +151,11 @@ export const SECTIONS: SectionMeta[] = [
   {
     id: 'appearance',
     label: 'Theme & colors',
-    description: 'Make AuraMail yours — light or dark, accent color, glass and text size.',
+    description: 'Make AuraMail yours — brand, light or dark, accent color, glass and text size.',
     icon: Palette,
     tint: ['#ff7ab8', '#b04fe0'],
     group: 'personalize',
-    keywords: 'theme dark light mode color accent backdrop glass density compact font size motion appearance',
+    keywords: 'brand logo halo obsidian fold classic theme dark light mode color accent backdrop glass density compact font size motion appearance',
   },
   {
     id: 'notifications',

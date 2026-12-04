@@ -243,7 +243,7 @@ function Welcome({ onExample }: { onExample: (ex: (typeof EXAMPLES)[number]) => 
         </span>
       </motion.div>
       <div className="flex max-w-lg flex-col gap-2">
-        <h2 className="text-[1.75rem] font-semibold leading-tight tracking-[-0.025em] text-fg text-balance">Ask anything about your email</h2>
+        <h2 className="font-display text-[1.75rem] font-semibold leading-tight tracking-[-0.025em] text-fg text-balance">Ask anything about your email</h2>
         <p className="text-[0.9375rem] leading-relaxed text-fg-2 text-balance">AuraMail searches every linked account, answers in plain language, and links the exact threads it used.</p>
       </div>
       <div className="grid w-full max-w-2xl grid-cols-1 gap-2.5 sm:grid-cols-2">
