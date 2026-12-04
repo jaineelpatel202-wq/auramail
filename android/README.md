@@ -56,6 +56,24 @@ preview, sign out, or restart the app.
   live updates, Check now, link to the account's settings
 - The composer only autosaves a pre-filled reply / forward / suggested reply to Drafts after you actually edit it
 
+### December 2026: brands, Outlook features, contact phones
+
+- Brands: Halo (default), Obsidian, Fold and Classic, picked in Settings → Theme & colors → Brand (shared with the web)
+- Mail list: Outlook-style solid selection with a leading bar; unread = dot, bold sender and accent subject; pinned,
+  snoozed and due-date tags; high-importance marker; Focused / Other tabs on the inbox (Settings → Reading)
+- Conversation: Pin, Snooze, and Organize (flag due date, add to To Do, ignore, sweep, block, unsubscribe, report
+  phishing, translate with private AI, share the original .eml); importance banner and read-receipt prompt; AI cards
+  sit below the email; sender signature phone numbers as tap-to-call chips with "Save to contact"
+- Composer: schedule send, importance, request read receipt, insert template; Outbox shows scheduled mail with Send now
+- To Do area; Snoozed mailbox; foldable Favourites in the drawer
+- Settings: Automatic replies, Templates, Blocked senders (and where phishing reports go)
+- Contacts: phone numbers (call, add, remove) and "Find phone numbers" in past email
+
+### CI builds
+
+`.github/workflows/android.yml` builds the debug APK and runs the JVM tests whenever `android/` changes. The APK is
+attached to each run as the `auramail-debug-apk` artifact (Actions → the run → Artifacts).
+
 ### Push notifications (Firebase Cloud Messaging)
 
 Push needs `app/google-services.json` from the Firebase console (Project settings → Your apps → Android app
