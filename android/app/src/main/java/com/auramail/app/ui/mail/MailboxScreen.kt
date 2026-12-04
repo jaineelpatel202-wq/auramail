@@ -12,6 +12,10 @@ import androidx.compose.material.icons.outlined.Drafts
 import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.PriorityHigh
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -131,6 +135,7 @@ fun MailboxScreen(vm: MainViewModel) {
                     GlassIconButton(Icons.Outlined.Search, "Search", { vm.navigate(Route.Search()) })
                 }
             }
+            if (vm.focusActive && !vm.selecting) FocusTabs(vm)
             if (showCategories && !vm.selecting) CategoryChips(vm)
             PullToRefreshBox(
                 isRefreshing = vm.refreshing,
@@ -160,6 +165,14 @@ fun MailboxScreen(vm: MainViewModel) {
                 ComposeFab { vm.navigate(Route.Compose(ComposeDraft())) }
             }
         }
+    }
+}
+
+/** Outlook's Focused / Other tabs on the inbox (GET /messages?focus=). */
+@Composable
+private fun FocusTabs(vm: MainViewModel) {
+    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+        com.auramail.app.ui.design.SegmentedControl(listOf("focused" to "Focused", "other" to "Other"), vm.focusTab, { vm.setFocus(it) })
     }
 }
 
@@ -208,7 +221,13 @@ private fun BulkBar(vm: MainViewModel, box: String?, modifier: Modifier) {
         "category" -> PickerSheet("Set category", CATEGORY_LABELS.map { (k, v) -> Triple(k, v.first, false) }, onDismiss = { sheet = null }) { k ->
             sheet = null; vm.bulk("categorize", category = k)
         }
+        "snooze" -> com.auramail.app.ui.organize.TimeSheet("Snooze until", com.auramail.app.ui.organize.snoozePresets(), onDismiss = { sheet = null }) { t ->
+            vm.bulkState(snoozeUntil = t, message = "Snoozed until ${com.auramail.app.ui.organize.formatWhen(t)}")
+        }
         "more" -> PickerSheet("More actions", listOfNotNull(
+            Triple("pin", "Pin to top", false),
+            Triple("unpin", "Unpin", false),
+            Triple("snooze", "Snooze…", false),
             Triple("flag", "Flag", false),
             Triple("unflag", "Remove flag", false),
             Triple("category", "Set category…", false),
@@ -218,6 +237,9 @@ private fun BulkBar(vm: MainViewModel, box: String?, modifier: Modifier) {
             sheet = when (k) {
                 "category" -> "category"
                 "unlabel" -> "unlabel"
+                "snooze" -> "snooze"
+                "pin" -> { vm.bulkState(pinned = true, message = "Pinned to the top"); null }
+                "unpin" -> { vm.bulkState(pinned = false, message = "Unpinned"); null }
                 else -> { vm.bulk(k); null }
             }
         }
@@ -359,18 +381,22 @@ private fun ThreadRow(vm: MainViewModel, t: ThreadSummary) {
     val accountColor = if (vm.accounts.size > 1) vm.account(m.accountId)?.color else null
     val isSelected = t.threadId in vm.selected
     val pad = if (Aura.compact) 9.dp else 13.dp
+    val st = t.state ?: m.state
+    val now = System.currentTimeMillis()
     Column {
         Row(
             Modifier
                 .fillMaxWidth()
-                .background(if (unread) c.accent.copy(alpha = if (c.dark) 0.07f else 0.04f) else Color.Transparent)
+                // Outlook-style selection: a solid accent tint with a bar on the leading edge. Unread rows get no
+                // background at all; the dot, bold sender and accent subject carry it.
+                .background(if (isSelected) c.accent.copy(alpha = if (c.dark) 0.26f else 0.16f).compositeOver(c.glassStrong.copy(alpha = 1f)) else Color.Transparent)
+                .drawBehind { if (isSelected) drawRect(c.accent, size = androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height)) }
                 .combinedClickable(
                     onClickLabel = m.subject,
                     onLongClickLabel = "Select",
                     onLongClick = { vm.toggleSelect(t.threadId) },
                     onClick = { if (vm.selecting) vm.toggleSelect(t.threadId) else vm.navigate(Route.Thread(t.threadId, m.subject)) },
                 )
-                .background(if (isSelected) c.accentSoft else Color.Transparent)
                 .padding(start = 12.dp, end = 8.dp, top = pad, bottom = pad),
             verticalAlignment = Alignment.Top,
         ) {
@@ -416,12 +442,14 @@ private fun ThreadRow(vm: MainViewModel, t: ThreadSummary) {
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (m.importance == "high") Icon(Icons.Outlined.PriorityHigh, "High importance", Modifier.padding(end = 2.dp).size(16.dp), tint = c.danger)
                     Text(
                         m.subject.ifBlank { "(no subject)" }, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Normal,
-                        color = c.text,
+                        color = if (unread) c.accentText else c.text,
                     )
+                    if (st?.pinned == true) Icon(Icons.Outlined.PushPin, "Pinned", Modifier.padding(start = 4.dp).size(16.dp), tint = c.accentText)
                     if (t.hasAttachments) Icon(Icons.Outlined.Attachment, "Has attachments", Modifier.padding(start = 4.dp).size(17.dp), tint = c.text2)
                     PlainIconButton(
                         if (t.flagged) Icons.Filled.Star else Icons.Outlined.StarOutline,
@@ -438,8 +466,12 @@ private fun ThreadRow(vm: MainViewModel, t: ThreadSummary) {
                 )
                 val tags = t.labelIds.mapNotNull { vm.label(it) }
                 val followUp = t.isFollowUp && vm.settings.reading.showFollowUpTags
-                if (tags.isNotEmpty() || followUp) {
+                val snoozedUntil = st?.snoozedUntil?.takeIf { it > now }
+                val due = st?.dueAt
+                if (tags.isNotEmpty() || followUp || snoozedUntil != null || due != null) {
                     Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (snoozedUntil != null) LabelChip("Snoozed · ${com.auramail.app.ui.organize.formatWhen(snoozedUntil)}", "amber")
+                        if (due != null) LabelChip("Due ${com.auramail.app.ui.organize.formatWhen(due)}", if (due < now) "rose" else "orange")
                         if (followUp) LabelChip("Follow-up", "violet")
                         tags.take(3).forEach { LabelChip(it.name, it.color) }
                         if (tags.size > 3) Text("+${tags.size - 3}", style = MaterialTheme.typography.labelMedium, color = c.text2)

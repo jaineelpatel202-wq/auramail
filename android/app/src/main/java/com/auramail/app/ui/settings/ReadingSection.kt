@@ -2,6 +2,7 @@ package com.auramail.app.ui.settings
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.CenterFocusStrong
 import androidx.compose.material.icons.outlined.HideImage
 import androidx.compose.material.icons.outlined.Sell
 import androidx.compose.runtime.Composable
@@ -43,6 +44,11 @@ fun ReadingSection(vm: MainViewModel) {
                     Stepper(r.markAsReadDelaySeconds, { v -> vm.patch("reading") { put("markAsReadDelaySeconds", v) } }, 0..30, format = { if (it == 0) "Now" else "${it}s" })
                 }
             }
+        }
+
+        GlassGroup("Inbox") {
+            ToggleRow("Focused inbox", r.focusedInbox, { v -> vm.patch("reading") { put("focusedInbox", v) }; vm.refresh(silent = true) },
+                subtitle = "Splits the inbox into Focused (people and work) and Other (newsletters, social, updates).", icon = Icons.Outlined.CenterFocusStrong)
         }
 
         GlassGroup("Conversations") {

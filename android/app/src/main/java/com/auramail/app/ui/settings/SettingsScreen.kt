@@ -21,6 +21,9 @@ import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Draw
+import androidx.compose.material.icons.outlined.EventBusy
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Drafts
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.EventAvailable
@@ -98,6 +101,9 @@ val SECTIONS = listOf(
     SectionMeta(SettingsId.Reading, "Reading", "How messages behave when you open and read them.", Icons.Outlined.Drafts, tint(0x4fd1e5, 0x0fa3b8), "Mail", "mark as read open unread conversation thread remote images privacy follow-up body paper"),
     SectionMeta(SettingsId.Sending, "Sending", "Undo send, default account and reply behaviour.", Icons.AutoMirrored.Outlined.Send, tint(0x5ad97a, 0x27a148), "Mail", "undo send delay reply all default account from encrypt compose"),
     SectionMeta(SettingsId.Sync, "Sync", "How much mail new accounts download and how often AuraMail checks for new mail.", Icons.Outlined.Sync, tint(0x60a5fa, 0x2563eb), "Mail", "sync poll interval days download history"),
+    SectionMeta(SettingsId.AutoReplies, "Automatic replies", "Out of office: answer new mail automatically, optionally only between two dates.", Icons.Outlined.EventBusy, tint(0x5ac8fa, 0x0a84ff), "Mail", "out of office automatic reply vacation holiday away autoreply"),
+    SectionMeta(SettingsId.Templates, "Templates", "Text you send often, ready to insert from the composer.", Icons.Outlined.Description, tint(0xa3e635, 0x65a30d), "Mail", "templates canned responses quick text reuse"),
+    SectionMeta(SettingsId.Blocked, "Blocked senders", "Addresses and domains whose mail goes straight to Junk, and where phishing reports go.", Icons.Outlined.Block, tint(0xff8595, 0xe11d48), "Mail", "block blocked senders junk domain phishing report"),
     SectionMeta(SettingsId.Appearance, "Theme & colors", "Make AuraMail yours — brand, light or dark, accent color, glass and text size.", Icons.Outlined.Palette, tint(0xff7ab8, 0xb04fe0), "Personalize", "brand halo obsidian fold classic theme dark light mode color accent backdrop glass density compact font size motion appearance"),
     SectionMeta(SettingsId.Notifications, "Notifications", "Choose when and how AuraMail lets you know about new mail.", Icons.Outlined.Notifications, tint(0xff6b6b, 0xff3b30), "Personalize", "notifications push sound alert preview calendar"),
     SectionMeta(SettingsId.Ai, "Private AI", "Local-only AI for drafting, suggestions and summaries. Your mail never leaves your machines.", Icons.Outlined.AutoAwesome, tint(0xb794ff, 0x7c3aed), "Intelligence", "ai ollama llm model local private assistant writing suggestions tone cache lm studio openai"),
@@ -147,6 +153,9 @@ fun SettingsSectionScreen(vm: MainViewModel, id: SettingsId) {
         SettingsId.Reading -> ReadingSection(vm)
         SettingsId.Sending -> SendingSection(vm)
         SettingsId.Sync -> SyncSection(vm)
+        SettingsId.AutoReplies -> AutoRepliesSection(vm)
+        SettingsId.Templates -> TemplatesSection(vm)
+        SettingsId.Blocked -> BlockedSendersSection(vm)
         SettingsId.Appearance -> AppearanceSection(vm)
         SettingsId.Notifications -> NotificationsSection(vm)
         SettingsId.Ai -> AiSection(vm)

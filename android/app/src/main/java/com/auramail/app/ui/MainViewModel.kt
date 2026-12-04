@@ -28,6 +28,7 @@ import com.auramail.app.data.AppJson
 import com.auramail.app.data.FavoriteItem
 import com.auramail.app.data.setup
 import com.auramail.app.data.notifications
+import com.auramail.app.data.patchThreadState
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -93,6 +94,7 @@ enum class AppArea(val title: String, val blurb: String) {
     Mail("Mail", "All your inboxes in one place."),
     Dashboard("Dashboard", "Your week in mail: who writes to you, when, and how it compares with last week."),
     Calendar("Calendar", "Invitations people email you, alongside the meetings you organise in AuraMail."),
+    Tasks("To Do", "Tasks you make from emails, with due dates and a star for what matters."),
     Ask("Ask AI", "Ask questions about your email and get answers with the messages they came from."),
     Contacts("Contacts", "Everyone you email with, grouped by domain, with notes and favourites."),
     Notifications("Notifications", "New-mail alerts, calendar suggestions and delivery problems in one list."),
@@ -101,7 +103,7 @@ enum class AppArea(val title: String, val blurb: String) {
 }
 
 /** Settings sections (one file each under ui/settings). */
-enum class SettingsId { Profile, Accounts, Signatures, Filters, Labels, Favorites, Reading, Sending, Sync, Appearance, Notifications, Ai, Spam, Integrations, Privacy, Security, Users, Data }
+enum class SettingsId { Profile, Accounts, Signatures, Filters, Labels, Favorites, Reading, Sending, Sync, AutoReplies, Templates, Blocked, Appearance, Notifications, Ai, Spam, Integrations, Privacy, Security, Users, Data }
 
 sealed interface Route {
     data object Mail : Route
@@ -207,6 +209,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var unreadOnly by mutableStateOf(false)
         private set
+
+    /** Inbox Focused / Other tab (Settings → Reading → Focused inbox). */
+    var focusTab by mutableStateOf("focused")
+        private set
+
+    /** True when the list shows Focused / Other tabs: the inbox, with the setting on and no category chosen. */
+    val focusActive: Boolean
+        get() {
+            if (!settings.reading.focusedInbox || category != null) return false
+            return when (val b = mailbox) {
+                is Mailbox.Unified -> b.box == "inbox"
+                is Mailbox.AccountBox -> b.box == "inbox"
+                is Mailbox.FolderBox -> folder(b.folderId)?.specialUse == "inbox"
+                else -> false
+            }
+        }
+
+    fun setFocus(tab: String) {
+        if (focusTab == tab) return
+        focusTab = tab
+        threads = emptyList()
+        selected.clear()
+        reloadList()
+    }
 
     /** Category filter for the list (primary, work, …); null = all. */
     var category by mutableStateOf<String?>(null)
@@ -440,6 +466,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         "cursor" to cursor,
         "unreadOnly" to if (unreadOnly) true else null,
         "category" to category,
+        "focus" to if (focusActive) focusTab else null,
     )
 
     private fun reloadList() {
@@ -540,6 +567,53 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
+     * Pin, snooze or set a flag due date on conversations (POST /organize/threads/state). The list changes at once:
+     * snoozing takes a conversation out of view until the time comes; pinning moves it to the top on the next load.
+     */
+    fun setThreadState(
+        threadIds: List<String>,
+        pinned: Boolean? = null,
+        snoozeUntil: Long? = null,
+        unsnooze: Boolean = false,
+        dueAt: Long? = null,
+        clearDue: Boolean = false,
+        message: String? = null,
+    ) {
+        if (threadIds.isEmpty()) return
+        val before = threads
+        val inSnoozed = (mailbox as? Mailbox.Unified)?.box == "snoozed"
+        threads = threads.mapNotNull { t ->
+            if (t.threadId !in threadIds) return@mapNotNull t
+            if (snoozeUntil != null && !inSnoozed) return@mapNotNull null
+            if (unsnooze && inSnoozed) return@mapNotNull null
+            val st = t.state ?: com.auramail.app.data.ThreadState()
+            t.copy(state = st.copy(
+                pinned = pinned ?: st.pinned,
+                snoozedUntil = if (unsnooze) null else snoozeUntil ?: st.snoozedUntil,
+                dueAt = if (clearDue) null else dueAt ?: st.dueAt,
+            ))
+        }
+        viewModelScope.launch {
+            try {
+                api.patchThreadState(threadIds, pinned = pinned, snoozedUntil = snoozeUntil, clearSnooze = unsnooze, dueAt = dueAt, clearDue = clearDue)
+                if (message != null) toast(message)
+                refresh(silent = true)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                threads = before
+                toast(e.message ?: "That didn't work")
+            }
+        }
+    }
+
+    /** Applies [setThreadState] to the selected conversations and leaves selection mode. */
+    fun bulkState(pinned: Boolean? = null, snoozeUntil: Long? = null, message: String? = null) {
+        val ids = selected.toList()
+        selected.clear()
+        setThreadState(ids, pinned = pinned, snoozeUntil = snoozeUntil, message = message)
+    }
+
+    /**
      * Saves a deep-partial settings patch (PUT /api/settings). The change is applied locally first so the app
      * re-themes instantly; if the server refuses it, the previous settings come back and the reason is shown.
      */
@@ -617,6 +691,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val res = api.sendMail(req)
                 onQueued()
+                if (req.sendAt != null) {
+                    toastAction("Scheduled for ${com.auramail.app.ui.common.longDate(req.sendAt)}", "Outbox") { navigate(Route.Outbox) }
+                    return@launch
+                }
                 if (res.undoSeconds > 0) {
                     _messages.tryEmit(UiMessage("Sending…", "Undo") { cancelSend(res.outboxId) })
                 } else {
@@ -792,6 +870,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             "junk" to "Junk",
             "trash" to "Trash",
             "all" to "All mail",
+            "snoozed" to "Snoozed",
         )
     }
 }

@@ -49,6 +49,7 @@ import com.auramail.app.ui.design.rememberLoaded
 import com.auramail.app.ui.theme.Aura
 import com.auramail.app.ui.theme.parseHex
 import kotlinx.coroutines.delay
+import com.auramail.app.data.sendNow
 
 fun outboxTone(status: String) = when (status) {
     "sent" -> Tone.Success
@@ -95,12 +96,16 @@ private fun OutboxRow(vm: MainViewModel, o: OutboxItem, reload: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             vm.account(o.accountId)?.let { Box(Modifier.size(9.dp).clip(CircleShape).background(parseHex(it.color))); Spacer(Modifier.width(8.dp)) }
             Text(o.subject.ifBlank { "(no subject)" }, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            StatusPill(o.status.replaceFirstChar { it.uppercase() }, outboxTone(o.status))
+            StatusPill(if (o.scheduled && o.status == "queued") "Scheduled" else o.status.replaceFirstChar { it.uppercase() }, outboxTone(o.status))
         }
         Text("To " + o.to.joinToString { it.display }.ifBlank { "—" }, style = MaterialTheme.typography.bodyMedium, color = c.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(
             when (o.status) {
-                "queued" -> if (o.sendAt > System.currentTimeMillis()) "Sends ${timeAgo(o.sendAt)}" else "Sending shortly"
+                "queued" -> when {
+                    o.scheduled -> "Scheduled for ${com.auramail.app.ui.common.longDate(o.sendAt)}"
+                    o.sendAt > System.currentTimeMillis() -> "Sends ${timeAgo(o.sendAt)}"
+                    else -> "Sending shortly"
+                }
                 "sent" -> "Sent ${shortDate(o.sendAt)}"
                 else -> "Created ${shortDate(o.createdAt)}"
             },
@@ -112,7 +117,10 @@ private fun OutboxRow(vm: MainViewModel, o: OutboxItem, reload: () -> Unit) {
                 if (o.status == "failed") AuraButton("Retry", {
                     vm.launch("Couldn’t retry") { vm.api.retrySend(o.id); vm.toast("Sending again"); reload() }
                 }, small = true)
-                if (o.status == "queued") AuraButton("Cancel send", {
+                if (o.status == "queued" && o.scheduled) AuraButton("Send now", {
+                    vm.launch("Couldn’t send it now") { vm.api.sendNow(o.id); vm.toast("Sending now"); reload() }
+                }, small = true)
+                if (o.status == "queued") AuraButton(if (o.scheduled) "Cancel" else "Cancel send", {
                     vm.launch("Couldn’t cancel") {
                         val r = vm.api.cancelSendRequest(o.id)
                         vm.toast(if (r.ok) "Sending cancelled" else r.reason ?: "Too late — already sent")
