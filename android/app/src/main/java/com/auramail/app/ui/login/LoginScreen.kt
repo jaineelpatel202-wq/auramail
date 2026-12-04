@@ -67,13 +67,10 @@ fun friendlyNetworkError(e: Exception, fallback: String): String = when (e) {
 fun AppLogo(size: androidx.compose.ui.unit.Dp = 76.dp) {
     Box(
         Modifier.size(size)
-            .softShadow(size * 0.29f, Color(0xFF4B4FE0).copy(alpha = 0.35f), spread = 18.dp, offsetY = 8.dp)
-            .clip(RoundedCornerShape(size * 0.29f))
-            .background(Brush.linearGradient(listOf(Color(0xFF7C6CFA), Color(0xFF2F7BEA))))
-            .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(size * 0.29f)),
+            .softShadow(size * 0.29f, Aura.colors.accent.copy(alpha = 0.35f), spread = 18.dp, offsetY = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.size(size * 1.42f), tint = Color.Unspecified)
+        com.auramail.app.ui.design.BrandMark(size)
     }
 }
 

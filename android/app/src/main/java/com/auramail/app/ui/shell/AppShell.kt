@@ -266,7 +266,7 @@ fun AppDrawer(vm: MainViewModel, go: (() -> Unit) -> Unit) {
     val otherBoxes = MainViewModel.UNIFIED.map { it.first }.filter { it !in favoriteBoxes }
 
     ModalDrawerSheet(
-        drawerContainerColor = if (c.dark) Color(0xF2181A21) else Color(0xF5F8F9FC),
+        drawerContainerColor = if (com.auramail.app.ui.theme.Aura.brand == "classic") (if (c.dark) Color(0xF2181A21) else Color(0xF5F8F9FC)) else c.bg.copy(alpha = 0.97f),
         drawerContentColor = c.text,
         drawerShape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
         modifier = Modifier.width(318.dp),
@@ -275,13 +275,7 @@ fun AppDrawer(vm: MainViewModel, go: (() -> Unit) -> Unit) {
             item {
                 Column(Modifier.statusBarsPadding().padding(start = 6.dp, end = 6.dp, top = 14.dp, bottom = 10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            Modifier.size(40.dp).clip(RoundedCornerShape(12.dp))
-                                .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFF6D5BF6), Color(0xFF2F7BEA)))),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.size(58.dp), tint = Color.Unspecified)
-                        }
+                        com.auramail.app.ui.design.BrandMark(40.dp)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text("AuraMail", style = MaterialTheme.typography.titleLarge, color = c.text)
