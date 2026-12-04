@@ -47,7 +47,10 @@ export function securityHeaders() {
     }
     csp = contentSecurityPolicy(inlineScriptHashes(html));
   }
-  const https = config.publicUrl.startsWith('https://');
+  // HSTS whenever cookies are Secure (production unless AURAMAIL_INSECURE_COOKIES=1), not only when PUBLIC_URL says
+  // https: the live site was served over HTTPS without it because PUBLIC_URL wasn't an https:// address. Browsers
+  // ignore the header on a plain-HTTP response, so sending it there is harmless.
+  const https = config.publicUrl.startsWith('https://') || config.secureTransport;
 
   return (_req: Request, res: Response, next: NextFunction) => {
     res.set({
