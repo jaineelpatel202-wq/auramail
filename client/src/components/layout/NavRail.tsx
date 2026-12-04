@@ -1,7 +1,7 @@
 import { Link, NavLink } from 'react-router';
 import { motion } from 'motion/react';
 import { useState } from 'react';
-import { Activity, BookUser, CalendarDays, CalendarPlus, LayoutDashboard, Mail, PenSquare, Sparkles } from 'lucide-react';
+import { Activity, BookUser, CalendarDays, CalendarPlus, LayoutDashboard, ListTodo, Mail, PenSquare, Sparkles } from 'lucide-react';
 import { useComposer } from '@/lib/stores';
 import { useRealtimeConnected } from '@/lib/realtime';
 import { cn } from '@/lib/utils';
@@ -11,6 +11,7 @@ const NAV = [
   { to: '/mail', label: 'Mail', icon: Mail },
   { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/calendar', label: 'Calendar', icon: CalendarDays },
+  { to: '/tasks', label: 'To Do', icon: ListTodo },
   { to: '/contacts', label: 'Contacts', icon: BookUser },
   { to: '/ask', label: 'Ask AI', icon: Sparkles },
   { to: '/status', label: 'Status', icon: Activity },

@@ -523,6 +523,47 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX idx_pending_flags_user ON pending_flags(user_id);
   `,
+  /*
+   * v12 — Outlook-style organising: per-conversation state (pin, snooze, ignore, flag due date and reminder),
+   * To Do tasks, and the log of automatic replies (one per sender while you are away).
+   */ `
+  CREATE TABLE thread_state (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    thread_id TEXT NOT NULL,
+    pinned_at INTEGER,
+    snoozed_until INTEGER,
+    ignored INTEGER NOT NULL DEFAULT 0,
+    due_at INTEGER,
+    reminder_at INTEGER,
+    reminded INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, thread_id)
+  ) WITHOUT ROWID;
+  CREATE INDEX idx_thread_state_snooze ON thread_state(snoozed_until) WHERE snoozed_until IS NOT NULL;
+  CREATE INDEX idx_thread_state_reminder ON thread_state(reminder_at) WHERE reminder_at IS NOT NULL AND reminded = 0;
+
+  CREATE TABLE tasks (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    data_enc TEXT NOT NULL,                   -- {title, notes, important}
+    message_id TEXT,
+    thread_id TEXT,
+    due_at INTEGER,
+    done_at INTEGER,
+    reminded INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX idx_tasks_user ON tasks(user_id, done_at, due_at);
+
+  CREATE TABLE auto_replies (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    account_id TEXT NOT NULL,
+    sender_hash TEXT NOT NULL,                -- blindHash(lowercased address, 'addr')
+    sent_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, account_id, sender_hash)
+  ) WITHOUT ROWID;
+  `,
 ];
 
 export function migrate() {

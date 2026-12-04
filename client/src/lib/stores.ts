@@ -17,7 +17,12 @@ export type SettingsSection =
   | 'integrations'
   | 'security'
   | 'users'
-  | 'data';
+  | 'data'
+  | 'autoreply'
+  | 'templates'
+  | 'quicksteps'
+  | 'groups'
+  | 'blocked';
 
 interface SettingsModalState {
   open: boolean;

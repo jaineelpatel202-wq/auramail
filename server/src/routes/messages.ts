@@ -12,7 +12,7 @@ import { getMessageDetail, getMessageRow } from '../services/store';
 export const messagesRouter = Router();
 
 const CATEGORY = z.enum(['primary', 'work', 'finance', 'social', 'promotions', 'updates', 'travel', 'personal', 'forums']);
-const MAILBOX = z.enum(['inbox', 'sent', 'drafts', 'flagged', 'unread', 'junk', 'archive', 'trash', 'all']);
+const MAILBOX = z.enum(['inbox', 'sent', 'drafts', 'flagged', 'unread', 'junk', 'archive', 'trash', 'all', 'snoozed']);
 
 const listQuery = z.object({
   view: z.enum(['unified', 'account', 'folder', 'label']).default('unified'),
@@ -22,6 +22,7 @@ const listQuery = z.object({
   labelId: z.string().min(1).max(64).optional(),
   category: CATEGORY.optional(),
   unreadOnly: qBool.optional(),
+  focus: z.enum(['focused', 'other']).optional(),
   threaded: qBool.optional(),
   cursor: z.string().max(500).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),

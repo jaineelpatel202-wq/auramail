@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } fr
 import { Navigate, useLocation, useSearchParams } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { motion, MotionConfig } from 'motion/react';
-import { Archive, Flag, MailOpen, ShieldAlert, Trash2 } from 'lucide-react';
+import { AlarmClock, Archive, Ban, EyeOff, Flag, MailOpen, Pin, Printer, ShieldAlert, Trash2 } from 'lucide-react';
 import { MenuItem, MenuSeparator } from '@/components/ui';
 import { toast } from 'sonner';
 import type { Account, Folder, MailCategory, ThreadDetail } from '@shared/types';
@@ -23,6 +23,9 @@ import type { QuickAction } from './MessageRow';
 import { ResizeHandle } from './ResizeHandle';
 import { ThreadView } from './ThreadView';
 import { isDialogOpen, isPopoverOpen, isTypingTarget, useMediaQuery } from './useMailUi';
+import { MAIL_DRAG_TYPE, setDraggedMail } from './dragMail';
+import { formatWhen, snoozePresets, useOrganizeActions, useThreadState } from '@/features/organize/organizeApi';
+import { printThread } from '@/features/organize/printMail';
 
 const LIST_MIN = 320;
 const LIST_MAX = 560;
@@ -63,6 +66,9 @@ function MailWorkspace({ route }: { route: MailRoute }) {
   const category: MailCategory | null = isCategory(categoryParam) && showsCategories(scope.kind) ? categoryParam : null;
   const unreadOnly = params.get('unread') === '1';
   const threaded = settings?.reading.conversationView ?? true;
+  // Outlook's Focused / Other tabs, on inboxes, when turned on in Settings → Reading.
+  const focusEnabled = !!settings?.reading.focusedInbox && scope.kind === 'inbox';
+  const focus: 'focused' | 'other' | undefined = focusEnabled ? (params.get('focus') === 'other' ? 'other' : 'focused') : undefined;
 
   const updateParams = useCallback(
     (patch: Record<string, string | null>) => {
@@ -82,7 +88,7 @@ function MailWorkspace({ route }: { route: MailRoute }) {
   );
 
   /* ── list ── */
-  const listQuery = useMemo(() => routeToListQuery(route, { category, unreadOnly, threaded }), [route, category, unreadOnly, threaded]);
+  const listQuery = useMemo(() => routeToListQuery(route, { category, unreadOnly, threaded, focus }), [route, category, unreadOnly, threaded, focus]);
   const list = useMessageList(listQuery, !settingsLoading);
   const items = useMemo(() => flattenPages(list.data), [list.data]);
   const openKey = threaded ? threadId : (messageParam ?? null);
@@ -99,7 +105,7 @@ function MailWorkspace({ route }: { route: MailRoute }) {
   /* ── selection ── */
   const [checked, setChecked] = useState<Set<string>>(() => new Set());
   const anchorRef = useRef<string | null>(null);
-  const routeSig = `${JSON.stringify(route)}|${category}|${unreadOnly}`;
+  const routeSig = `${JSON.stringify(route)}|${category}|${unreadOnly}|${focus}`;
   useEffect(() => {
     setChecked(new Set());
     anchorRef.current = null;
@@ -213,15 +219,40 @@ function MailWorkspace({ route }: { route: MailRoute }) {
     [setChecked],
   );
 
+  const threadState = useThreadState();
+  const organize = useOrganizeActions();
+  const togglePin = useCallback(
+    (targets: ListItem[]) => {
+      if (!targets.length) return;
+      const pinned = targets.every((t) => t.state?.pinned);
+      void threadState({ threadIds: targets.map((t) => t.threadId), pinned: !pinned }, pinned ? 'Unpinned' : 'Pinned to the top');
+    },
+    [threadState],
+  );
+
   const onQuickAction = useCallback(
     (item: ListItem, action: QuickAction) => {
       if (action === 'archive') void removeItems([item], 'archive');
       else if (action === 'trash') void removeItems([item], deleteAction);
       else if (action === 'toggleRead') toggleRead([item]);
+      else if (action === 'togglePin') togglePin([item]);
       else toggleFlag([item]);
     },
-    [removeItems, deleteAction, toggleRead, toggleFlag],
+    [removeItems, deleteAction, toggleRead, toggleFlag, togglePin],
   );
+
+  /* ── drag to a folder ── */
+  const onRowDragStart = useCallback(
+    (item: ListItem, e: React.DragEvent) => {
+      const dragged = checked.has(item.key) ? items.filter((i) => checked.has(i.key)) : [item];
+      setDraggedMail(dragged.map(targetFromItem));
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData(MAIL_DRAG_TYPE, String(dragged.length));
+      e.dataTransfer.setData('text/plain', dragged.length > 1 ? `${dragged.length} conversations` : item.latest.subject || '(no subject)');
+    },
+    [checked, items],
+  );
+  const onRowDragEnd = useCallback(() => setTimeout(() => setDraggedMail(null), 0), []);
 
   const checkedItems = useMemo(() => items.filter((i) => checked.has(i.key)), [items, checked]);
 
@@ -416,7 +447,9 @@ function MailWorkspace({ route }: { route: MailRoute }) {
   if (accounts && accounts.length === 0) return <WelcomeEmpty />;
 
   // Full screen: the list gives way to the open email (kept mounted so its scroll position survives).
-  const fullscreen = settings?.reading.openMode === 'fullscreen';
+  const fullscreen = settings?.reading.openMode === 'fullscreen' || settings?.reading.readingPane === 'off';
+  // Outlook's "reading pane at the bottom": list above, email below.
+  const bottomPane = !fullscreen && !compact && settings?.reading.readingPane === 'bottom';
   const singlePane = compact || fullscreen;
   const readingFullscreen = fullscreen && !compact && !!threadId;
   const folderCollapsed = narrow || folderCollapsedPref || readingFullscreen;
@@ -466,11 +499,11 @@ function MailWorkspace({ route }: { route: MailRoute }) {
               }
             />
           </div>
-          <div className="flex min-h-0 flex-1 pane-gap">
+          <div className={bottomPane ? 'flex min-h-0 flex-1 flex-col pane-gap' : 'flex min-h-0 flex-1 pane-gap'}>
         {(
           <div
-            className={singlePane ? 'flex min-h-0 min-w-0 flex-1' : 'relative flex min-h-0 shrink-0'}
-            style={singlePane ? undefined : { width: listWidth }}
+            className={singlePane ? 'flex min-h-0 min-w-0 flex-1' : bottomPane ? 'relative flex min-h-0 shrink-0' : 'relative flex min-h-0 shrink-0'}
+            style={singlePane ? undefined : bottomPane ? { height: threadId ? '42%' : '100%' } : { width: listWidth }}
             hidden={listHidden}
           >
             <MessageList
@@ -495,6 +528,10 @@ function MailWorkspace({ route }: { route: MailRoute }) {
               onCheckAll={onCheckAll}
               onQuickAction={onQuickAction}
               onRowContextMenu={onRowContextMenu}
+              onRowDragStart={onRowDragStart}
+              onRowDragEnd={onRowDragEnd}
+              focus={focus}
+              onFocus={(f) => updateParams({ focus: f === 'other' ? 'other' : null, thread: null, message: null })}
               onBulk={onBulk}
               onBulkMove={onBulkMove}
               onBulkLabel={onBulkLabel}
@@ -507,7 +544,7 @@ function MailWorkspace({ route }: { route: MailRoute }) {
               newKeys={newKeys}
               unreadTotal={unreadTotal}
             />
-            {!singlePane && (
+            {!singlePane && !bottomPane && (
               <ResizeHandle
                 width={listWidth}
                 min={LIST_MIN}
@@ -524,7 +561,7 @@ function MailWorkspace({ route }: { route: MailRoute }) {
           </div>
         )}
 
-        {showReading && (
+        {showReading && (!bottomPane || !!threadId) && (
           <section className="glass relative min-h-0 min-w-0 flex-1 overflow-hidden rounded-[var(--radius-xl)]" data-reading-pane aria-label="Reading pane">
             {/*
               * The conversation arrives from the side rather than appearing in place.
@@ -596,10 +633,38 @@ function MailWorkspace({ route }: { route: MailRoute }) {
                 <MenuItem icon={<Trash2 />} danger onClick={run(() => void removeItems(items, deleteAction))} shortcut="⌫">
                   {deleteAction === 'delete' ? `Delete for ever${n}` : `Move to Trash${n}`}
                 </MenuItem>
+                <MenuItem icon={<Pin />} onClick={run(() => togglePin(items))}>
+                  {items.every((i) => i.state?.pinned) ? `Unpin${n}` : `Pin to top${n}`}
+                </MenuItem>
+                <MenuItem
+                  icon={<AlarmClock />}
+                  onClick={run(() => {
+                    const at = snoozePresets()[0].at;
+                    void threadState({ threadIds: items.map((i) => i.threadId), snoozedUntil: at }, `Snoozed until ${formatWhen(at)}`);
+                  })}
+                  shortcut={snoozePresets()[0].label}
+                >
+                  Snooze{n}
+                </MenuItem>
                 <MenuSeparator />
                 <MenuItem icon={<ShieldAlert />} onClick={run(() => void removeItems(items, scope.kind === 'junk' ? 'not_spam' : 'spam'))}>
                   {scope.kind === 'junk' ? `Not junk${n}` : `Mark as junk${n}`}
                 </MenuItem>
+                {items.length === 1 && !item.latest.isOutgoing && (
+                  <MenuItem icon={<Ban />} onClick={run(() => void organize.block({ messageId: item.latest.id }))}>
+                    Block sender
+                  </MenuItem>
+                )}
+                {items.length === 1 && (
+                  <>
+                    <MenuItem icon={<EyeOff />} onClick={run(() => void organize.ignore(item.threadId))}>
+                      Ignore conversation
+                    </MenuItem>
+                    <MenuItem icon={<Printer />} onClick={run(() => void printThread(item.threadId, item.threaded ? null : item.messageId))}>
+                      Print
+                    </MenuItem>
+                  </>
+                )}
               </>
             );
           })()}
