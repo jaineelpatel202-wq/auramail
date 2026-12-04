@@ -19,6 +19,10 @@ import {
   type StoredMeta,
 } from '../store';
 import { decodeCursor, encodeCursor } from './util';
+import { attachThreadStates, hasPinned, hasSnoozed, SNOOZED_THREADS, PINNED_THREADS } from '../organize/threadState';
+
+/** Inbox "Focused" tab: the categories a person reads; everything else is "Other". */
+const FOCUSED_CATEGORIES: MailCategory[] = ['primary', 'work', 'personal', 'finance', 'travel'];
 
 /** Conversations longer than this ship no outline; the reading pane falls back to its skeleton. */
 const OUTLINE_MAX = 40;
@@ -88,6 +92,10 @@ function buildScope(userId: string, q: MessageListQuery): Scope {
     params.push(folder.id);
     binned = folder.special_use === 'trash' || folder.special_use === 'junk';
     byFolder = true;
+    if (folder.special_use === 'inbox' && hasSnoozed(userId)) {
+      clauses.push(`m.thread_id NOT IN (${SNOOZED_THREADS})`);
+      params.push(userId, Date.now());
+    }
   } else {
     if (q.view === 'account') {
       if (!q.accountId) throw new HttpError(400, 'accountId is required for view=account');
@@ -110,12 +118,24 @@ function buildScope(userId: string, q: MessageListQuery): Scope {
         params.push(userId, mailbox);
         binned = mailbox === 'junk' || mailbox === 'trash';
         byFolder = true;
+        if (mailbox === 'inbox' && hasSnoozed(userId)) {
+          clauses.push(`m.thread_id NOT IN (${SNOOZED_THREADS})`);
+          params.push(userId, Date.now());
+        }
+        break;
+      case 'snoozed':
+        clauses.push(`m.thread_id IN (${SNOOZED_THREADS})`, NOT_BINNED_OR_VIRTUAL);
+        params.push(userId, Date.now());
         break;
       case 'flagged':
         clauses.push('m.flagged = 1', NOT_BINNED_OR_VIRTUAL);
         break;
       case 'unread':
         clauses.push('m.seen = 0', "f.special_use = 'inbox'");
+        if (hasSnoozed(userId)) {
+          clauses.push(`m.thread_id NOT IN (${SNOOZED_THREADS})`);
+          params.push(userId, Date.now());
+        }
         break;
       case 'all':
         clauses.push(NOT_BINNED_OR_VIRTUAL);
@@ -127,6 +147,10 @@ function buildScope(userId: string, q: MessageListQuery): Scope {
     params.push(q.category);
   }
   if (q.unreadOnly) clauses.push('m.seen = 0');
+  if (q.focus && !q.category) {
+    clauses.push(`m.category ${q.focus === 'focused' ? 'IN' : 'NOT IN'} (${FOCUSED_CATEGORIES.map(() => '?').join(', ')})`);
+    params.push(...FOCUSED_CATEGORIES);
+  }
   return { where: clauses.join(' AND '), params, binned, from: byFolder ? FROM_FOLDERS_FIRST : FROM_MESSAGES };
 }
 
@@ -181,7 +205,11 @@ export function listMessageSummaries(userId: string, q: MessageListQuery): Pagin
   const last = page[page.length - 1];
   const labels = labelIdsFor(userId, page);
   const result: Paginated<MessageSummary> = {
-    items: page.map((r) => rowToSummary(userId, r, undefined, labels.get(labelKey(r)) ?? NO_LABELS)),
+    items: attachThreadStates(
+      userId,
+      page.map((r) => rowToSummary(userId, r, undefined, labels.get(labelKey(r)) ?? NO_LABELS)),
+      (m) => m.threadId,
+    ),
     nextCursor: rows.length > limit && last ? encodeCursor({ d: last.date, i: last.id }) : null,
   };
   if (!q.cursor) {
@@ -210,13 +238,30 @@ export function listThreadSummaries(userId: string, q: MessageListQuery): Pagina
   const limit = Math.min(Math.max(q.limit ?? 50, 1), 200);
   const cursor = decodeCursor<{ d: number; t: string }>(q.cursor);
   let having = '';
-  const params: (string | number)[] = [...scope.params];
+  /*
+   * Pinned conversations sit above the rest, as in Outlook. They are left out of the paged walk and put at the
+   * top of the first page, so paging never shows one twice.
+   */
+  const pinning = hasPinned(userId);
+  const mainScope: Scope = pinning
+    ? { ...scope, where: `${scope.where} AND m.thread_id NOT IN (${PINNED_THREADS})`, params: [...scope.params, userId] }
+    : scope;
+  const params: (string | number)[] = [...mainScope.params];
   if (cursor && typeof cursor.d === 'number' && typeof cursor.t === 'string') {
     having = 'HAVING (last_date < ? OR (last_date = ? AND m.thread_id < ?))';
     params.push(cursor.d, cursor.d, cursor.t);
   }
-  const groups = db.prepare<(string | number)[], { thread_id: string; last_date: number }>(threadGroupsSql(scope, having)).all(...params, limit + 1);
-  const page = groups.slice(0, limit);
+  const groups = db.prepare<(string | number)[], { thread_id: string; last_date: number }>(threadGroupsSql(mainScope, having)).all(...params, limit + 1);
+  const pinnedGroups =
+    pinning && !q.cursor
+      ? db
+          .prepare<(string | number)[], { thread_id: string; last_date: number }>(
+            threadGroupsSql({ ...scope, where: `${scope.where} AND m.thread_id IN (${PINNED_THREADS})` }),
+          )
+          .all(...scope.params, userId, 100)
+      : [];
+  const mainPage = groups.slice(0, limit);
+  const page = [...pinnedGroups, ...mainPage];
   const threadIds = page.map((g) => g.thread_id);
   const items: ThreadSummary[] = [];
 
@@ -324,9 +369,9 @@ export function listThreadSummaries(userId: string, q: MessageListQuery): Pagina
     }
   }
 
-  const last = page[page.length - 1];
+  const last = mainPage[mainPage.length - 1];
   const result: Paginated<ThreadSummary> = {
-    items,
+    items: attachThreadStates(userId, items, (t) => t.threadId),
     nextCursor: groups.length > limit && last ? encodeCursor({ d: last.last_date, t: last.thread_id }) : null,
   };
   if (!q.cursor) {

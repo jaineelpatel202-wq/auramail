@@ -5,7 +5,7 @@ import { startTransportJanitor } from './transport';
 import { enqueueSend } from './queue';
 import { setDivertSender } from '../rules/divert';
 
-export { enqueueSend, cancelSend, listOutbox, retrySend, shouldSkipServerAppend } from './queue';
+export { enqueueSend, cancelSend, listOutbox, retrySend, sendNow, shouldSkipServerAppend } from './queue';
 export { saveUpload, getUploadMeta, readUpload, deleteUpload } from './uploads';
 export { listDrafts, getDraft, createDraft, updateDraft, deleteDraft } from './drafts';
 export { listSignatures, createSignature, updateSignature, deleteSignature, sanitizeSignatureHtml } from './signatures';

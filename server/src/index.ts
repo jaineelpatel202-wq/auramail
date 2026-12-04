@@ -17,6 +17,7 @@ import { startSearch } from './services/search';
 import { startAI } from './services/ai';
 import { startCalendar } from './services/calendar/events';
 import { startNotifications } from './services/notifications';
+import { startOrganize } from './services/organize';
 import { startConversationRegrouping } from './services/mail/grouping';
 
 const app = express();
@@ -54,6 +55,7 @@ async function main() {
   await startAI();
   startCalendar();
   await startOutbound();
+  startOrganize();
 
   const server = app.listen(config.port, config.host, () => {
     console.log(`[auramail] API listening on http://${config.host}:${config.port} (${config.env})`);

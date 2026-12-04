@@ -62,6 +62,7 @@ function toItem(row: OutboxRow, payload?: OutboxPayload | null): OutboxItem {
     to: p ? [...p.request.to, ...p.request.cc] : [],
     error: readError(row.user_id, row),
     createdAt: row.created_at,
+    ...(p?.request.sendAt && row.send_at > row.created_at + 61_000 ? { scheduled: true } : {}),
   };
 }
 
@@ -83,6 +84,8 @@ export interface EnqueueOptions {
   markRead?: boolean;
   /** Automatic divert: stamps loop-protection headers on the outgoing email */
   diverted?: boolean;
+  /** Out-of-office answer: stamps Auto-Submitted: auto-replied */
+  autoReply?: boolean;
 }
 
 export async function enqueueSend(userId: string, request: SendRequest, opts: EnqueueOptions = {}): Promise<SendResponse> {
@@ -127,7 +130,8 @@ export async function enqueueSend(userId: string, request: SendRequest, opts: En
 
   const undoSeconds = opts.immediate ? 0 : getSettings(userId).sending.undoSendSeconds;
   const ts = Date.now();
-  const sendAt = ts + undoSeconds * 1000;
+  // Schedule send: the later of the chosen time and the undo window.
+  const sendAt = Math.max(ts + undoSeconds * 1000, request.sendAt && !opts.immediate ? request.sendAt : 0);
   const payload: OutboxPayload = {
     request,
     inReplyTo,
@@ -135,6 +139,7 @@ export async function enqueueSend(userId: string, request: SendRequest, opts: En
     messageId: makeMessageId(account.email),
     answeredMessageId,
     ...(opts.diverted ? { diverted: true } : {}),
+    ...(opts.autoReply ? { autoReply: true } : {}),
   };
   const id = newId();
   db.prepare(
@@ -183,6 +188,18 @@ export function listOutbox(userId: string): OutboxItem[] {
     )
     .all(userId, Date.now() - 86_400_000)
     .map((r) => toItem(r));
+}
+
+/** Send a scheduled (still queued) email now instead of at its scheduled time. */
+export function sendNow(userId: string, outboxId: string): OutboxItem {
+  const ts = Date.now();
+  const r = db
+    .prepare("UPDATE outbox SET send_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status = 'queued'")
+    .run(ts, ts, outboxId, userId);
+  if (r.changes === 0) throw new HttpError(409, 'Only queued messages can be sent now');
+  publishRow(outboxId);
+  setImmediate(tick);
+  return toItem(getRow(outboxId)!);
 }
 
 /** Retry a failed item now (not part of the contract, handy for the outbox UI). */

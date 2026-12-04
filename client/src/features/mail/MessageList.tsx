@@ -55,6 +55,11 @@ export interface MessageListProps {
   onCheckAll: (all: boolean) => void;
   onQuickAction: (item: ListItem, action: QuickAction) => void;
   onRowContextMenu?: (item: ListItem, at: { x: number; y: number }) => void;
+  onRowDragStart?: (item: ListItem, e: React.DragEvent) => void;
+  onRowDragEnd?: () => void;
+  /** Inbox Focused / Other tabs; undefined hides them */
+  focus?: 'focused' | 'other';
+  onFocus?: (f: 'focused' | 'other') => void;
   onBulk: (action: BulkAction) => void;
   onBulkMove: (folder: Folder) => void;
   onBulkLabel: (labelId: string, add: boolean) => void;
@@ -91,6 +96,10 @@ export function MessageList(props: MessageListProps) {
     onCheck,
     onQuickAction,
     onRowContextMenu,
+    onRowDragStart,
+    onRowDragEnd,
+    focus,
+    onFocus,
     category,
     onCategory,
     unreadOnly,
@@ -170,7 +179,24 @@ export function MessageList(props: MessageListProps) {
           )}
         </AnimatePresence>
 
-        {showChips && (
+        {focus && onFocus && (
+          <div className="flex gap-4 px-5 pb-2" role="tablist" aria-label="Focused inbox">
+            {(['focused', 'other'] as const).map((f) => (
+              <button
+                key={f}
+                type="button"
+                role="tab"
+                aria-selected={focus === f}
+                onClick={() => onFocus(f)}
+                className={cn('relative pb-1.5 text-[0.875rem] font-semibold transition-colors', focus === f ? 'text-accent-text' : 'text-fg-3 hover:text-fg')}
+              >
+                {f === 'focused' ? 'Focused' : 'Other'}
+                {focus === f && <motion.span layoutId="mail-focus-tab" transition={springs.layout} className="absolute inset-x-0 -bottom-px h-[2px] rounded-full bg-accent" />}
+              </button>
+            ))}
+          </div>
+        )}
+        {showChips && !focus && (
           <div className="relative [mask-image:linear-gradient(to_right,transparent,black_14px,black_calc(100%-28px),transparent)]">
             <div className="flex gap-1 overflow-x-auto px-4 pb-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Categories">
               <Chip active={!category} onClick={() => onCategory(null)} layoutId="mail-cat-chip">
@@ -261,6 +287,8 @@ export function MessageList(props: MessageListProps) {
                     onCheck={onCheck}
                     onQuickAction={onQuickAction}
                     onContextMenu={onRowContextMenu}
+                    onDragStart={onRowDragStart}
+                    onDragEnd={onRowDragEnd}
                   />
                 </motion.div>
               ))}

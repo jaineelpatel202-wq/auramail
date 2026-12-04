@@ -12,7 +12,7 @@ export type MailRoute =
   | { kind: 'folder'; folderId: string }
   | { kind: 'label'; labelId: string };
 
-export const MAILBOXES: readonly UnifiedMailbox[] = ['inbox', 'sent', 'drafts', 'flagged', 'unread', 'junk', 'archive', 'trash', 'all'];
+export const MAILBOXES: readonly UnifiedMailbox[] = ['inbox', 'sent', 'drafts', 'flagged', 'unread', 'junk', 'archive', 'trash', 'all', 'snoozed'];
 
 export const MAILBOX_LABEL: Record<UnifiedMailbox, string> = {
   inbox: 'Inbox',
@@ -24,6 +24,7 @@ export const MAILBOX_LABEL: Record<UnifiedMailbox, string> = {
   archive: 'Archive',
   trash: 'Trash',
   all: 'All mail',
+  snoozed: 'Snoozed',
 };
 
 export const SPECIAL_LABEL: Record<SpecialUse, string> = {
@@ -188,7 +189,10 @@ export function folderDisplayName(folder: Folder): string {
   return folder.name || folder.path.split(folder.delimiter || '/').pop() || folder.path;
 }
 
-export function routeToListQuery(route: MailRoute, opts: { category?: MailCategory | null; unreadOnly?: boolean; threaded: boolean }): MessageListQuery {
+export function routeToListQuery(
+  route: MailRoute,
+  opts: { category?: MailCategory | null; unreadOnly?: boolean; threaded: boolean; focus?: 'focused' | 'other' | null },
+): MessageListQuery {
   const base: MessageListQuery =
     route.kind === 'unified'
       ? { view: 'unified', mailbox: route.mailbox }
@@ -199,6 +203,7 @@ export function routeToListQuery(route: MailRoute, opts: { category?: MailCatego
           : { view: 'folder', folderId: route.folderId };
   if (opts.category) base.category = opts.category;
   if (opts.unreadOnly) base.unreadOnly = true;
+  if (opts.focus) base.focus = opts.focus;
   base.threaded = opts.threaded;
   base.limit = 50;
   return base;

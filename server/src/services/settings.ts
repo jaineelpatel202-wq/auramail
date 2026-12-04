@@ -4,6 +4,7 @@ import { decryptJson, encryptJson } from '../crypto/cipher';
 import { HttpError } from '../lib/http';
 import { publish } from '../realtime/hub';
 import { isValidTimeZone } from './calendar/ics';
+import { sanitizeOrganizeSettings } from './organize/sanitize';
 
 export const DEFAULT_SETTINGS: UserSettings = {
   appearance: {
@@ -24,6 +25,8 @@ export const DEFAULT_SETTINGS: UserSettings = {
     showFollowUpTags: true,
     blockRemoteImages: false,
     openMode: 'split',
+    readingPane: 'right',
+    focusedInbox: false,
     threadOrder: 'newest',
   },
   sidebar: {
@@ -74,11 +77,27 @@ export const DEFAULT_SETTINGS: UserSettings = {
   // Empty until a browser tells us; readTimeZone() falls back to the server's own zone meanwhile. It has to be
   // present here at all because mergeKnown only copies keys it finds in these defaults.
   timeZone: '',
+  autoReply: {
+    enabled: false,
+    scheduled: false,
+    startAt: null,
+    endAt: null,
+    subject: 'Out of office',
+    html: '<p>Thank you for your email. I am currently out of the office and will reply when I return.</p>',
+    accountIds: [],
+    contactsOnly: false,
+  },
+  templates: [],
+  quickSteps: [],
+  contactGroups: [],
+  blockedSenders: [],
+  // The UK's National Cyber Security Centre Suspicious Email Reporting Service.
+  phishingReportAddress: 'report@phishing.gov.uk',
 };
 
 const cache = new Map<string, UserSettings>();
 
-const MAILBOXES: UnifiedMailbox[] = ['inbox', 'sent', 'drafts', 'flagged', 'unread', 'junk', 'archive', 'trash', 'all'];
+const MAILBOXES: UnifiedMailbox[] = ['inbox', 'sent', 'drafts', 'flagged', 'unread', 'junk', 'archive', 'trash', 'all', 'snoozed'];
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** Keep only well-formed, de-duplicated favourites (the client sends the whole list). */
@@ -128,6 +147,7 @@ export function getSettings(userId: string): UserSettings {
   const stored = row ? decryptJson<DeepPartial<UserSettings>>(userId, row.data_enc) : {};
   const settings = mergeKnown(structuredClone(DEFAULT_SETTINGS), stored);
   settings.sidebar.favorites = sanitizeFavorites(settings.sidebar.favorites);
+  sanitizeOrganizeSettings(settings, DEFAULT_SETTINGS);
   cache.set(userId, settings);
   return settings;
 }
@@ -154,6 +174,7 @@ export function updateSettings(userId: string, patch: DeepPartial<UserSettings>)
   if (next.reading.threadOrder !== 'oldest') next.reading.threadOrder = 'newest';
   if (next.appearance.surface !== 'solid') next.appearance.surface = 'glass';
   next.sidebar.favorites = sanitizeFavorites(next.sidebar.favorites);
+  sanitizeOrganizeSettings(next, DEFAULT_SETTINGS);
   next.sync.initialDays = Math.max(1, Math.min(3650, Math.round(next.sync.initialDays)));
   next.sync.pollMinutes = Math.max(1, Math.min(120, Math.round(next.sync.pollMinutes)));
   // An unrecognised zone name would make every time in the app wrong in a way nobody could explain, so a bad

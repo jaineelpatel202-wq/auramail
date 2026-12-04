@@ -17,6 +17,7 @@ import type {
   SpecialUse,
   ThreadDetail,
   ThreadOutlineEntry,
+  ThreadState,
   ThreadSummary,
 } from '@shared/types';
 import { errorMessage, get, post } from '@/lib/api';
@@ -49,6 +50,8 @@ export interface ListItem {
   labelIds: string[];
   /** The conversation's messages, when the server sent them — see previewThread. */
   outline?: ThreadOutlineEntry[];
+  /** Pinned, snoozed, flag due date… */
+  state?: ThreadState;
 }
 
 export function normalizeItem(x: ThreadSummary | MessageSummary): ListItem {
@@ -70,6 +73,7 @@ export function normalizeItem(x: ThreadSummary | MessageSummary): ListItem {
       date: x.lastDate,
       labelIds: x.labelIds ?? [],
       outline: x.outline,
+      state: x.state,
     };
   }
   return {
@@ -88,6 +92,7 @@ export function normalizeItem(x: ThreadSummary | MessageSummary): ListItem {
     participants: [x.from, ...x.to],
     date: x.date,
     labelIds: x.labelIds ?? [],
+    state: x.state,
   };
 }
 

@@ -1,6 +1,6 @@
 import { memo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { motion } from 'motion/react';
-import { Archive, Check, CornerDownRight, Flag, Lock, Mail, MailOpen, Paperclip, Reply, ShieldAlert, Trash2 } from 'lucide-react';
+import { AlarmClock, Archive, ArrowDown, CalendarClock, Check, CornerDownRight, Flag, Lock, Mail, MailOpen, Paperclip, Pin, Reply, ShieldAlert, Trash2 } from 'lucide-react';
 import type { Account, MailCategory } from '@shared/types';
 import { Avatar, Badge, type BadgeTone } from '@/components/ui';
 import { CATEGORY_META, cn, displayName, formatListDate } from '@/lib/utils';
@@ -9,7 +9,7 @@ import { LabelChips, useLabelMap } from './labels';
 import type { ListItem } from './mailApi';
 import { springs } from './motion';
 
-export type QuickAction = 'archive' | 'trash' | 'toggleRead' | 'toggleFlag';
+export type QuickAction = 'archive' | 'trash' | 'toggleRead' | 'toggleFlag' | 'togglePin';
 
 export interface MessageRowProps {
   item: ListItem;
@@ -36,6 +36,18 @@ export interface MessageRowProps {
   onQuickAction?: (item: ListItem, action: QuickAction) => void;
   /** Right-click: the menu opens at the pointer. */
   onContextMenu?: (item: ListItem, at: { x: number; y: number }) => void;
+  /** Drag onto a folder to move (mouse only) */
+  onDragStart?: (item: ListItem, e: React.DragEvent) => void;
+  onDragEnd?: () => void;
+}
+
+function shortWhen(at: number) {
+  const d = new Date(at);
+  const today = new Date();
+  const sameDay = d.toDateString() === today.toDateString();
+  return sameDay
+    ? d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+    : d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
 }
 
 function recipients(item: ListItem) {
@@ -63,6 +75,8 @@ function MessageRowImpl({
   onCheck,
   onQuickAction,
   onContextMenu,
+  onDragStart,
+  onDragEnd,
 }: MessageRowProps) {
   const m = item.latest;
   const unread = item.unreadCount > 0;
@@ -74,7 +88,9 @@ function MessageRowImpl({
   const showCat = showCategory && category !== 'primary' && !!catMeta;
   const labels = useLabelMap();
   const hasLabels = item.labelIds.some((id) => labels.has(id));
-  const tags = (showFollowUp && item.isFollowUp) || item.hasOutgoing || showCat || m.isSpam || hasLabels;
+  const state = item.state;
+  const overdue = !!state?.dueAt && state.dueAt < Date.now() && item.flagged;
+  const tags = (showFollowUp && item.isFollowUp) || item.hasOutgoing || showCat || m.isSpam || hasLabels || !!state?.snoozedUntil || (!!state?.dueAt && item.flagged);
 
   /*
    * Drag a conversation sideways to deal with it.
@@ -118,6 +134,9 @@ function MessageRowImpl({
       role="option"
       aria-selected={selected}
       data-row-key={item.key}
+      draggable={!!onDragStart}
+      onDragStart={onDragStart ? (e) => onDragStart(item, e) : undefined}
+      onDragEnd={onDragEnd}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}
@@ -207,6 +226,13 @@ function MessageRowImpl({
             </span>
           )}
           <span className="ml-auto flex shrink-0 items-center gap-1.5 pl-1 transition-opacity duration-150 group-hover:opacity-0">
+            {state?.pinned && <Pin className="size-3.5 fill-current text-accent-text" strokeWidth={2} aria-label="Pinned" />}
+            {m.importance === 'high' && (
+              <span className="text-[0.8125rem] leading-none font-black text-danger" title="High importance" aria-label="High importance">
+                !
+              </span>
+            )}
+            {m.importance === 'low' && <ArrowDown className="size-3.5 text-fg-3" strokeWidth={2.2} aria-label="Low importance" />}
             {m.isEncrypted && <Lock className="size-3.5 text-fg-3" strokeWidth={2} aria-label="Encrypted" />}
             {item.hasAttachments && <Paperclip className="size-3.5 text-fg-3" strokeWidth={2} aria-label="Has attachments" />}
             {item.flagged && <Flag className="size-3.5 fill-current text-warning" strokeWidth={2} aria-label="Flagged" />}
@@ -245,6 +271,16 @@ function MessageRowImpl({
                 Replied
               </Badge>
             )}
+            {state?.snoozedUntil && (
+              <Badge tone="accent" icon={<AlarmClock />}>
+                Snoozed until {shortWhen(state.snoozedUntil)}
+              </Badge>
+            )}
+            {state?.dueAt && item.flagged && (
+              <Badge tone={overdue ? 'danger' : 'warning'} icon={<CalendarClock />}>
+                {overdue ? 'Overdue' : 'Due'} {shortWhen(state.dueAt)}
+              </Badge>
+            )}
             {showCat && <Badge tone={catMeta.tone as BadgeTone}>{catMeta.label}</Badge>}
             {hasLabels && <LabelChips ids={item.labelIds} labels={labels} />}
           </div>
@@ -268,6 +304,9 @@ function MessageRowImpl({
           </QuickButton>
           <QuickButton label={item.flagged ? 'Unflag (S)' : 'Flag (S)'} active={item.flagged} onClick={() => onQuickAction(item, 'toggleFlag')}>
             <Flag className={item.flagged ? 'fill-current' : undefined} />
+          </QuickButton>
+          <QuickButton label={state?.pinned ? 'Unpin' : 'Pin to top'} active={state?.pinned} onClick={() => onQuickAction(item, 'togglePin')}>
+            <Pin className={state?.pinned ? 'fill-current' : undefined} />
           </QuickButton>
         </div>
       )}

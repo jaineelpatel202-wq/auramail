@@ -3,6 +3,7 @@ import { Button, IconButton, Popover } from '@/components/ui';
 import { FolderPickerList } from './FolderPicker';
 import { LabelPicker } from './labels';
 import type { ListItem, RemoveAction } from './mailApi';
+import { OrganizeControls } from '@/features/organize/OrganizeControls';
 
 /**
  * The actions for the mail in front of you, always in the same place.
@@ -53,7 +54,7 @@ export function CommandBar({
   const partialLabels = new Set([...labelCounts].filter(([, c]) => c > 0 && c < targets.length).map(([id]) => id));
 
   return (
-    <div className="flex h-11 shrink-0 items-center gap-0.5 px-2" role="toolbar" aria-label="Mail actions">
+    <div className="flex h-11 shrink-0 items-center gap-0.5 overflow-x-auto px-2 [scrollbar-width:none]" role="toolbar" aria-label="Mail actions">
       <IconButton label="Reply" size="sm" disabled={!only} onClick={() => onReply?.('reply')}>
         <CornerUpLeft />
       </IconButton>
@@ -132,6 +133,9 @@ export function CommandBar({
       >
         <ShieldAlert />
       </IconButton>
+
+      <span className="mx-1.5 h-5 w-px bg-line" />
+      <OrganizeControls targets={targets} />
 
       {selection && selection.count > 0 && (
         <div className="ml-auto flex items-center gap-2 pr-1">

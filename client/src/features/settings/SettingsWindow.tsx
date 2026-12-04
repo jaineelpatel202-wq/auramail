@@ -22,6 +22,7 @@ import { IntegrationsSection } from './sections/IntegrationsSection';
 import { SecuritySection } from './sections/SecuritySection';
 import { UsersSection } from './sections/UsersSection';
 import { DataSection } from './sections/DataSection';
+import { AutoReplySection, BlockedSendersSection, ContactGroupsSection, QuickStepsSection, TemplatesSection } from './sections/OrganizeSections';
 
 export interface SectionProps {
   params: Record<string, string>;
@@ -42,6 +43,11 @@ const COMPONENTS: Record<SettingsSection, ComponentType<SectionProps>> = {
   security: SecuritySection,
   users: UsersSection,
   data: DataSection,
+  autoreply: AutoReplySection,
+  templates: TemplatesSection,
+  quicksteps: QuickStepsSection,
+  groups: ContactGroupsSection,
+  blocked: BlockedSendersSection,
 };
 
 export default function SettingsWindow() {
