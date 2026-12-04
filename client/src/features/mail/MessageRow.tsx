@@ -153,26 +153,22 @@ function MessageRowImpl({
       }
       className="group relative mx-2 flex cursor-default select-none gap-3 rounded-[16px] pr-3 pl-4 row-py"
     >
-      {/* backgrounds */}
+      {/*
+        Row states, after Outlook: the OPEN conversation is a solid, opaque tinted row with a bar down its leading
+        edge, so it reads as "this one" from across the room. UNREAD is carried by the text and a dot (bold sender,
+        accent subject, accent time) with no background at all, so it can never be mistaken for the open row, and
+        both signals still show when an unread conversation is the open one. Ticked rows get a neutral grey.
+      */}
       {selected ? (
-        <motion.div layoutId={`${layoutScope}-row-selected`} transition={springs.layout} className="absolute inset-0 rounded-[16px] bg-accent-soft shadow-[inset_0_0_0_1px_var(--accent-soft)]" />
+        <motion.div layoutId={`${layoutScope}-row-selected`} transition={springs.layout} className="absolute inset-0 overflow-hidden rounded-[16px] bg-[var(--row-selected)]">
+          <span className="absolute inset-y-0 left-0 w-1 bg-accent" />
+        </motion.div>
       ) : checked ? (
         <div className="absolute inset-0 rounded-[16px] bg-fill-active" />
       ) : (
-        <>
-          {/*
-            Unread rows need to be obvious at a glance, so they carry three signals that survive any accent colour
-            and either theme: an accent wash, a hairline ring, and a solid rail down the leading edge. A wash alone
-            was too faint to see, especially in light mode.
-          */}
-          {unread && (
-            <div className="absolute inset-0 overflow-hidden rounded-[16px] bg-[color-mix(in_srgb,var(--accent)_14%,transparent)] shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--accent)_28%,transparent)] dark:bg-[color-mix(in_srgb,var(--accent)_24%,transparent)]">
-              <span className="absolute inset-y-0 left-0 w-[3px] bg-accent" />
-            </div>
-          )}
-          <div className="absolute inset-0 rounded-[16px] bg-fill-hover opacity-0 transition-opacity duration-150 group-hover:opacity-100" />
-        </>
+        <div className="absolute inset-0 rounded-[16px] bg-fill-hover opacity-0 transition-opacity duration-150 group-hover:opacity-100" />
       )}
+      {unread && <span aria-hidden className="absolute left-[7px] top-[calc(var(--row-py)+8px)] size-2 rounded-full bg-accent" />}
       {justArrived && (
         <motion.div
           className="pointer-events-none absolute inset-0 rounded-[16px] shadow-[inset_0_0_0_1.5px_var(--accent)]"
@@ -215,6 +211,7 @@ function MessageRowImpl({
       )}
 
       <div className="relative min-w-0 flex-1">
+        {unread && <span className="sr-only">Unread. </span>}
         {/* line 1: sender · meta */}
         <div className="flex items-center gap-2">
           <span className={cn('min-w-0 truncate text-[0.9375rem] leading-6', unread ? 'font-bold text-fg' : 'font-medium text-fg-2')}>
@@ -244,7 +241,7 @@ function MessageRowImpl({
         </div>
 
         {/* line 2: subject */}
-        <div className={cn('truncate text-sm leading-5', unread ? 'font-semibold text-fg' : 'font-normal text-fg-2')}>
+        <div className={cn('truncate text-sm leading-5', unread ? 'font-semibold text-accent-text' : 'font-normal text-fg-2')}>
           <Highlight text={m.subject || '(no subject)'} terms={highlight} />
         </div>
 

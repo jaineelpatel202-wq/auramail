@@ -32,6 +32,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   },
   sidebar: {
     favorites: (['inbox', 'flagged', 'drafts', 'sent', 'junk', 'archive', 'trash'] as const).map((mailbox) => ({ kind: 'mailbox', mailbox })),
+    favoritesCollapsed: false,
   },
   sending: {
     undoSendSeconds: 10,

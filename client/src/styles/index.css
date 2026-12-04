@@ -635,6 +635,12 @@ html[data-brand='fold'] :is(h1, .font-display) {
   line-height: 1.12;
 }
 
+/* ── Mail list: the open row is a solid, opaque tint of the accent (follows any accent the user picks) ── */
+:root { --row-selected: color-mix(in srgb, var(--accent) 16%, #ffffff); --surface-solid: #ffffff; }
+.dark { --row-selected: color-mix(in srgb, var(--accent) 28%, #1a1c24); --surface-solid: #1a1c24; }
+html[data-brand]:not([data-brand='classic']) { --row-selected: color-mix(in srgb, var(--accent) 16%, var(--glass-base)); --surface-solid: var(--glass-base); }
+html.dark[data-brand]:not([data-brand='classic']) { --row-selected: color-mix(in srgb, var(--accent) 26%, var(--glass-base)); }
+
 /* ── Brand mark (components/brand/BrandMark.tsx) ── */
 :root {
   --brand-halo-ring: #5b3df5;

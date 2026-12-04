@@ -4,6 +4,10 @@ import { AnimatePresence, motion } from 'motion/react';
 import { AlarmClock, AlertTriangle, ArrowDown, CalendarClock, ArrowUp, ChevronRight, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pencil, Plus, RefreshCw, Settings2, Star, StarOff, Trash2, X } from 'lucide-react';
 import type { Account, AccountStatus, FavoriteItem, Folder, Label, SpecialUse, UnifiedMailbox } from '@shared/types';
 import { IconButton, MenuItem, MenuSeparator, Popover, Skeleton, useConfirm } from '@/components/ui';
+import { useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
+import { errorMessage, patch } from '@/lib/api';
+import { qk } from '@/lib/queryKeys';
 import { useLocalStorage, useSettings, useUpdateSettings } from '@/lib/hooks';
 import { useRealtimeEvent } from '@/lib/realtime';
 import { useSettingsModal } from '@/lib/stores';
@@ -149,6 +153,46 @@ export function FolderPane({ scope, accounts, folders, foldersLoading, collapsed
   };
 
   const favorites = settings?.sidebar?.favorites ?? DEFAULT_FAVORITES;
+  const favoritesCollapsed = settings?.sidebar?.favoritesCollapsed ?? false;
+
+  /*
+   * Mailbox (account) order, as in Outlook: drag an account's header onto another, or use the arrows that appear
+   * on hover. The order is each account's sortOrder, so it holds on every device and in the unified views.
+   */
+  const qc = useQueryClient();
+  const [draggingAccount, setDraggingAccount] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const reorderAccounts = async (ids: string[]) => {
+    const prev = qc.getQueryData<Account[]>(qk.accounts);
+    qc.setQueryData<Account[]>(qk.accounts, (list) => list?.map((a) => ({ ...a, sortOrder: ids.indexOf(a.id) })));
+    try {
+      await Promise.all(
+        ids.map((id, i) => (sortedAccounts.find((a) => a.id === id)?.sortOrder === i ? null : patch<Account>(`/accounts/${id}`, { sortOrder: i }))),
+      );
+    } catch (err) {
+      qc.setQueryData(qk.accounts, prev);
+      toast.error('Couldn’t reorder mailboxes', { description: errorMessage(err) });
+    } finally {
+      void qc.invalidateQueries({ queryKey: qk.accounts });
+    }
+  };
+  const moveAccount = (id: string, dir: -1 | 1) => {
+    const ids = sortedAccounts.map((a) => a.id);
+    const i = ids.indexOf(id);
+    const j = i + dir;
+    if (i < 0 || j < 0 || j >= ids.length) return;
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    void reorderAccounts(ids);
+  };
+  const dropAccount = (dragged: string, onto: string) => {
+    if (dragged === onto) return;
+    const ids = sortedAccounts.map((a) => a.id).filter((x) => x !== dragged);
+    const at = ids.indexOf(onto);
+    const from = sortedAccounts.findIndex((a) => a.id === dragged);
+    const to = sortedAccounts.findIndex((a) => a.id === onto);
+    ids.splice(from < to ? at + 1 : at, 0, dragged);
+    void reorderAccounts(ids);
+  };
   const foldersById = useMemo(() => new Map((folders ?? []).map((f) => [f.id, f])), [folders]);
   const labelsById = useMemo(() => new Map((labels ?? []).map((l) => [l.id, l])), [labels]);
   const resolved = useMemo(() => {
@@ -259,8 +303,13 @@ export function FolderPane({ scope, accounts, folders, foldersLoading, collapsed
         ) : (
           <>
             <SectionHeader
+              open={!favoritesCollapsed}
+              onToggle={() => {
+                setEditingFavorites(false);
+                updateSettings.mutate({ sidebar: { favoritesCollapsed: !favoritesCollapsed } });
+              }}
               action={
-                <button
+                favoritesCollapsed ? undefined : <button
                   type="button"
                   onClick={() => setEditingFavorites((v) => !v)}
                   className="rounded-md px-1.5 py-0.5 text-[0.6875rem] font-semibold text-accent-text hover:bg-fill-hover"
@@ -272,6 +321,7 @@ export function FolderPane({ scope, accounts, folders, foldersLoading, collapsed
             >
               Favourites
             </SectionHeader>
+            {!favoritesCollapsed && (
             <div className="flex flex-col gap-px">
               {editingFavorites
                 ? resolved.map((fav, i) => (
@@ -324,6 +374,7 @@ export function FolderPane({ scope, accounts, folders, foldersLoading, collapsed
                 </p>
               )}
             </div>
+            )}
 
             <div className="mt-1 flex flex-col gap-px">
               <NavRow
@@ -391,13 +442,46 @@ export function FolderPane({ scope, accounts, folders, foldersLoading, collapsed
               </div>
             </section>
 
-            {sortedAccounts.map((account) => {
+            {sortedAccounts.map((account, index) => {
               const accountFolders = byAccount.get(account.id) ?? [];
               const open = !collapsedAccounts[account.id];
               const unread = accountUnread(accountFolders);
               return (
                 <section key={account.id} className="mt-4">
-                  <div className="group/acc relative flex items-center">
+                  <div
+                    className={cn(
+                      'group/acc relative flex items-center rounded-xl transition-shadow',
+                      draggingAccount === account.id && 'opacity-50',
+                      dropTarget === account.id && draggingAccount !== account.id && 'shadow-[inset_0_0_0_2px_var(--accent)]',
+                    )}
+                    draggable
+                    title="Drag to reorder mailboxes"
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData(ACCOUNT_DRAG, account.id);
+                      e.dataTransfer.effectAllowed = 'move';
+                      setDraggingAccount(account.id);
+                    }}
+                    onDragEnd={() => {
+                      setDraggingAccount(null);
+                      setDropTarget(null);
+                    }}
+                    onDragOver={(e) => {
+                      if (!e.dataTransfer.types.includes(ACCOUNT_DRAG)) return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      if (dropTarget !== account.id) setDropTarget(account.id);
+                    }}
+                    onDragLeave={() => dropTarget === account.id && setDropTarget(null)}
+                    onDrop={(e) => {
+                      const dragged = e.dataTransfer.getData(ACCOUNT_DRAG);
+                      setDropTarget(null);
+                      setDraggingAccount(null);
+                      if (dragged) {
+                        e.preventDefault();
+                        dropAccount(dragged, account.id);
+                      }
+                    }}
+                  >
                     <button
                       type="button"
                       onClick={() => setCollapsedAccounts({ ...collapsedAccounts, [account.id]: open })}
@@ -412,7 +496,31 @@ export function FolderPane({ scope, accounts, folders, foldersLoading, collapsed
                       </span>
                       {unread > 0 && <span className="text-xs font-semibold text-fg-2 tabular-nums transition-opacity group-hover/acc:opacity-0">{unread}</span>}
                     </button>
-                    <span className="absolute right-1 flex items-center opacity-0 transition-opacity group-hover/acc:opacity-100 focus-within:opacity-100">
+                    <span className="absolute right-1 flex items-center rounded-lg bg-[var(--surface-solid)] shadow-[-10px_0_10px_-2px_var(--surface-solid)] opacity-0 transition-opacity group-hover/acc:opacity-100 focus-within:opacity-100">
+                      {sortedAccounts.length > 1 && (
+                        <>
+                          <button
+                            type="button"
+                            aria-label={`Move ${account.displayName || account.email} up`}
+                            title="Move up"
+                            disabled={index === 0}
+                            onClick={() => moveAccount(account.id, -1)}
+                            className="flex size-7 items-center justify-center rounded-lg text-fg-3 hover:bg-fill-active hover:text-fg disabled:opacity-40"
+                          >
+                            <ArrowUp className="size-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Move ${account.displayName || account.email} down`}
+                            title="Move down"
+                            disabled={index === sortedAccounts.length - 1}
+                            onClick={() => moveAccount(account.id, 1)}
+                            className="flex size-7 items-center justify-center rounded-lg text-fg-3 hover:bg-fill-active hover:text-fg disabled:opacity-40"
+                          >
+                            <ArrowDown className="size-3.5" />
+                          </button>
+                        </>
+                      )}
                       <button
                         type="button"
                         aria-label={`Rename ${account.displayName || account.email}`}
@@ -476,10 +584,25 @@ export function FolderPane({ scope, accounts, folders, foldersLoading, collapsed
   );
 }
 
-function SectionHeader({ children, action }: { children: ReactNode; action?: ReactNode }) {
+const ACCOUNT_DRAG = 'application/x-auramail-account';
+
+function SectionHeader({ children, action, open, onToggle }: { children: ReactNode; action?: ReactNode; open?: boolean; onToggle?: () => void }) {
   return (
     <div className="flex h-7 items-center justify-between pr-1 pb-0.5">
-      <div className="px-2.5 text-[0.6875rem] font-semibold tracking-wide text-fg-3 uppercase">{children}</div>
+      {onToggle ? (
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-expanded={open}
+          title={open ? 'Hide' : 'Show'}
+          className="flex items-center gap-1 rounded-md py-0.5 pr-1.5 pl-1 text-[0.6875rem] font-semibold tracking-wide text-fg-3 uppercase hover:bg-fill-hover hover:text-fg-2"
+        >
+          <ChevronRight className={cn('size-3 transition-transform duration-200', open && 'rotate-90')} strokeWidth={2.4} />
+          {children}
+        </button>
+      ) : (
+        <div className="px-2.5 text-[0.6875rem] font-semibold tracking-wide text-fg-3 uppercase">{children}</div>
+      )}
       {action}
     </div>
   );
