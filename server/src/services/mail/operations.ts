@@ -28,7 +28,7 @@ import { requestSync, withImap } from './engine';
 import { ensureSpecialFolder, syncFolders } from './folders';
 import { findAttachment, parseMessageSource, rewriteCidLinks, type ParsedMessage } from './parse';
 import { blobIdFor, cacheParsedAttachments, deleteMessageRows, rememberVanished } from './rows';
-import { afterwards, holdFlags, holdUids } from './pending';
+import { afterwards, beforeSettled, holdFlags, holdUids } from './pending';
 import { toSeqSet } from './util';
 
 interface TargetRow {
@@ -176,45 +176,230 @@ async function applyFlags(userId: string, rows: TargetRow[], flag: '\\Seen' | '\
   tellServerFlags(userId, rows, flag, add, before);
 }
 
+/* ───────── the server's copy of a flag change: coalesced, kept on disk, retried ───────── */
+
+type FlagColumn = 'seen' | 'flagged';
+interface FlagIntent {
+  messageId: string;
+  column: FlagColumn;
+  value: 0 | 1;
+  release: (landed?: boolean) => void;
+}
+interface FlagQueue {
+  userId: string;
+  intents: Map<string, FlagIntent>;
+  timer?: NodeJS.Timeout;
+  attempts: number;
+}
+
+/** Clicks in quick succession share one trip to the server instead of queueing one each. */
+const FLAG_FLUSH_MS = 300;
+/** Waits between attempts when the connection, not the server's answer, was the problem. */
+const FLAG_RETRY_MS = [5_000, 20_000, 60_000, 180_000, 300_000];
+const flagQueues = new Map<string, FlagQueue>();
+const intentKey = (messageId: string, column: FlagColumn) => `${messageId}|${column}`;
+
 /**
  * The server's copy of a flag change, after the person has been answered.
  *
- * Until it lands, the sync keeps the person's version (pending.ts). If the server refuses, the store goes back
- * to what it was and everyone is told, this tab included.
+ * Three things used to put an email the person had just read back to unread:
+ *  - every click was its own trip to the server, one after another, so ten quick "mark read"s were ten IMAP
+ *    round trips queued behind each other (and behind the sync for a connection);
+ *  - any error on the way — a connection the sync was holding, a dropped socket, a wait that timed out — was
+ *    treated as the server refusing, and the store was put back to unread;
+ *  - the intent lived only in memory, so when the hosted app was stopped or redeployed before the server had
+ *    been told, the next sync read the server's old flags and the change was simply gone.
+ *
+ * Now the intents for an account are gathered and written together; they are kept in `pending_flags` until the
+ * server confirms (and picked up again after a restart); a connection problem is retried with a growing wait;
+ * and only the server actually saying no puts the store back.
  */
 function tellServerFlags(userId: string, rows: TargetRow[], flag: '\\Seen' | '\\Flagged', add: boolean, before: Map<string, 0 | 1>) {
-  const column = flag === '\\Seen' ? 'seen' : 'flagged';
-  const onServer = rows.filter((r) => r.uid != null);
-  for (const [accountId, accountRows] of groupBy(onServer, (r) => r.account_id)) {
-    const release = holdFlags(
+  const column: FlagColumn = flag === '\\Seen' ? 'seen' : 'flagged';
+  const value = (add ? 1 : 0) as 0 | 1;
+  rows = rows.filter((r) => r.uid != null); // not on the server yet: nothing to tell it
+  if (!rows.length) return;
+  const save = db.prepare(
+    `INSERT INTO pending_flags (message_id, user_id, col, value, before, created_at) VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(message_id, col) DO UPDATE SET value = excluded.value`,
+  );
+  const now = Date.now();
+  tx(() => {
+    for (const r of rows) save.run(r.id, userId, column, value, before.get(r.id) ?? 0, now);
+  });
+  for (const [accountId, accountRows] of groupBy(rows, (r) => r.account_id)) {
+    queueFlagIntents(
+      userId,
+      accountId,
       accountRows.map((r) => r.id),
       column,
-      add ? 1 : 0,
+      value,
     );
-    void afterwards(accountId, `${add ? 'setting' : 'clearing'} ${flag} on ${accountRows.length} message(s)`, async () => {
-      try {
-        await withImap(userId, accountId, async (client) => {
-          for (const [folderId, folderRows] of groupBy(accountRows, (r) => r.folder_id)) {
-            await withFolderLock(client, folderPathOf(userId, folderId), async () => {
-              const set = toSeqSet(folderRows.map((r) => r.uid!));
-              const ok = add ? await client.messageFlagsAdd(set, [flag], { uid: true }) : await client.messageFlagsRemove(set, [flag], { uid: true });
-              if (ok === false) throw new HttpError(502, 'The mail server rejected the flag change');
-            });
-          }
-        });
-      } catch (err) {
-        console.warn(`[mail] ${flag} did not reach the server, putting the store back:`, (err as Error).message);
-        const stmt = db.prepare(`UPDATE messages SET ${column} = ? WHERE id = ? AND user_id = ?`);
-        tx(() => {
-          for (const r of accountRows) stmt.run(before.get(r.id) ?? 0, r.id, userId);
-        });
-        publishUpdates(userId, accountRows, new Set(accountRows.map((r) => r.folder_id)), accountRows.map((r) => r.id), { everyone: true });
-      } finally {
-        release();
-      }
-    });
   }
 }
+
+function queueFlagIntents(userId: string, accountId: string, messageIds: string[], column: FlagColumn, value: 0 | 1, delay = FLAG_FLUSH_MS) {
+  let q = flagQueues.get(accountId);
+  if (!q) {
+    q = { userId, intents: new Map(), attempts: 0 };
+    flagQueues.set(accountId, q);
+  }
+  for (const id of messageIds) {
+    const k = intentKey(id, column);
+    q.intents.get(k)?.release(); // superseded: the newer intent holds the store from here
+    q.intents.set(k, { messageId: id, column, value, release: holdFlags([id], column, value) });
+  }
+  scheduleFlagFlush(accountId, delay);
+}
+
+function scheduleFlagFlush(accountId: string, delay: number) {
+  const q = flagQueues.get(accountId);
+  if (!q) return;
+  if (q.timer) clearTimeout(q.timer);
+  q.timer = setTimeout(() => {
+    q.timer = undefined;
+    void afterwards(accountId, 'flag changes', () => flushFlagIntents(accountId));
+  }, delay);
+  q.timer.unref?.();
+}
+
+async function flushFlagIntents(accountId: string): Promise<void> {
+  const q = flagQueues.get(accountId);
+  if (!q || !q.intents.size) return;
+  const { userId } = q;
+  const batch = [...q.intents.values()];
+  const where = new Map<string, { folder_id: string; uid: number | null }>();
+  for (let i = 0; i < batch.length; i += 500) {
+    const ids = batch.slice(i, i + 500).map((b) => b.messageId);
+    for (const r of db
+      .prepare<string[], { id: string; folder_id: string; uid: number | null }>(`SELECT id, folder_id, uid FROM messages WHERE user_id = ? AND id IN (${placeholders(ids.length)})`)
+      .all(userId, ...ids))
+      where.set(r.id, r);
+  }
+  // Gone from the store (deleted meanwhile): nothing left to tell the server about.
+  settleFlagIntents(
+    q,
+    batch.filter((b) => !where.has(b.messageId)),
+    false,
+  );
+  // Moved meanwhile, and not yet given a UID in its new folder: the move carries the store's flags with it.
+  settleFlagIntents(
+    q,
+    batch.filter((b) => where.has(b.messageId) && where.get(b.messageId)!.uid == null),
+    false,
+  );
+  const ready = batch.filter((b) => where.get(b.messageId)?.uid != null);
+  const landed: FlagIntent[] = [];
+  const refused: FlagIntent[] = [];
+  try {
+    await withImap(userId, accountId, async (client) => {
+      for (const [folderId, inFolder] of groupBy(ready, (b) => where.get(b.messageId)!.folder_id)) {
+        await withFolderLock(client, folderPathOf(userId, folderId), async () => {
+          for (const group of groupBy(inFolder, (b) => `${b.column}|${b.value}`).values()) {
+            const flag = group[0].column === 'seen' ? '\\Seen' : '\\Flagged';
+            const set = toSeqSet(group.map((b) => where.get(b.messageId)!.uid!));
+            const ok = group[0].value ? await client.messageFlagsAdd(set, [flag], { uid: true }) : await client.messageFlagsRemove(set, [flag], { uid: true });
+            (ok === false ? refused : landed).push(...group);
+          }
+        });
+      }
+    });
+    q.attempts = 0;
+  } catch (err) {
+    // The connection, not the server's answer. Keep the person's version and try again.
+    q.attempts++;
+    const wait = FLAG_RETRY_MS[q.attempts - 1];
+    if (wait === undefined) {
+      console.warn(`[mail] flag changes still not on the server after ${q.attempts} tries, putting the store back:`, (err as Error).message);
+      q.attempts = 0;
+      refused.push(...ready.filter((b) => !landed.includes(b)));
+    } else {
+      console.warn(`[mail] flag changes did not reach the server, trying again in ${wait / 1000}s:`, (err as Error).message);
+      scheduleFlagFlush(accountId, wait);
+    }
+  } finally {
+    settleFlagIntents(q, landed, true);
+    revertFlagIntents(q, refused);
+  }
+  if (q.intents.size && !q.timer) scheduleFlagFlush(accountId, FLAG_FLUSH_MS); // clicked again while this one was out
+  if (!q.intents.size && !q.timer) flagQueues.delete(accountId);
+}
+
+/** Done with these intents. Only the ones not superseded meanwhile leave the queue and the table. */
+function settleFlagIntents(q: FlagQueue, items: FlagIntent[], landed: boolean) {
+  if (!items.length) return;
+  const del = db.prepare('DELETE FROM pending_flags WHERE message_id = ? AND col = ?');
+  tx(() => {
+    for (const it of items) {
+      const k = intentKey(it.messageId, it.column);
+      if (q.intents.get(k) !== it) continue;
+      q.intents.delete(k);
+      del.run(it.messageId, it.column);
+    }
+  });
+  for (const it of items) it.release(landed);
+}
+
+/** The server said no: the store goes back to what it was, and every tab is told, this one included. */
+function revertFlagIntents(q: FlagQueue, items: FlagIntent[]) {
+  const current = items.filter((it) => q.intents.get(intentKey(it.messageId, it.column)) === it);
+  if (!current.length) return settleFlagIntents(q, items, false);
+  if (current.length) console.warn(`[mail] the mail server refused ${current.length} flag change(s), putting the store back`);
+  const beforeOf = db.prepare<[string, string], { before: number }>('SELECT before FROM pending_flags WHERE message_id = ? AND col = ?');
+  const rows: { id: string; account_id: string; folder_id: string }[] = [];
+  tx(() => {
+    for (const it of current) {
+      const before = beforeOf.get(it.messageId, it.column)?.before ?? (it.value ? 0 : 1);
+      db.prepare(`UPDATE messages SET ${it.column} = ? WHERE id = ? AND user_id = ?`).run(before, it.messageId, q.userId);
+      const r = db.prepare<[string], { id: string; account_id: string; folder_id: string }>('SELECT id, account_id, folder_id FROM messages WHERE id = ?').get(it.messageId);
+      if (r) rows.push(r);
+    }
+  });
+  settleFlagIntents(q, items, false);
+  if (rows.length)
+    publishUpdates(
+      q.userId,
+      rows,
+      new Set(rows.map((r) => r.folder_id)),
+      rows.map((r) => r.id),
+      { everyone: true },
+    );
+}
+
+/**
+ * Boot: pick up the flag changes the server had not confirmed when the app last stopped. Their holds go in at
+ * once, before the first sync pass can read the server's old flags; the writes themselves follow shortly.
+ */
+export function resumePendingFlagWrites(): number {
+  const rows = db
+    .prepare<[], { message_id: string; user_id: string; col: FlagColumn; value: number; account_id: string }>(
+      `SELECT p.message_id, p.user_id, p.col, p.value, m.account_id FROM pending_flags p JOIN messages m ON m.id = p.message_id`,
+    )
+    .all();
+  for (const group of groupBy(rows, (r) => `${r.user_id}|${r.account_id}|${r.col}|${r.value}`).values()) {
+    const r0 = group[0];
+    queueFlagIntents(
+      r0.user_id,
+      r0.account_id,
+      group.map((r) => r.message_id),
+      r0.col,
+      (r0.value ? 1 : 0) as 0 | 1,
+      5_000,
+    );
+  }
+  if (rows.length) console.log(`[mail] resuming ${rows.length} flag change(s) the mail server had not confirmed`);
+  return rows.length;
+}
+
+/** Write every queued flag change now, without waiting out the gathering delay or a retry (tests). */
+async function flushFlagWritesNow(): Promise<void> {
+  for (const [accountId, q] of flagQueues) {
+    if (q.timer) clearTimeout(q.timer);
+    q.timer = undefined;
+    await afterwards(accountId, 'flag changes', () => flushFlagIntents(accountId));
+  }
+}
+beforeSettled(flushFlagWritesNow);
 
 /**
  * Replying to or forwarding an email marks it read, together with any earlier unread mail in the same conversation,

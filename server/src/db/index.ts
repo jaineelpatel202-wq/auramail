@@ -505,6 +505,24 @@ const MIGRATIONS: string[] = [
    */ `
   CREATE INDEX idx_messages_folder_thread ON messages(folder_id, user_id, thread_id, date);
   `,
+  /*
+   * v11 — read/unread and flag changes the mail server has not taken yet.
+   *
+   * They used to live only in memory. The hosted app is stopped when nobody is using it and restarted on every
+   * deploy, and each time that happened before the server had been told, the next sync read the server's old
+   * flags and the emails the person had marked read came back unread. Kept here until the server confirms.
+   */ `
+  CREATE TABLE pending_flags (
+    message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL,
+    col TEXT NOT NULL CHECK (col IN ('seen','flagged')),
+    value INTEGER NOT NULL,
+    before INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (message_id, col)
+  );
+  CREATE INDEX idx_pending_flags_user ON pending_flags(user_id);
+  `,
 ];
 
 export function migrate() {

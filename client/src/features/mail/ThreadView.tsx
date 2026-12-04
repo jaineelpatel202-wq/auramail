@@ -34,6 +34,7 @@ import { visibleAttachments, type AttachmentRef } from './AttachmentList';
 import { AttachmentPreview } from './AttachmentPreview';
 import { EventSuggestion } from './EventSuggestion';
 import { InviteCard } from './InviteCard';
+import { BriefingCard } from './BriefingCard';
 import { FolderPickerList } from './FolderPicker';
 import { LabelChips, LabelPicker, useLabelMap } from './labels';
 import { MessageCard } from './MessageCard';
@@ -469,6 +470,7 @@ export function ThreadView({ threadId, focusMessageId, onlyMessageId, scopeFolde
                     isLast && !m.isDraft ? (
                       <>
                         <AiAssist message={m} threadId={threadId} messageCount={allMessages.length} />
+                        {!m.isOutgoing && <BriefingCard message={m} />}
                         {!m.isOutgoing && <InviteCard message={m} />}
                         {!m.isOutgoing && <EventSuggestion message={m} />}
                       </>

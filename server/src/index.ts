@@ -10,6 +10,7 @@ import { csrfGuard, loadSession, purgeExpiredSessions } from './auth/sessions';
 import { errorMiddleware } from './lib/http';
 import { securityHeaders } from './lib/securityHeaders';
 import { startMailEngine, stopMailEngine } from './services/mail/engine';
+import { resumePendingFlagWrites } from './services/mail/operations';
 import { startOutbound } from './services/outbound';
 import { startContacts } from './services/contacts';
 import { startSearch } from './services/search';
@@ -86,6 +87,11 @@ async function main() {
   });
   server.requestTimeout = 0; // SSE
 
+  try {
+    resumePendingFlagWrites();
+  } catch (err) {
+    console.error('[mail] could not resume pending flag changes', err);
+  }
   startMailEngine().catch((err) => console.error('[mail] engine failed to start', err));
   startConversationRegrouping();
   setInterval(purgeExpiredSessions, 60 * 60_000).unref();
