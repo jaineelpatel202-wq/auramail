@@ -25,7 +25,7 @@ import { dashboardRouter } from './dashboard';
 import { notificationsRouter } from './notifications';
 import { pushRouter } from './push';
 import { integrationsRouter, oauthCallbackRouter } from './integrations';
-import { calendarRouter } from './calendar';
+import { calendarFeedRouter, calendarRouter } from './calendar';
 import { cloudRouter } from './cloud';
 import { dataRouter } from './data';
 import { organizeRouter } from './organize';
@@ -60,6 +60,8 @@ api.use('/notifications', requireAuth, notificationsRouter);
 api.use('/push', requireAuth, pushRouter);
 api.use('/integrations', requireAuth, oauthCallbackRouter);
 api.use('/integrations', requireAuth, integrationsRouter);
+// Calendar apps subscribe to this without a session: the secret token in the link is the credential
+api.use('/calendar/feed', calendarFeedRouter);
 api.use('/calendar', requireAuth, calendarRouter);
 api.use('/brokerage', requireAuth, brokerageRouter);
 api.use('/cloud', requireAuth, cloudRouter);

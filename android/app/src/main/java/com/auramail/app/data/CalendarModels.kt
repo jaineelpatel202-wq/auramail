@@ -21,7 +21,7 @@ data class CalendarAttendee(
 @Serializable
 data class CalendarEntry(
     val id: String,
-    /** "invite" (arrived by email) | "meeting" (organised in AuraMail) */
+    /** "invite" (arrived by email) | "meeting" (organised in AuraMail) | "detected" (appointment found in an ordinary email) */
     val source: String = "invite",
     val accountId: String = "",
     /** iCalendar UID — stable across updates and cancellations. */

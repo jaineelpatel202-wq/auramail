@@ -149,6 +149,10 @@ export interface UserSettings {
    * Empty means nothing has told us yet, and the server's own zone is used until something does.
    */
   timeZone: string;
+  calendar: {
+    /** Read incoming mail for appointments ("your appointment is on Tuesday at 10:30") and add them to the calendar */
+    autoAddAppointments: boolean;
+  };
   /** Out-of-office: answer new mail automatically */
   autoReply: AutoReplySettings;
   /** Reusable email bodies ("My templates") */
@@ -1102,7 +1106,8 @@ export type CalendarRsvp = 'accepted' | 'declined' | 'tentative';
 /** One entry in the calendar: an invitation that arrived by email, or a meeting organised in AuraMail. */
 export interface CalendarEntry {
   id: ID;
-  source: 'invite' | 'meeting';
+  /** invite: arrived as an .ics invitation · meeting: organised in AuraMail · detected: an appointment AuraMail found in an ordinary email */
+  source: 'invite' | 'meeting' | 'detected';
   accountId: ID;
   /** iCalendar UID — stable across updates and cancellations */
   uid: string;

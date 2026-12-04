@@ -100,6 +100,7 @@ private fun friendlyScope(scope: String) = when {
 fun IntegrationsSection(vm: MainViewModel) {
     val state = rememberLoaded { vm.api.integrations() }
     SettingsPage(vm, SettingsId.Integrations) {
+        PhoneCalendarCard(vm)
         Callout("Works without connecting", "“Add to Google Calendar” and .ics links on emails always work. Connect an account to create events directly and attach or save files to your cloud storage.", icon = Icons.Outlined.EventAvailable)
         LoadedContent(state, "integrations") { s: IntegrationsState ->
             OAuthCard(vm, "google", s.google) { state.reload() }

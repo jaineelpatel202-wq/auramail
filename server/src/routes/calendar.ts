@@ -6,6 +6,8 @@ import { countAttempt } from '../auth/throttle';
 import { buildIcs, createCalendarEvent, icsFilename } from '../services/integrations';
 import { cancelMeeting, createMeeting, getMeeting, listMeetings } from '../services/calendar/meetings';
 import { backfillInvites, getCalendarEntry, getInviteForMessage, listCalendar, rsvpToInvite } from '../services/calendar/events';
+import { backfillDetected, dismissDetected } from '../services/calendar/detected';
+import { createFeed, deleteFeed, feedFor, feedOwner, getFeedInfo } from '../services/calendar/feed';
 
 /** OWNER: Agent D (platform). Add events to Google / Outlook calendars, or download an .ics file. */
 export const calendarRouter = Router();
@@ -125,6 +127,7 @@ calendarRouter.get(
     const userId = uid(req);
     // Pick up invitations that arrived before the calendar existed (throttled, runs in the background)
     backfillInvites(userId);
+    backfillDetected(userId);
     const from = q.from ?? Date.now() - 30 * DAY;
     const to = Math.min(q.to ?? from + 90 * DAY, from + 400 * DAY);
     res.json(listCalendar(userId, { from, to, accountId: q.accountId }));
@@ -154,5 +157,61 @@ calendarRouter.post(
   route(async (req, res) => {
     const { response } = parse(z.object({ response: z.enum(['accepted', 'declined', 'tentative']) }), req.body);
     res.json(await rsvpToInvite(uid(req), String(req.params.id), response));
+  }),
+);
+
+/** Take an appointment AuraMail added from an email out of the calendar (it won't be added again). */
+calendarRouter.post(
+  '/entries/:id/dismiss',
+  route((req, res) => {
+    dismissDetected(uid(req), String(req.params.id));
+    res.json({ ok: true });
+  }),
+);
+
+/* ───────────── Subscription link for the phone's / computer's own calendar app ───────────── */
+
+calendarRouter.get(
+  '/feed-link',
+  route((req, res) => {
+    res.json(getFeedInfo(uid(req)));
+  }),
+);
+
+/** Turn the link on, or replace it (the old one stops working). */
+calendarRouter.post(
+  '/feed-link',
+  route((req, res) => {
+    res.json(createFeed(uid(req)));
+  }),
+);
+
+calendarRouter.delete(
+  '/feed-link',
+  route((req, res) => {
+    deleteFeed(uid(req));
+    res.json({ enabled: false });
+  }),
+);
+
+/**
+ * The subscription itself. Mounted WITHOUT requireAuth (calendar apps can't sign in): the unguessable token in the
+ * path is the credential. Unknown tokens get a plain 404 so the link's existence isn't confirmed.
+ */
+export const calendarFeedRouter = Router();
+
+calendarFeedRouter.get(
+  '/:file',
+  route((req, res) => {
+    const token = String(req.params.file).replace(/\.ics$/i, '');
+    const userId = feedOwner(token);
+    if (!userId) return res.status(404).type('text/plain').send('Not found');
+    res.set({
+      'Content-Type': 'text/calendar; charset=utf-8',
+      'Content-Disposition': 'inline; filename="auramail.ics"',
+      'Cache-Control': 'private, no-store',
+      'X-Robots-Tag': 'noindex',
+    });
+    res.send(feedFor(userId));
   }),
 );
