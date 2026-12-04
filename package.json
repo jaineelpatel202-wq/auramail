@@ -21,7 +21,7 @@
     "dev:mail": "npm run dev:mail -w server"
   },
   "devDependencies": {
-    "concurrently": "^9.2.5"
+    "concurrently": "^10.0.7"
   },
   "allowScripts": {
     "esbuild@0.28.2": true
