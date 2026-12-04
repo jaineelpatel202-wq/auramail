@@ -359,6 +359,8 @@ private fun FieldFrame(
                 .then(if (focused) Modifier.border(3.dp, c.accentSoft, RoundedCornerShape(15.dp)).padding(2.dp) else Modifier.padding(2.dp))
                 .clip(shape)
                 .background(if (enabled) c.inputBg else c.fill)
+                // An inset well: a little shade under the top edge, so fields look pressed into the glass.
+                .background(Brush.verticalGradient(0f to Color.Black.copy(alpha = if (c.dark) 0.22f else 0.06f), 0.3f to Color.Transparent))
                 .border(if (focused) 1.4.dp else 0.8.dp, borderColor, shape)
                 .heightIn(min = 48.dp)
                 .padding(start = if (leading != null) 12.dp else 14.dp, end = if (trailing != null) 4.dp else 14.dp),

@@ -15,6 +15,7 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PriorityHigh
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.ui.draw.drawBehind
+import com.auramail.app.ui.design.specularRim
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.runtime.mutableStateOf
@@ -282,7 +283,10 @@ fun ComposeFab(modifier: Modifier = Modifier, onClick: () -> Unit) {
             .softShadow(22.dp, c.accent.copy(alpha = 0.4f), spread = 16.dp, offsetY = 8.dp)
             .clip(RoundedCornerShape(22.dp))
             .background(Brush.linearGradient(listOf(c.accent.copy(alpha = 0.85f), c.accent)))
-            .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(22.dp))
+            // Glossy upper half and a shaded base so the button reads as a raised glass pill.
+            .background(Brush.verticalGradient(0f to Color.White.copy(alpha = 0.32f), 0.48f to Color.White.copy(alpha = 0.06f), 0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.14f)))
+            .drawBehind { specularRim(22.dp.toPx(), 0.9f) }
+            .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.55f), Color.White.copy(alpha = 0.08f))), RoundedCornerShape(22.dp))
             .pressable(label = "Compose", onClick = onClick)
             .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,

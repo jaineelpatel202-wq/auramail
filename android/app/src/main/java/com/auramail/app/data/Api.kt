@@ -92,7 +92,9 @@ class Api(context: Context) {
                 .header("Accept", "application/json")
                 .header("Cache-Control", "no-store")
             val t = token
-            if (t != null && isOurHost(req.url)) b.header("Cookie", "$SESSION_COOKIE=$t")
+            // Over HTTPS the server names the cookie `__Host-am_session` (plain `am_session` over HTTP); send both names
+            // so the token is found either way.
+            if (t != null && isOurHost(req.url)) b.header("Cookie", "$SECURE_SESSION_COOKIE=$t; $SESSION_COOKIE=$t")
             val res = chain.proceed(b.build())
             captureSession(res)
             res
@@ -111,7 +113,7 @@ class Api(context: Context) {
     private fun captureSession(res: Response) {
         for (h in res.headers("Set-Cookie")) {
             val pair = h.substringBefore(';')
-            if (!pair.startsWith("$SESSION_COOKIE=")) continue
+            if (!pair.startsWith("$SESSION_COOKIE=") && !pair.startsWith("$SECURE_SESSION_COOKIE=")) continue
             val value = pair.substringAfter('=')
             val expired = value.isEmpty() || h.contains("Expires=Thu, 01 Jan 1970", ignoreCase = true)
             setToken(if (expired) null else value)
@@ -160,7 +162,8 @@ class Api(context: Context) {
             val body = res.body?.string().orEmpty()
             if (res.isRedirect) throw ApiException(res.code, "The server redirected the request — check the server address")
             if (!res.isSuccessful) {
-                if (res.code == 401 && request.url.encodedPath != "/api/auth/login") {
+                // A wrong sign-in password or two-step code is a 401 too, but must not end the half-finished sign-in.
+                if (res.code == 401 && request.url.encodedPath != "/api/auth/login" && !request.url.encodedPath.startsWith("/api/auth/2fa/")) {
                     clearSession()
                     _unauthorized.tryEmit(Unit)
                 }
@@ -257,6 +260,7 @@ class Api(context: Context) {
 
     companion object {
         const val SESSION_COOKIE = "am_session"
+        const val SECURE_SESSION_COOKIE = "__Host-am_session"
         /** Lets the server label this device in the signed-in devices list. */
         val USER_AGENT = "AuraMail-Android/${BuildConfig.VERSION_NAME}"
         val JSON = "application/json; charset=utf-8".toMediaType()

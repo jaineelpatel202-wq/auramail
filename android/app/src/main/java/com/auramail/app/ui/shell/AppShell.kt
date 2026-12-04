@@ -67,6 +67,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -170,6 +172,32 @@ fun AppShell(vm: MainViewModel) {
             kotlinx.coroutines.delay(6_000)
             com.auramail.app.push.MailListenerService.askUnrestricted(ctx)
         }
+    }
+
+    // Once, after the first sign-in on this phone: offer fingerprint / face unlock, so reopening AuraMail needs no
+    // password or two-step code (the session stays in encrypted storage; the lock guards it).
+    val lockAuth = com.auramail.app.ui.login.LocalAppLock.current
+    val biometricPrefs = remember { (ctx.applicationContext as com.auramail.app.AuraMailApp).device }
+    var offerBiometric by remember { androidx.compose.runtime.mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        if (!biometricPrefs.askedBiometric && !vm.appLock && lockAuth?.available() == true) {
+            kotlinx.coroutines.delay(2_500)
+            offerBiometric = true
+        }
+    }
+    if (offerBiometric) {
+        com.auramail.app.ui.design.ConfirmDialog(
+            "Unlock with fingerprint or face?",
+            "Open AuraMail with your fingerprint, face or screen lock instead of signing in again. You stay signed in, and AuraMail locks when you leave it. Change this any time in Settings → Privacy & devices.",
+            "Turn on",
+            onConfirm = {
+                offerBiometric = false
+                biometricPrefs.askedBiometric = true
+                lockAuth?.authenticate("Turn on biometric unlock") { ok, _ -> if (ok) vm.updateAppLock(true) }
+            },
+            onDismiss = { offerBiometric = false; biometricPrefs.askedBiometric = true },
+            dismissLabel = "Not now",
+        )
     }
 
     CompositionLocalProvider(LocalOpenDrawer provides open) {
@@ -284,7 +312,7 @@ fun AppDrawer(vm: MainViewModel, go: (() -> Unit) -> Unit) {
         drawerShape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
         modifier = Modifier.width(318.dp),
     ) {
-        LazyColumn(Modifier.fillMaxHeight(), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 24.dp)) {
+        LazyColumn(Modifier.fillMaxHeight().background(com.auramail.app.ui.design.glassSheen(c)), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 24.dp)) {
             item {
                 Column(Modifier.statusBarsPadding().padding(start = 6.dp, end = 6.dp, top = 14.dp, bottom = 10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
