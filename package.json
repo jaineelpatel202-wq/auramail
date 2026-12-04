@@ -21,7 +21,7 @@
     "dev:mail": "npm run dev:mail -w server"
   },
   "devDependencies": {
-    "concurrently": "^9.2.4"
+    "concurrently": "^9.2.5"
   },
   "allowScripts": {
     "esbuild@0.28.2": true
@@ -35,6 +35,8 @@
     },
     "optimist": {
       "minimist": "^1.2.8"
-    }
+    },
+    "tar": "^8.1.2",
+    "cross-spawn": "^7.1.2"
   }
 }

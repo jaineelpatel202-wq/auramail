@@ -47,7 +47,10 @@ export function securityHeaders() {
     }
     csp = contentSecurityPolicy(inlineScriptHashes(html));
   }
-  const https = config.publicUrl.startsWith('https://');
+  // HSTS whenever cookies are Secure (production unless AURAMAIL_INSECURE_COOKIES=1), not only when PUBLIC_URL says
+  // https: the live site was served over HTTPS without it because PUBLIC_URL wasn't an https:// address. Browsers
+  // ignore the header on a plain-HTTP response, so sending it there is harmless.
+  const https = config.publicUrl.startsWith('https://') || config.secureTransport;
 
   return (_req: Request, res: Response, next: NextFunction) => {
     res.set({
@@ -55,6 +58,9 @@ export function securityHeaders() {
       'Referrer-Policy': 'same-origin',
       'X-Frame-Options': 'SAMEORIGIN',
       'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+      // Pages AuraMail opens (links in email) can't reach back into this window, and other sites can't embed our files.
+      'Cross-Origin-Opener-Policy': 'same-origin',
+      'Cross-Origin-Resource-Policy': 'same-origin',
     });
     // Development skips CSP: the Vite dev server injects inline scripts for hot reload.
     if (csp) res.set('Content-Security-Policy', csp);

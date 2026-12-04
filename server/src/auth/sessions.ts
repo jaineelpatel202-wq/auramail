@@ -55,9 +55,13 @@ export function deviceLabel(userAgent: string | undefined): string {
  */
 export const sessionCookieName = () => (config.secureTransport ? `__Host-${config.sessionCookie}` : config.sessionCookie);
 
-/** The cookie under either name, because the prefix depends on how the instance is served. */
+/**
+ * The session cookie. Served over HTTPS only the `__Host-` name counts: accepting the plain name as well would let a
+ * cookie planted without the prefix's guarantees (not Secure, set by a sibling host) stand in for a real session.
+ */
 function sessionToken(req: Request): string | undefined {
-  return req.cookies?.[sessionCookieName()] ?? req.cookies?.[config.sessionCookie];
+  if (config.secureTransport) return req.cookies?.[sessionCookieName()];
+  return req.cookies?.[config.sessionCookie];
 }
 
 export function createSession(res: Response, userId: string, req?: Request, level: AuthLevel = 'full'): string {
@@ -116,7 +120,10 @@ export function revokeSession(sessionId: string) {
 
 /** The id (sha256 of the token) of the session making this request. */
 export function currentSessionId(req: Request): string | null {
-  const token = req.cookies?.[config.sessionCookie];
+  // Read through sessionToken(): over HTTPS the cookie is named `__Host-am_session`, and reading only the plain name
+  // returned null there — so "sign out other devices" also ended this one, and push devices were registered with no
+  // session, which meant signing a phone out did not stop its notifications.
+  const token = sessionToken(req);
   return token ? sha256(token) : null;
 }
 

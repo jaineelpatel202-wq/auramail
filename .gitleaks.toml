@@ -1,0 +1,12 @@
+# Secret scanning (gitleaks). The test suites sign in with made-up passwords such as "Correct-Horse-9";
+# those are not secrets, so test files are allowed to contain them.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Test fixtures with invented credentials"
+paths = [
+  '''^server/test/''',
+  '''^android/app/src/test/''',
+  '''^server/src/scripts/devMailServer\.ts$''',
+]

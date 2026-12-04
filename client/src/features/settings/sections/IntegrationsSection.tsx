@@ -242,6 +242,15 @@ function OAuthConfigForm({ provider, existing, onSaved }: { provider: OAuthProvi
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const redirectUri = config.data?.redirectUri ?? `${window.location.origin}/api/integrations/${provider}/callback`;
+  // The server builds this from PUBLIC_URL. When that isn't this site's address (unset, it falls back to localhost),
+  // Google/Microsoft would send people back to the wrong place, so say what to fix instead of showing it as fine.
+  const wrongOrigin = (() => {
+    try {
+      return new URL(redirectUri).origin !== window.location.origin;
+    } catch {
+      return true;
+    }
+  })();
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -291,6 +300,12 @@ function OAuthConfigForm({ provider, existing, onSaved }: { provider: OAuthProvi
       )}
       <Field label="Authorized redirect URI" hint="Register this exact address with your OAuth app.">
         <CopyField value={redirectUri} />
+        {wrongOrigin && (
+          <p role="alert" className="mt-1.5 text-[0.8125rem] leading-relaxed text-danger">
+            This address doesn’t match this site ({window.location.origin}). Set the server’s PUBLIC_URL environment variable to{' '}
+            <strong>{window.location.origin}</strong> and restart or redeploy, then register the address shown here.
+          </p>
+        )}
       </Field>
       {!!config.data?.mailScopes?.length && (
         <Field label="Scopes for mailbox sign-in" hint="Needed so people can add a mailbox with “Continue with Google/Microsoft”.">

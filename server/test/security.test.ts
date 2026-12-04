@@ -34,6 +34,15 @@ test('private, loopback, link-local and reserved addresses are recognised', () =
   for (const ip of ['8.8.8.8', '142.250.72.14', '2606:4700:4700::1111']) assert.equal(isPrivateAddress(ip), false, ip);
 });
 
+test('IPv6 forms that embed a private IPv4 address are refused, whichever way they are written', () => {
+  // The URL parser rewrites [::ffff:127.0.0.1] as [::ffff:7f00:1], which the dotted-only check let through.
+  assert.equal(new URL('https://[::ffff:127.0.0.1]/').hostname, '[::ffff:7f00:1]');
+  for (const ip of ['::ffff:7f00:1', '::ffff:a9fe:a9fe', '0:0:0:0:0:ffff:7f00:1', '::ffff:0:7f00:1', '::7f00:1', '::127.0.0.1', '2002:7f00:1::', '2002:c0a8:101::1', '2001::1', 'fec0::1', '64:ff9b:1::1', 'fe80::1%eth0']) {
+    assert.equal(isPrivateAddress(ip), true, ip);
+  }
+  for (const ip of ['::ffff:808:808', '2002:808:808::1', '2a00:1450:4009:81f::200e']) assert.equal(isPrivateAddress(ip), false, ip);
+});
+
 test('mail hosts on private networks are refused and pinned to the checked address', async () => {
   await assert.rejects(resolvePublicHost('127.0.0.1', { allowPrivate: false }), BlockedHostError);
   await assert.rejects(resolvePublicHost('169.254.169.254', { allowPrivate: false }), BlockedHostError);
@@ -94,6 +103,19 @@ test('login attempts are limited per IP+account and per account, counted before 
   assert.equal(ip, LOGIN_LIMITS.perAccount - LOGIN_LIMITS.perIpAndAccount + 1);
   // Limits expire.
   assert.doesNotThrow(() => beginLoginAttempt('1.1.1.1', 'victim@example.com', t + 16 * 60_000));
+  resetThrottleForTests();
+});
+
+test('one address spraying a password across many accounts is stopped', () => {
+  resetThrottleForTests();
+  const t = Date.now();
+  let n = 0;
+  assert.throws(() => {
+    for (;;) beginLoginAttempt('3.3.3.3', `user${n++}@example.com`, t);
+  }, /Too many attempts/);
+  assert.equal(n, LOGIN_LIMITS.perIp + 1);
+  // Another address is unaffected.
+  assert.doesNotThrow(() => beginLoginAttempt('4.4.4.4', 'user1@example.com', t));
   resetThrottleForTests();
 });
 
