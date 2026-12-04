@@ -80,7 +80,7 @@ export interface EventSource {
  * different instant on a laptop in London and a host in Frankfurt. The digits it read are right; only the zone
  * they were read in is wrong. So take the components back out and rebuild the instant in the reader's zone.
  */
-function inReaderZone(d: Date, tz: string | undefined): Date {
+export function inReaderZone(d: Date, tz: string | undefined): Date {
   if (!tz || !isValidTimeZone(tz)) return d;
   return new Date(zonedToUtc(d.getFullYear(), d.getMonth() + 1, d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds(), tz));
 }

@@ -28,6 +28,7 @@ import {
   styleCard,
 } from '../services/ai';
 import { requireMessage } from '../services/ai/context';
+import { runCalendarCommand } from '../services/calendar/aiCommand';
 import { deleteModel, downloadModel, fitsMachine, MODELS, type ModelId } from '../services/ai/runtime/models';
 import { stopRuntime } from '../services/ai/runtime/host';
 import { HttpError } from '../lib/http';
@@ -159,8 +160,17 @@ aiRouter.post(
 aiRouter.post(
   '/ask',
   route(async (req, res) => {
-    const body = parse(z.object({ question: z.string().min(1).max(2000), conversationId: id.nullish(), accountId: id.nullish() }), req.body);
+    const body = parse(z.object({ question: z.string().min(1).max(2000), conversationId: id.nullish(), accountId: id.nullish(), messageId: id.nullish() }), req.body);
     res.json(await ask(uid(req), body));
+  }),
+);
+
+/** "Add this appointment to my calendar, remind me twice, one day before" — from the reading pane's AI assist. */
+aiRouter.post(
+  '/calendar',
+  route(async (req, res) => {
+    const body = parse(z.object({ text: z.string().min(1).max(600), messageId: id.nullish(), accountId: id.nullish(), entryId: id.nullish() }), req.body);
+    res.json(await runCalendarCommand(uid(req), body));
   }),
 );
 

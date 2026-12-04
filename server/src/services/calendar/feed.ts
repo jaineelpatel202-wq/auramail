@@ -117,8 +117,15 @@ export function buildFeed(entries: CalendarEntry[], now = new Date()): string {
     lines.push(
       `STATUS:${e.status === 'cancelled' ? 'CANCELLED' : e.rsvp === 'tentative' ? 'TENTATIVE' : 'CONFIRMED'}`,
       `TRANSP:${e.rsvp === 'declined' || e.status === 'cancelled' ? 'TRANSPARENT' : 'OPAQUE'}`,
-      'END:VEVENT',
     );
+    // One alert per reminder the user asked for. Apple Calendar drops a subscription's alerts unless "Remove
+    // alerts" is unticked in the subscription's settings; the sync dialog says so.
+    if (e.status !== 'cancelled') {
+      for (const minutes of e.reminders ?? []) {
+        lines.push('BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${escapeIcsText(e.title || 'Reminder')}`, `TRIGGER:${minutes === 0 ? 'PT0S' : `-PT${minutes}M`}`, `UID:${feedUid(e)}-alarm-${minutes}`, 'END:VALARM');
+      }
+    }
+    lines.push('END:VEVENT');
   }
   lines.push('END:VCALENDAR');
   return lines.map(foldIcsLine).join('\r\n') + '\r\n';

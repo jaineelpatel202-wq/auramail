@@ -93,6 +93,10 @@ export function CalendarSyncDialog({ open, onClose }: { open: boolean; onClose: 
                 {feed.lastFetchedAt ? `Last checked by a calendar app ${new Date(feed.lastFetchedAt).toLocaleString()}.` : 'No calendar app has checked this link yet.'} The AuraMail Android app can also write appointments straight into the phone’s
                 calendar (Settings → Calendar on the phone).
               </p>
+              <p className="text-[0.75rem] text-fg-2">
+                <span className="font-semibold text-fg">Reminders on a Mac or iPhone:</span> Apple Calendar removes a subscription’s alerts unless you tell it not to. On the Mac, open Calendar, Control-click
+                “AuraMail” → Get Info, and untick <span className="font-medium text-fg">Remove: Alerts</span>. Then the reminders you ask AuraMail’s AI for (“remind me twice, one day before”) go off there too.
+              </p>
               <div className="flex flex-wrap gap-2">
                 <Button
                   size="sm"

@@ -43,6 +43,10 @@ data class CalendarEntry(
     /** The invitation repeats; AuraMail shows the first occurrence. */
     val recurring: Boolean = false,
     val canRsvp: Boolean = false,
+    /** Alerts in minutes before the start, e.g. [1440, 60] — asked for in AuraMail's AI ("remind me twice, one day before"). */
+    val reminders: List<Int> = emptyList(),
+    /** Put in the calendar because the user asked AuraMail's AI to. */
+    val addedByAi: Boolean = false,
 ) {
     val cancelled: Boolean get() = status == "cancelled"
     val organisedByMe: Boolean get() = source == "meeting"

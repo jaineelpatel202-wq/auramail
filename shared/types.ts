@@ -153,6 +153,11 @@ export interface UserSettings {
     /** Read incoming mail for appointments ("your appointment is on Tuesday at 10:30") and add them to the calendar */
     autoAddAppointments: boolean;
   };
+  /** The "What's new" popup: the release this user last pressed "I understand" on, and when */
+  whatsNew: {
+    acknowledged: string;
+    acknowledgedAt: number | null;
+  };
   /** Out-of-office: answer new mail automatically */
   autoReply: AutoReplySettings;
   /** Reusable email bodies ("My templates") */
@@ -1033,7 +1038,13 @@ export interface AskReference {
   snippet: string;
 }
 
-export interface AskRequest { question: string; conversationId?: ID | null; accountId?: ID | null }
+export interface AskRequest {
+  question: string;
+  conversationId?: ID | null;
+  accountId?: ID | null;
+  /** The email the user is looking at, so "add this appointment to my calendar" knows which one */
+  messageId?: ID | null;
+}
 
 export interface AskResponse {
   answer: string;
@@ -1041,6 +1052,26 @@ export interface AskResponse {
   conversationId: ID;
   cached: boolean;
   provider: string;
+  /** Set when the question was a calendar command that added or changed a calendar entry */
+  calendarEntry?: CalendarEntry;
+}
+
+/** "Add this appointment to my calendar, remind me twice, one day before" — from the reading pane's AI assist */
+export interface CalendarCommandRequest {
+  text: string;
+  messageId?: ID | null;
+  accountId?: ID | null;
+  /** The entry an earlier command added, so "remind me an hour before too" changes it */
+  entryId?: ID | null;
+}
+
+export interface CalendarCommandResponse {
+  /** false when the text wasn't something the calendar could act on; `answer` says why */
+  ok: boolean;
+  answer: string;
+  entry?: CalendarEntry;
+  /** the email the appointment was read from */
+  messageId?: ID;
 }
 
 export interface AskConversation {
@@ -1127,6 +1158,10 @@ export interface CalendarEntry {
   /** the invitation repeats; AuraMail shows the first occurrence */
   recurring: boolean;
   canRsvp: boolean;
+  /** Alerts, in minutes before the start, largest first (e.g. [1440, 60] = a day before and an hour before) */
+  reminders?: number[];
+  /** Put in the calendar because the user asked the AI assistant to */
+  addedByAi?: boolean;
 }
 
 export interface CalendarEventDraft {

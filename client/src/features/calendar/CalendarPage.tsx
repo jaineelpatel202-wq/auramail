@@ -2,9 +2,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router';
 import { motion } from 'motion/react';
-import { CalendarDays, CalendarPlus, CalendarSync, Check, ChevronLeft, ChevronRight, Clock, HelpCircle, Mail, MapPin, Repeat, Sparkles, Trash2, Users, X } from 'lucide-react';
+import { Bell, CalendarDays, CalendarPlus, CalendarSync, Check, ChevronLeft, ChevronRight, Clock, HelpCircle, Mail, MapPin, Repeat, Sparkles, Trash2, Users, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { CalendarEntry, CalendarRsvp } from '@shared/types';
+import { describeReminder } from '@shared/calendarCommand';
 import { Badge, Button, EmptyState, GlassPanel, Skeleton } from '@/components/ui';
 import { errorMessage, get, post } from '@/lib/api';
 import { useAccounts, useLocalStorage } from '@/lib/hooks';
@@ -19,6 +20,9 @@ function describeWhen(e: CalendarEntry): string {
   if (e.allDay) return 'All day';
   return `${time(e.start)} – ${time(e.end)}`;
 }
+
+/** Reminder times offered as toggles in an appointment's details (minutes before the start). */
+const REMINDER_CHOICES = [10080, 1440, 60, 30, 15];
 
 const VIEWS: { id: CalendarView; label: string }[] = [
   { id: 'day', label: 'Day' },
@@ -59,6 +63,15 @@ export function CalendarPage() {
       toast.success(updated.rsvp === 'declined' ? 'Declined — the organiser has been told' : updated.rsvp === 'tentative' ? 'Answered “maybe”' : 'Accepted — the organiser has been told');
     },
     onError: (err) => toast.error('Couldn’t send your reply', { description: errorMessage(err) }),
+  });
+
+  const reminders = useMutation({
+    mutationFn: ({ id, minutes }: { id: string; minutes: number[] }) => post<CalendarEntry>(`/calendar/entries/${id}/reminders`, { minutes }),
+    onSuccess: (updated) => {
+      setOpenEntry(updated);
+      qc.invalidateQueries({ queryKey: ['calendar'] });
+    },
+    onError: (err) => toast.error('Couldn’t change the reminders', { description: errorMessage(err) }),
   });
 
   const dismiss = useMutation({
@@ -343,6 +356,42 @@ export function CalendarPage() {
                   {openEntry.attendees.length > 0 && <div className="mt-0.5 break-words">{openEntry.attendees.map((a) => a.name || a.email).join(', ')}</div>}
                 </dd>
               </div>
+              {openEntry.source !== 'meeting' && openEntry.status !== 'cancelled' && (
+                <div className="flex gap-2">
+                  <dt className="shrink-0 pt-0.5 text-fg-2">
+                    <Bell className="size-4" />
+                  </dt>
+                  <dd className="flex min-w-0 flex-wrap items-center gap-1.5">
+                    {REMINDER_CHOICES.map((m) => {
+                      const on = (openEntry.reminders ?? []).includes(m);
+                      return (
+                        <button
+                          key={m}
+                          type="button"
+                          aria-pressed={on}
+                          disabled={reminders.isPending}
+                          onClick={() => {
+                            const now = openEntry.reminders ?? [];
+                            reminders.mutate({ id: openEntry.id, minutes: on ? now.filter((x) => x !== m) : [...now, m] });
+                          }}
+                          className={cn(
+                            'rounded-full border px-2 py-0.5 text-xs font-medium transition-colors disabled:opacity-60',
+                            on ? 'border-accent bg-accent-soft text-fg' : 'border-input-border bg-input text-fg-2 hover:border-accent',
+                          )}
+                        >
+                          {describeReminder(m).replace(/ before$/, '')}
+                        </button>
+                      );
+                    })}
+                    {(openEntry.reminders ?? []).filter((m) => !REMINDER_CHOICES.includes(m)).map((m) => (
+                      <span key={m} className="rounded-full border border-accent bg-accent-soft px-2 py-0.5 text-xs font-medium text-fg">
+                        {describeReminder(m).replace(/ before$/, '')}
+                      </span>
+                    ))}
+                    <span className="text-xs text-fg-3">{(openEntry.reminders ?? []).length ? 'before' : 'No reminders'}</span>
+                  </dd>
+                </div>
+              )}
               <div className="flex gap-2">
                 <dt className="shrink-0 text-fg-2">
                   <Mail className="size-4" />
@@ -380,7 +429,7 @@ export function CalendarPage() {
                 ) : openEntry.source === 'detected' ? (
                   <>
                     <Badge tone="neutral" icon={<Sparkles className="size-3" />}>
-                      Added from an email
+                      {openEntry.addedByAi ? 'Added by AI' : 'Added from an email'}
                     </Badge>
                     <Button size="sm" variant="ghost" icon={<Trash2 className="size-3.5" />} loading={dismiss.isPending} onClick={() => dismiss.mutate(openEntry.id)}>
                       Remove

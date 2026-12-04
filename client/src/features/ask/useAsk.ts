@@ -29,7 +29,8 @@ export function useAIStatus() {
 export function useAsk() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (req: AskRequest & { askedAt: number }) => post<AskResponse>('/ai/ask', { question: req.question, conversationId: req.conversationId ?? null, accountId: req.accountId ?? null } satisfies AskRequest),
+    mutationFn: (req: AskRequest & { askedAt: number }) =>
+      post<AskResponse>('/ai/ask', { question: req.question, conversationId: req.conversationId ?? null, accountId: req.accountId ?? null, messageId: req.messageId ?? null } satisfies AskRequest),
     onSuccess: (res, req) => {
       const now = Date.now();
       // Write the exchange into the conversation cache immediately so the thread never flashes.
@@ -44,6 +45,8 @@ export function useAsk() {
         ],
       }));
       void qc.invalidateQueries({ queryKey: qk.askConversations });
+      // "Add this appointment to my calendar" changed the calendar
+      if (res.calendarEntry) void qc.invalidateQueries({ queryKey: ['calendar'] });
     },
   });
 }
