@@ -27,7 +27,7 @@ import com.auramail.app.R
 import com.auramail.app.ui.theme.Aura
 
 /**
- * The AuraMail mark for the current brand, drawn from the web's client/public/brand/*.svg (64×64 artboards).
+ * The AuraMail mark for the current brand, drawn from the web app’s brand SVGs in client/public/brand (64×64 artboards).
  * Classic keeps the original gradient tile with the launcher glyph.
  */
 @Composable
