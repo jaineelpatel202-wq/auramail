@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MotionConfig, motion } from 'motion/react';
-import { BookUser, CircleAlert, LayoutGrid, List, Plus, RefreshCw, Rows3, Search, SlidersHorizontal, UserPlus, X } from 'lucide-react';
+import { BookUser, CircleAlert, LayoutGrid, List, Phone, Plus, RefreshCw, Rows3, Search, SlidersHorizontal, UserPlus, X } from 'lucide-react';
 import type { Contact } from '@shared/types';
 import { Button, EmptyState, Input, SegmentedControl, Skeleton } from '@/components/ui';
 import { errorMessage } from '@/lib/api';
@@ -27,7 +27,7 @@ export function ContactsPage() {
   const [addOpen, setAddOpen] = useState(false);
   const [facetsOpen, setFacetsOpen] = useState(false);
   const lastSelected = useRef<Contact | null>(null);
-  const { update: mutateContact } = useContactMutations();
+  const { update: mutateContact, scanPhones } = useContactMutations();
   const { data: accounts } = useAccounts();
 
   // Mirror the debounced search into the URL (compare against the latest URL value without re-running on URL changes).
@@ -129,6 +129,15 @@ export function ContactsPage() {
               <div className="flex items-center gap-2">
                 <Button className="lg:hidden" size="md" variant="secondary" icon={<SlidersHorizontal className="size-4" />} onClick={() => setFacetsOpen(true)}>
                   Filters
+                </Button>
+                <Button
+                  variant="secondary"
+                  icon={<Phone className="size-4" />}
+                  loading={scanPhones.isPending}
+                  onClick={() => scanPhones.mutate()}
+                  title="Look through emails you’ve received for phone numbers in signatures and add them to contacts"
+                >
+                  Find phone numbers
                 </Button>
                 <Button variant="primary" icon={<UserPlus className="size-4" />} onClick={() => setAddOpen(true)}>
                   Add contact

@@ -102,6 +102,7 @@ export function ContactCard({ c, index, onOpen, onToggleFavorite, selected }: { 
         <div className="flex min-w-0 flex-1 flex-col pt-0.5">
           <span className="truncate text-[0.9375rem] font-semibold text-fg">{c.name || c.email.split('@')[0]}</span>
           <span className="truncate text-[0.8125rem] text-fg-2">{c.email}</span>
+          {c.phones?.[0] && <span className="truncate text-xs text-fg-3 tabular-nums">{c.phones[0].number}</span>}
         </div>
         <FavoriteButton contact={c} onToggle={onToggleFavorite} className="-mr-1.5 -mt-1.5" />
       </div>
@@ -142,6 +143,7 @@ export function ContactRow({ c, onOpen, onToggleFavorite, selected, showDomain =
       <div className="flex min-w-0 flex-col">
         <span className="truncate text-sm font-semibold text-fg">{c.name || c.email.split('@')[0]}</span>
         <span className="truncate text-[0.8125rem] text-fg-2">{c.email}</span>
+        {c.phones?.[0] && <span className="truncate text-xs text-fg-3 tabular-nums">{c.phones[0].number}</span>}
       </div>
       <div className="flex min-w-0 items-center gap-2 max-lg:hidden">
         {showDomain && <Badge tone="neutral">{c.domain}</Badge>}

@@ -173,7 +173,7 @@ function contactsVcf(userId: string): string {
     .all(userId);
   const out: string[] = [];
   for (const r of rows) {
-    const c = tryDecryptJson<{ email?: string; name?: string; notes?: string }>(userId, r.data_enc, {});
+    const c = tryDecryptJson<{ email?: string; name?: string; notes?: string; phones?: { number: string; type: string }[] }>(userId, r.data_enc, {});
     if (!c.email) continue;
     const name = c.name?.trim() || c.email;
     out.push('BEGIN:VCARD');
@@ -181,6 +181,7 @@ function contactsVcf(userId: string): string {
     out.push(fold(`FN:${icsEscape(name)}`));
     out.push(fold(`N:${icsEscape(name)};;;;`));
     out.push(fold(`EMAIL;TYPE=INTERNET:${c.email}`));
+    for (const p of c.phones ?? []) out.push(fold(`TEL;TYPE=${p.type === 'mobile' ? 'CELL' : p.type === 'work' ? 'WORK' : 'VOICE'}:${icsEscape(p.number)}`));
     if (c.notes) out.push(fold(`NOTE:${icsEscape(c.notes)}`));
     if (r.is_favorite) out.push('CATEGORIES:Favourite');
     out.push(fold(`X-AURAMAIL-EXCHANGED:received=${r.received_count};sent=${r.sent_count}`));

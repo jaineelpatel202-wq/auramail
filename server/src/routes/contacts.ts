@@ -2,7 +2,18 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { parse, qBool, qInt, route } from '../lib/http';
 import { uid } from '../auth/sessions';
-import { autocompleteContacts, createContact, deleteContact, listContacts, updateContact } from '../services/contacts';
+import {
+  addContactPhone,
+  autocompleteContacts,
+  createContact,
+  deleteContact,
+  listContacts,
+  scanSignaturePhones,
+  signaturePhonesFor,
+  updateContact,
+} from '../services/contacts';
+
+const phoneType = z.enum(['mobile', 'work', 'other']);
 
 /** OWNER: Agent B — contact book. */
 export const contactsRouter = Router();
@@ -34,6 +45,40 @@ contactsRouter.get(
   }),
 );
 
+/** Phone numbers in the sender's signature of one received message (null for your own mail). */
+contactsRouter.get(
+  '/signature',
+  route((req, res) => {
+    const q = parse(z.object({ messageId: z.string().min(1).max(64) }), req.query);
+    res.json(signaturePhonesFor(uid(req), q.messageId));
+  }),
+);
+
+/** Save a phone number to a contact (the contact is created when there isn't one yet). */
+contactsRouter.post(
+  '/phones',
+  route((req, res) => {
+    const body = parse(
+      z.object({
+        email: z.string().trim().min(3).max(320),
+        name: z.string().max(200).optional(),
+        number: z.string().trim().min(3).max(40),
+        type: phoneType.optional(),
+      }),
+      req.body,
+    );
+    res.json(addContactPhone(uid(req), body));
+  }),
+);
+
+/** Look through mail already received for signature phone numbers. */
+contactsRouter.post(
+  '/phones/scan',
+  route(async (req, res) => {
+    res.json(await scanSignaturePhones(uid(req)));
+  }),
+);
+
 contactsRouter.post(
   '/',
   route((req, res) => {
@@ -49,7 +94,12 @@ contactsRouter.patch(
   '/:id',
   route((req, res) => {
     const body = parse(
-      z.object({ name: z.string().max(200).optional(), notes: z.string().max(10_000).optional(), isFavorite: z.boolean().optional() }),
+      z.object({
+        name: z.string().max(200).optional(),
+        notes: z.string().max(10_000).optional(),
+        isFavorite: z.boolean().optional(),
+        phones: z.array(z.object({ number: z.string().trim().min(3).max(40), type: phoneType })).max(20).optional(),
+      }),
       req.body,
     );
     res.json(updateContact(uid(req), String(req.params.id), body));
