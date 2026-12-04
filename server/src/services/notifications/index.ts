@@ -2,6 +2,7 @@
  * OWNER: Agent D (platform).
  * Subscribes to bus 'mail:arrived' / 'send:failed', persists notifications (encrypted), fans out over SSE and Web Push.
  */
+import { looksLikeBriefingEmail, readBriefingEmail } from '@shared/brokerage';
 import type { AppNotification, CalendarEventDraft, MailCategory, SpecialUse } from '@shared/types';
 import { db, placeholders } from '../../db';
 import { bus, type BusEvents } from '../../lib/bus';
@@ -157,10 +158,14 @@ export async function handleMailArrived({ userId, accountId, folderId, messageId
     const subject = oneLine(meta.subject || '(no subject)');
     const snippet = oneLine(meta.snippet || '');
     const body = settings.showPreview && snippet ? `${subject}\n${snippet}` : subject;
+    // A council brokerage briefing has a response deadline: say so, so it stands out from the rest of the inbox.
+    const briefing = looksLikeBriefingEmail({ from: meta.from, subject, snippet }) ? readBriefingEmail(subject, snippet) : null;
+    const title = briefing ? `Brokerage briefing${briefing.urgency ? ` · ${briefing.urgency.toUpperCase()}` : ''}` : sender;
+    const text = briefing ? `${subject}${briefing.deadline ? `\nReply by ${briefing.deadline} — open it to draft the offer.` : '\nOpen it to draft the offer.'}` : body;
     const input: NotificationInput = {
       type: 'new_mail',
-      title: sender,
-      body: body.length > 500 ? body.slice(0, 499) + '…' : body,
+      title,
+      body: text.length > 500 ? text.slice(0, 499) + '…' : text,
       messageId: row.id,
       threadId: row.thread_id,
       accountId: row.account_id,

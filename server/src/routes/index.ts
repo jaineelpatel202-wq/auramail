@@ -1,3 +1,4 @@
+import { brokerageRouter } from './brokerage';
 import { Router } from 'express';
 import { requireAuth } from '../auth/sessions';
 import { sseHandler } from '../realtime/hub';
@@ -59,5 +60,6 @@ api.use('/push', requireAuth, pushRouter);
 api.use('/integrations', requireAuth, oauthCallbackRouter);
 api.use('/integrations', requireAuth, integrationsRouter);
 api.use('/calendar', requireAuth, calendarRouter);
+api.use('/brokerage', requireAuth, brokerageRouter);
 api.use('/cloud', requireAuth, cloudRouter);
 api.use('/data', requireAuth, dataRouter);

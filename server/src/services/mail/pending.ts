@@ -24,20 +24,48 @@ interface FlagHold {
 const flagHolds = new Map<string, FlagHold[]>();
 const uidHolds = new Map<string, number>();
 
-/** Record that these messages are being set to `value` on the server. Returns the release. */
-export function holdFlags(messageIds: string[], column: FlagColumn, value: 0 | 1): () => void {
+/**
+ * How long a flag intent outlives its landing on the server.
+ *
+ * A sync pass reads the server's flags first and writes them to the store afterwards — on a big inbox the reading
+ * takes seconds. If the person's write lands in between, the pass is holding the server's *old* answer, and with
+ * the hold already gone it wrote that answer over the store: the email went back to unread, and stayed that way
+ * until something else touched it. Keeping the intent for a while after it has landed covers every pass that
+ * could have started before it did; by the end of the window the server says the same thing anyway.
+ */
+export const SETTLE_MS = 3 * 60_000;
+
+/**
+ * Record that these messages are being set to `value` on the server. Returns the release: pass `landed` when the
+ * server has taken the change, and the intent lingers for SETTLE_MS so a sync that read the old flags cannot undo
+ * it; without it (refused, superseded) the intent goes at once.
+ */
+export function holdFlags(messageIds: string[], column: FlagColumn, value: 0 | 1): (landed?: boolean) => void {
   const entries = messageIds.map((id) => {
     const hold: FlagHold = { column, value };
     flagHolds.set(id, [...(flagHolds.get(id) ?? []), hold]);
     return [id, hold] as const;
   });
-  return () => {
+  let released = false;
+  const drop = () => {
     for (const [id, hold] of entries) {
       const rest = (flagHolds.get(id) ?? []).filter((h) => h !== hold);
       if (rest.length) flagHolds.set(id, rest);
       else flagHolds.delete(id);
     }
   };
+  return (landed = false) => {
+    if (released) return;
+    released = true;
+    if (!landed) return drop();
+    const t = setTimeout(drop, SETTLE_MS);
+    t.unref?.();
+  };
+}
+
+/** Forget every lingering intent (tests). */
+export function clearFlagHoldsForTests() {
+  flagHolds.clear();
 }
 
 /** The flags a message is on its way to, latest intent last; null when nothing is pending. */
@@ -89,7 +117,14 @@ export function afterwards(accountId: string, label: string, fn: () => Promise<v
   return run;
 }
 
+const settleHooks = new Set<() => Promise<void>>();
+/** Work that is gathered before it is queued (flag writes): serverWorkSettled sends it on its way first. */
+export function beforeSettled(fn: () => Promise<void>) {
+  settleHooks.add(fn);
+}
+
 /** Wait for every piece of background work queued so far (tests). */
 export async function serverWorkSettled(): Promise<void> {
+  for (const fn of settleHooks) await fn();
   await Promise.all([...chains.values()]);
 }

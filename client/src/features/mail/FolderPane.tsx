@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { AnimatePresence, motion } from 'motion/react';
 import { AlertTriangle, ArrowDown, ArrowUp, ChevronRight, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pencil, Plus, RefreshCw, Settings2, Star, StarOff, Trash2, X } from 'lucide-react';
@@ -11,8 +11,8 @@ import { cn, initials, timeAgo } from '@/lib/utils';
 import { accountUnread, buildFolderTree, groupFoldersByAccount, type FolderNode } from './folderTree';
 import { MailboxIcon } from './icons';
 import { LabelDialog, LabelIcon, useLabelMutations, useLabels } from './labels';
-import { useAccountStatuses } from './mailApi';
-import { folderDisplayName, folderRoute, MAILBOX_LABEL, mailPath, type MailRoute, type MailScope } from './mailRoutes';
+import { useAccountStatuses, usePrefetchMailList } from './mailApi';
+import { folderDisplayName, folderRoute, MAILBOX_LABEL, mailPath, parseMailPath, type MailRoute, type MailScope } from './mailRoutes';
 import { springs } from './motion';
 import { RenameMailboxDialog } from './RenameMailboxDialog';
 
@@ -152,6 +152,44 @@ export function FolderPane({ scope, accounts, folders, foldersLoading, collapsed
     return list;
   }, [favorites, foldersById, labelsById, sortedAccounts, folders]);
 
+  /* ── load a mailbox before it is opened: on hover, on press, and the favourites once things are quiet ── */
+  const prefetch = usePrefetchMailList();
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const routeUnder = (e: ReactPointerEvent) => {
+    const a = (e.target as HTMLElement).closest?.('a[href]');
+    if (!a || a.getAttribute('aria-current') === 'page') return null;
+    return parseMailPath(new URL((a as HTMLAnchorElement).href).pathname);
+  };
+  const onPointerOver = (e: ReactPointerEvent) => {
+    const route = routeUnder(e);
+    clearTimeout(hoverTimer.current);
+    if (route) hoverTimer.current = setTimeout(() => prefetch(route), 90);
+  };
+  const onPointerDown = (e: ReactPointerEvent) => {
+    const route = routeUnder(e);
+    clearTimeout(hoverTimer.current);
+    if (route) prefetch(route);
+  };
+  useEffect(() => () => clearTimeout(hoverTimer.current), []);
+  const warmed = useRef(new Set<string>());
+  const favoriteRoutes = resolved.map((r) => r.route);
+  const favoriteSig = resolved.map((r) => r.to).join('|');
+  useEffect(() => {
+    // One at a time, with a pause between, after the open mailbox has had its turn — the server is single-threaded.
+    const todo = favoriteRoutes.filter((r) => !warmed.current.has(mailPath(r)));
+    if (!todo.length) return;
+    let i = 0;
+    let timer = setTimeout(function next() {
+      const route = todo[i++];
+      if (!route) return;
+      warmed.current.add(mailPath(route));
+      prefetch(route);
+      timer = setTimeout(next, 700);
+    }, 2500);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [favoriteSig, prefetch]);
+
   const saveFavorites = (next: FavoriteItem[]) => updateSettings.mutate({ sidebar: { favorites: next } });
   const isFavorite = (item: FavoriteItem) => favorites.some((f) => favKey(f) === favKey(item));
   const toggleFavorite = (item: FavoriteItem) =>
@@ -191,6 +229,8 @@ export function FolderPane({ scope, accounts, folders, foldersLoading, collapsed
       initial={false}
       transition={springs.panel}
       aria-label="Mailboxes"
+      onPointerOver={onPointerOver}
+      onPointerDown={onPointerDown}
     >
       {/* header */}
       <div className={cn('flex h-14 shrink-0 items-center', collapsed ? 'justify-center' : 'justify-between pr-2 pl-5')}>

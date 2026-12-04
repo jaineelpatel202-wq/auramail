@@ -21,9 +21,9 @@ import type {
 } from '@shared/types';
 import { errorMessage, get, post } from '@/lib/api';
 import { qk } from '@/lib/queryKeys';
-import { useFolders } from '@/lib/hooks';
+import { useFolders, useSettings } from '@/lib/hooks';
 import { useConfirm } from '@/components/ui';
-import { findSpecialFolder } from './mailRoutes';
+import { findSpecialFolder, routeToListQuery, type MailRoute } from './mailRoutes';
 import { forgetRemovals, isThreadSummary, matchesRequest, trackRemovals, withoutRemoved } from './optimisticRemoval';
 
 export { isThreadSummary };
@@ -108,6 +108,34 @@ export function useMessageList(query: MessageListQuery, enabled = true) {
      */
     placeholderData: keepPreviousData,
   });
+}
+
+/**
+ * Start loading a mailbox before it is opened.
+ *
+ * A folder the person has not opened yet cost a full round trip after the click — 100 ms to well over a second on
+ * the hosted site, depending on what the sync was doing. The pointer gives notice: it rests on a folder before it
+ * clicks, and the button goes down 80–150 ms before the click lands. Asking then means the answer is usually in
+ * the cache by the time the list wants it. The same key as the list's own query, so the list just finds it.
+ */
+export function usePrefetchMailList() {
+  const qc = useQueryClient();
+  const { data: settings } = useSettings();
+  const threaded = settings?.reading.conversationView ?? true;
+  return useCallback(
+    (route: MailRoute) => {
+      const query = routeToListQuery(route, { threaded });
+      const key = qk.messages(query);
+      if (qc.getQueryState(key)?.fetchStatus === 'fetching') return;
+      void qc.prefetchInfiniteQuery({
+        queryKey: key,
+        queryFn: ({ pageParam, signal }) => get<MessageListResponse>('/messages', { ...query, cursor: (pageParam as string | null) ?? undefined }, signal),
+        initialPageParam: null as string | null,
+        staleTime: 20_000,
+      });
+    },
+    [qc, threaded],
+  );
 }
 
 /**

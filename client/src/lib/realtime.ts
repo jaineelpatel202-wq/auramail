@@ -15,17 +15,50 @@ function setConnected(c: boolean) {
   connectionListeners.forEach((l) => l(c));
 }
 
+/**
+ * Mail events arrive in bursts while a mailbox syncs — several a second. Each one used to refetch the open list,
+ * the folder tree and the labels at once, and to cancel the copies of those requests still in flight from the
+ * event before. Cancelling in the browser does not stop the server, so a sync could keep three or four folder
+ * trees being built at the same time (measured on the hosted site: 1.1–1.9 s each), and the list for the folder
+ * the person had just clicked waited behind them. Now the first event of a burst is acted on at once, the rest
+ * are gathered into one refresh at the end of the window, and a refresh already on its way is left to finish.
+ */
+const MAIL_BURST_MS = 1500;
+let mailBurstTimer: ReturnType<typeof setTimeout> | undefined;
+let mailBurstPending: { contacts: boolean } | null = null;
+
+function refreshMail(contacts: boolean) {
+  const opts = { cancelRefetch: false } as const;
+  void queryClient.invalidateQueries({ queryKey: qk.messagesAll }, opts);
+  void queryClient.invalidateQueries({ queryKey: qk.folders }, opts);
+  void queryClient.invalidateQueries({ queryKey: qk.threadAll }, opts);
+  void queryClient.invalidateQueries({ queryKey: qk.dashboardAll }, opts);
+  void queryClient.invalidateQueries({ queryKey: qk.labels }, opts);
+  if (contacts) void queryClient.invalidateQueries({ queryKey: qk.contactsAll }, opts);
+}
+
+function onMailEvent(contacts: boolean) {
+  if (!mailBurstTimer) {
+    refreshMail(contacts);
+    mailBurstTimer = setTimeout(function flush() {
+      if (mailBurstPending) {
+        const { contacts: c } = mailBurstPending;
+        mailBurstPending = null;
+        refreshMail(c);
+        mailBurstTimer = setTimeout(flush, MAIL_BURST_MS);
+      } else mailBurstTimer = undefined;
+    }, MAIL_BURST_MS);
+    return;
+  }
+  mailBurstPending = { contacts: contacts || !!mailBurstPending?.contacts };
+}
+
 /** Global cache invalidation for every realtime event. Feature code adds behaviour via useRealtimeEvent. */
 function handle(event: RealtimeEvent) {
   switch (event.type) {
     case 'mail:new':
     case 'mail:updated':
-      queryClient.invalidateQueries({ queryKey: qk.messagesAll });
-      queryClient.invalidateQueries({ queryKey: qk.folders });
-      queryClient.invalidateQueries({ queryKey: qk.threadAll });
-      queryClient.invalidateQueries({ queryKey: qk.dashboardAll });
-      queryClient.invalidateQueries({ queryKey: qk.labels });
-      if (event.type === 'mail:new') queryClient.invalidateQueries({ queryKey: qk.contactsAll });
+      onMailEvent(event.type === 'mail:new');
       break;
     case 'labels:updated':
       queryClient.invalidateQueries({ queryKey: qk.labels });

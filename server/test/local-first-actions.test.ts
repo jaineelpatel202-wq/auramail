@@ -4,7 +4,7 @@ import type { ImapFlow } from 'imapflow';
 import { db } from '../src/db';
 import { getAccountWithSecret } from '../src/services/accounts';
 import { setImapClientForTests } from '../src/services/mail/engine';
-import { applyMessageAction } from '../src/services/mail/operations';
+import { applyMessageAction, resumePendingFlagWrites } from '../src/services/mail/operations';
 import { serverWorkSettled } from '../src/services/mail/pending';
 import { flushEpoch, ownAddresses } from '../src/services/mail/rows';
 import { syncFolderMessages, type SyncContext } from '../src/services/mail/sync';
@@ -204,6 +204,92 @@ test('moving to Trash is done at once; the sync does not bring the email back; t
     assert.equal(after.folder_id, trashId);
     assert.equal(after.uid, 3, 'and now carries the UID the server gave it in Trash');
     assert.ok(!server.state.messages.has(7), 'gone from the server inbox');
+  } finally {
+    setImapClientForTests(null);
+  }
+});
+
+/* ───────── read stays read: the cases that put it back to unread on the hosted site ───────── */
+
+test('a sync that read the server before the write landed does not put the email back to unread', async () => {
+  const ctx = await makeUser('local-first-race@example.com');
+  const server = fakeServer([{ uid: 7, source: mime('Race', '<race1@x>') }]);
+  setImapClientForTests(() => server.client);
+  try {
+    await syncInbox(ctx, server.client);
+    const row = rowByUid(ctx.userId, 7);
+    await applyMessageAction(ctx.userId, { action: 'read', messageIds: [row.id] });
+    await serverWorkSettled();
+    assert.ok(server.state.messages.get(7)!.flags.has('\\Seen'), 'the server took it');
+    // A pass that fetched the flags a moment before the write landed is still holding the old answer.
+    server.state.messages.get(7)!.flags.delete('\\Seen');
+    await syncInbox(ctx, server.client);
+    assert.equal(seenOf(row.id), 1, 'the old answer does not win');
+  } finally {
+    setImapClientForTests(null);
+  }
+});
+
+test('a connection problem is tried again, not taken for a refusal', async () => {
+  const ctx = await makeUser('local-first-retry@example.com');
+  const server = fakeServer([{ uid: 7, source: mime('Retry', '<retry1@x>') }]);
+  setImapClientForTests(() => server.client);
+  const realAdd = server.client.messageFlagsAdd.bind(server.client);
+  let failures = 1;
+  (server.client as unknown as { messageFlagsAdd: typeof realAdd }).messageFlagsAdd = (async (...args: Parameters<typeof realAdd>) => {
+    if (failures-- > 0) throw Object.assign(new Error('Connection not available'), { code: 'NoConnection' });
+    return realAdd(...args);
+  }) as typeof realAdd;
+  try {
+    await syncInbox(ctx, server.client);
+    const row = rowByUid(ctx.userId, 7);
+    await applyMessageAction(ctx.userId, { action: 'read', messageIds: [row.id] });
+    await serverWorkSettled();
+    assert.equal(seenOf(row.id), 1, 'still read after the failed attempt');
+    assert.ok(db.prepare('SELECT 1 FROM pending_flags WHERE message_id = ?').get(row.id), 'and still waiting to be told');
+    await syncInbox(ctx, server.client);
+    assert.equal(seenOf(row.id), 1, 'a sync meanwhile keeps it read');
+    await serverWorkSettled(); // the retry
+    assert.ok(server.state.messages.get(7)!.flags.has('\\Seen'), 'the server has it on the second try');
+    assert.equal(db.prepare('SELECT 1 FROM pending_flags WHERE message_id = ?').get(row.id), undefined);
+  } finally {
+    setImapClientForTests(null);
+  }
+});
+
+test('marking several emails read one after another is one trip to the server', async () => {
+  const ctx = await makeUser('local-first-batch@example.com');
+  const server = fakeServer([
+    { uid: 7, source: mime('One', '<b1@x>') },
+    { uid: 8, source: mime('Two', '<b2@x>') },
+    { uid: 9, source: mime('Three', '<b3@x>') },
+  ]);
+  setImapClientForTests(() => server.client);
+  try {
+    await syncInbox(ctx, server.client);
+    for (const uid of [7, 8, 9]) await applyMessageAction(ctx.userId, { action: 'read', messageIds: [rowByUid(ctx.userId, uid).id] });
+    await serverWorkSettled();
+    assert.deepEqual(server.state.flagWrites, ['+\\Seen 7:9']);
+  } finally {
+    setImapClientForTests(null);
+  }
+});
+
+test('a change the server had not confirmed when the app stopped is sent after it starts again', async () => {
+  const ctx = await makeUser('local-first-resume@example.com');
+  const server = fakeServer([{ uid: 7, source: mime('Resume', '<res1@x>') }]);
+  setImapClientForTests(() => server.client);
+  try {
+    await syncInbox(ctx, server.client);
+    const row = rowByUid(ctx.userId, 7);
+    // What a restart leaves behind: read in the store, recorded as pending, nothing in memory.
+    db.prepare('UPDATE messages SET seen = 1 WHERE id = ?').run(row.id);
+    db.prepare('INSERT INTO pending_flags (message_id, user_id, col, value, before, created_at) VALUES (?, ?, ?, 1, 0, ?)').run(row.id, ctx.userId, 'seen', Date.now());
+    assert.equal(resumePendingFlagWrites(), 1);
+    await syncInbox(ctx, server.client);
+    assert.equal(seenOf(row.id), 1, 'the first sync after the restart keeps it read');
+    await serverWorkSettled();
+    assert.ok(server.state.messages.get(7)!.flags.has('\\Seen'), 'and the server is told');
   } finally {
     setImapClientForTests(null);
   }
