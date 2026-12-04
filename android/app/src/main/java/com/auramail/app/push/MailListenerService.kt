@@ -53,7 +53,7 @@ class MailListenerService : Service() {
             PendingIntent.FLAG_IMMUTABLE,
         )
         val ongoing = NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle("AuraMail is watching for new mail")
             .setContentText("You can hide this notification in the app’s notification settings.")
             .setPriority(NotificationCompat.PRIORITY_MIN)
