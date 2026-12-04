@@ -55,6 +55,9 @@ export function securityHeaders() {
       'Referrer-Policy': 'same-origin',
       'X-Frame-Options': 'SAMEORIGIN',
       'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+      // Pages AuraMail opens (links in email) can't reach back into this window, and other sites can't embed our files.
+      'Cross-Origin-Opener-Policy': 'same-origin',
+      'Cross-Origin-Resource-Policy': 'same-origin',
     });
     // Development skips CSP: the Vite dev server injects inline scripts for hot reload.
     if (csp) res.set('Content-Security-Policy', csp);

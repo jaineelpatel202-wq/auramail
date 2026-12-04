@@ -106,6 +106,19 @@ test('login attempts are limited per IP+account and per account, counted before 
   resetThrottleForTests();
 });
 
+test('one address spraying a password across many accounts is stopped', () => {
+  resetThrottleForTests();
+  const t = Date.now();
+  let n = 0;
+  assert.throws(() => {
+    for (;;) beginLoginAttempt('3.3.3.3', `user${n++}@example.com`, t);
+  }, /Too many attempts/);
+  assert.equal(n, LOGIN_LIMITS.perIp + 1);
+  // Another address is unaffected.
+  assert.doesNotThrow(() => beginLoginAttempt('4.4.4.4', 'user1@example.com', t));
+  resetThrottleForTests();
+});
+
 test('revoking access closes live event streams and removes push subscriptions', async () => {
   const { userId } = await makeUser();
   db.prepare('INSERT INTO sessions (id, user_id, created_at, expires_at, last_seen_at) VALUES (?, ?, ?, ?, ?)').run(newId(), userId, Date.now(), Date.now() + 1e9, Date.now());

@@ -5,7 +5,7 @@ import { HttpError } from '../lib/http';
  * so a burst of parallel requests can't slip past the limit while earlier ones are still hashing.
  */
 const WINDOW_MS = 15 * 60_000;
-export const LOGIN_LIMITS = { perIpAndAccount: 8, perAccount: 30 } as const;
+export const LOGIN_LIMITS = { perIpAndAccount: 8, perAccount: 30, perIp: 60 } as const;
 
 interface Bucket {
   count: number;
@@ -42,7 +42,9 @@ export function clearAttempts(key: string) {
 }
 
 /**
- * Login: at most 8 attempts per IP + account and 30 per account across all IPs, per 15 minutes.
+ * Login: at most 8 attempts per IP + account, 30 per account across all IPs, and 60 per IP across all accounts, per
+ * 15 minutes. The per-IP cap stops one address trying a common password against many accounts (password spraying),
+ * which the per-account limits alone never notice.
  * Returns a callback for a successful login, which clears this IP's counter (the per-account one just expires).
  */
 export function beginLoginAttempt(ip: string, email: string, now = Date.now()): () => void {
@@ -51,6 +53,7 @@ export function beginLoginAttempt(ip: string, email: string, now = Date.now()): 
   countAttempt([
     [pair, LOGIN_LIMITS.perIpAndAccount],
     [`login-account:${account}`, LOGIN_LIMITS.perAccount],
+    [`login-ip:${ip}`, LOGIN_LIMITS.perIp],
   ], now);
   return () => clearAttempts(pair);
 }
