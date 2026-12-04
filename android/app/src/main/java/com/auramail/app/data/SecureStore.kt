@@ -102,6 +102,10 @@ class DevicePrefs(context: Context) {
         get() = prefs.getBoolean("backgroundListening", true)
         set(v) = prefs.edit().putBoolean("backgroundListening", v).apply()
 
+    var askedBiometric: Boolean
+        get() = prefs.getBoolean("askedBiometric", false)
+        set(v) = prefs.edit().putBoolean("askedBiometric", v).apply()
+
     var askedBatteryExemption: Boolean
         get() = prefs.getBoolean("askedBatteryExemption", false)
         set(v) = prefs.edit().putBoolean("askedBatteryExemption", v).apply()
