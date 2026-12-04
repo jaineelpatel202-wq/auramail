@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import com.auramail.app.BuildConfig
 import com.auramail.app.data.Api
+import com.auramail.app.data.fcmClient
 import com.auramail.app.data.fcmRegister
 import com.auramail.app.data.fcmUnregister
 import com.google.firebase.FirebaseApp
