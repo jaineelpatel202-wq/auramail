@@ -153,6 +153,8 @@ data class UserSettings(
     val autoReply: AutoReplySettings = AutoReplySettings(),
     /** Reusable email bodies ("My templates") */
     val templates: List<MailTemplate> = emptyList(),
+    /** One-tap multi-step actions (Outlook's Quick steps) */
+    val quickSteps: List<QuickStep> = emptyList(),
     /** Named lists of recipients, expanded when picked in To/Cc/Bcc */
     val contactGroups: List<ContactGroup> = emptyList(),
     /** Addresses (a@b.com) or whole domains (@b.com) whose mail goes straight to Junk */
@@ -178,6 +180,13 @@ data class AutoReplySettings(
 
 @Serializable
 data class MailTemplate(val id: String, val name: String = "", val subject: String = "", val html: String = "")
+
+/**
+ * A quick step: actions run in order. Each action is `{ "type": … }` plus, for some types, one field:
+ * move → folderId, categorize → category, label → labelId, snooze → hours, forward → to.
+ */
+@Serializable
+data class QuickStep(val id: String, val name: String = "", val actions: List<kotlinx.serialization.json.JsonObject> = emptyList())
 
 @Serializable
 data class ContactGroup(val id: String, val name: String = "", val members: List<Address> = emptyList())

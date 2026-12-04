@@ -37,6 +37,9 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 
+/** A string field of a JSON object (numbers too), or null. */
+fun JsonObject.str(key: String): String? = (this[key] as? kotlinx.serialization.json.JsonPrimitive)?.content
+
 /** Deep-merges a settings patch into the current settings JSON (objects merge, everything else replaces). */
 fun deepMerge(base: JsonObject, patch: JsonObject): JsonObject {
     val out = base.toMutableMap()
@@ -85,6 +88,8 @@ data class ComposeDraft(
     val carried: List<com.auramail.app.data.AttachmentRef> = emptyList(),
     val encrypt: Boolean? = null,
     val sign: Boolean? = null,
+    /** Body to start with that is not a finished email: signature and quote are still added (brokerage offers). */
+    val initialHtml: String? = null,
     /** Open the AI panel straight away ("Draft reply with AI"). */
     val openAi: Boolean = false,
 )
@@ -103,7 +108,7 @@ enum class AppArea(val title: String, val blurb: String) {
 }
 
 /** Settings sections (one file each under ui/settings). */
-enum class SettingsId { Profile, Accounts, Signatures, Filters, Labels, Favorites, Reading, Sending, Sync, AutoReplies, Templates, Blocked, Appearance, Notifications, Ai, Spam, Integrations, Privacy, Security, Users, Data }
+enum class SettingsId { Profile, Accounts, Signatures, Filters, Labels, Favorites, Reading, Sending, Sync, AutoReplies, Templates, QuickSteps, ContactGroups, Blocked, Appearance, Notifications, Ai, Spam, Integrations, Privacy, Security, Users, Data }
 
 sealed interface Route {
     data object Mail : Route
@@ -603,6 +608,54 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 threads = before
                 toast(e.message ?: "That didn't work")
             }
+        }
+    }
+
+    /**
+     * Runs a quick step's actions in order on conversations, as Outlook does (web: organize/quickSteps.ts).
+     * Reply / reply all / forward open the composer for the first conversation, after the other actions.
+     */
+    fun runQuickStep(step: com.auramail.app.data.QuickStep, threadIds: List<String>, onLeave: (() -> Unit)? = null) {
+        if (threadIds.isEmpty()) return
+        viewModelScope.launch {
+            var compose: ComposeDraft? = null
+            var left = false
+            try {
+                for (a in step.actions) {
+                    val type = a.str("type") ?: continue
+                    when (type) {
+                        "read", "unread", "flag", "unflag" -> api.act(ActionRequest(action = type, threadIds = threadIds))
+                        "archive", "trash", "spam" -> { api.act(ActionRequest(action = type, threadIds = threadIds)); left = true }
+                        "move" -> {
+                            val folder = folder(a.str("folderId")) ?: continue
+                            val same = threads.filter { it.threadId in threadIds && (it.accountIds.ifEmpty { listOf(it.latest.accountId) }).contains(folder.accountId) }
+                                .map { it.threadId }.ifEmpty { threadIds }
+                            api.act(ActionRequest(action = "move", threadIds = same, folderId = folder.id)); left = true
+                        }
+                        "categorize" -> api.act(ActionRequest(action = "categorize", threadIds = threadIds, category = a.str("category")))
+                        "label" -> api.act(ActionRequest(action = "label", threadIds = threadIds, labelId = a.str("labelId")))
+                        "pin" -> api.patchThreadState(threadIds, pinned = true)
+                        "snooze" -> {
+                            val hours = a.str("hours")?.toDoubleOrNull() ?: continue
+                            api.patchThreadState(threadIds, snoozedUntil = System.currentTimeMillis() + (hours * 3_600_000).toLong()); left = true
+                        }
+                        "reply", "replyAll", "forward" -> {
+                            val thread = api.thread(threadIds.first())
+                            val msg = thread.messages.lastOrNull { !it.isOutgoing && !it.isDraft } ?: thread.messages.lastOrNull() ?: continue
+                            val d = com.auramail.app.ui.mail.replyDraft(this@MainViewModel, msg, type)
+                            compose = if (type == "forward") d.copy(to = listOfNotNull(a.str("to")?.let { Address("", it) })) else d
+                        }
+                    }
+                }
+                toast("${step.name} done")
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                toast("${step.name} didn’t finish: ${e.message ?: "error"}")
+            } finally {
+                refresh(silent = true)
+            }
+            if (left) onLeave?.invoke()
+            compose?.let { navigate(Route.Compose(it)) }
         }
     }
 

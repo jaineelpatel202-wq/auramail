@@ -44,6 +44,7 @@ import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.PriorityHigh
 import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material3.DropdownMenu
@@ -150,6 +151,7 @@ fun ThreadScreen(vm: MainViewModel, route: Route.Thread) {
                             vm.setThreadState(listOf(route.threadId), pinned = !pinned, message = if (pinned) "Unpinned" else "Pinned to the top")
                         })
                         DropdownMenuItem(text = { Text("Snooze…") }, leadingIcon = { Icon(Icons.Outlined.Schedule, null) }, onClick = { menu = false; organize = "snooze" })
+                        if (vm.settings.quickSteps.isNotEmpty()) DropdownMenuItem(text = { Text("Quick steps…") }, leadingIcon = { Icon(Icons.Outlined.Bolt, null) }, onClick = { menu = false; picker = "quick" })
                         DropdownMenuItem(text = { Text("Organize…") }, leadingIcon = { Icon(Icons.Outlined.Tune, null) }, onClick = { menu = false; organize = "" })
                         DropdownMenuItem(text = { Text("Move to…") }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.DriveFileMove, null) }, onClick = { menu = false; picker = "move" })
                         DropdownMenuItem(text = { Text("Labels…") }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Label, null) }, onClick = { menu = false; picker = "label" })
@@ -197,6 +199,14 @@ fun ThreadScreen(vm: MainViewModel, route: Route.Thread) {
         PickerSheet("Move to", options.map { Triple(it.id, "  ".repeat(it.depth) + it.name, false) }, onDismiss = { picker = null }) { id ->
             picker = null
             act("move", folderId = id)
+        }
+    }
+    if (picker == "quick") {
+        PickerSheet("Quick steps", vm.settings.quickSteps.map { Triple(it.id, it.name, false) }, onDismiss = { picker = null }) { id ->
+            picker = null
+            vm.settings.quickSteps.firstOrNull { it.id == id }?.let { step ->
+                vm.runQuickStep(step, listOf(route.threadId), onLeave = { if (vm.current == route) vm.back() })
+            }
         }
     }
     if (picker == "category" && d != null) {
@@ -281,6 +291,8 @@ private fun ThreadBody(vm: MainViewModel, d: ThreadDetail) {
         // the web, so the message itself is the first thing you read.
         val latestIncoming = d.messages.lastOrNull { !it.isOutgoing && !it.isDraft }
         if (latestIncoming != null) {
+            BriefingCard(vm, latestIncoming)
+            Spacer(Modifier.height(10.dp))
             AiAssistCard(vm, latestIncoming, d.threadId, d.messages.size)
             Spacer(Modifier.height(10.dp))
             if (vm.settings.notifications.calendarSuggestions && !latestIncoming.isSpam) {

@@ -19,6 +19,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -131,6 +132,24 @@ fun RecipientField(vm: MainViewModel, label: String, state: RecipientState, trai
             trailing?.invoke()
         }
         state.invalid?.let { Text("“$it” isn’t a valid address", Modifier.padding(start = 64.dp, bottom = 6.dp), style = MaterialTheme.typography.bodySmall, color = c.danger) }
+        // Contact groups first (typing "care" offers the "Care team" group), then people.
+        val needle = state.input.substringAfterLast(',').trim().lowercase()
+        if (focused && needle.isNotEmpty()) {
+            vm.settings.contactGroups.filter { it.name.lowercase().contains(needle) && it.members.isNotEmpty() }.take(3).forEach { g ->
+                Row(
+                    Modifier.fillMaxWidth().pressable(label = g.name, scaleDown = false) { g.members.forEach { state.add(it) }; suggestions = emptyList() }
+                        .padding(start = 64.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Outlined.Groups, null, Modifier.size(30.dp).padding(4.dp), tint = c.accentText)
+                    Spacer(Modifier.width(10.dp))
+                    Column {
+                        Text(g.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = c.text)
+                        Text("Group · ${g.members.size} ${if (g.members.size == 1) "person" else "people"}", style = MaterialTheme.typography.bodySmall, color = c.text2)
+                    }
+                }
+            }
+        }
         suggestions.forEach { s ->
             Row(
                 Modifier.fillMaxWidth().pressable(label = s.email, scaleDown = false) { state.add(Address(s.name, s.email)); suggestions = emptyList() }

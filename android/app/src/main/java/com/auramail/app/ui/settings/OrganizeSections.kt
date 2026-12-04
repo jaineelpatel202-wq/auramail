@@ -8,6 +8,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Groups
+import com.auramail.app.ui.design.glass
+import com.auramail.app.ui.str
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Contacts
 import androidx.compose.material.icons.outlined.Description
@@ -240,3 +244,168 @@ private fun Column12(content: @Composable androidx.compose.foundation.layout.Col
 
 /** Sets one top-level settings key. */
 private fun MainViewModel.patchRoot(key: String, value: String) = updateSetting(buildJsonObject { put(key, value) })
+
+/* ───────────── Quick steps ───────────── */
+
+val QUICK_ACTION_LABEL = linkedMapOf(
+    "read" to "Mark as read", "unread" to "Mark as unread", "flag" to "Flag", "unflag" to "Remove flag",
+    "archive" to "Archive", "trash" to "Delete", "pin" to "Pin to top", "spam" to "Move to Junk",
+    "move" to "Move to folder", "categorize" to "Categorise", "label" to "Add label", "snooze" to "Snooze",
+    "reply" to "Reply", "replyAll" to "Reply all", "forward" to "Forward to",
+)
+
+private val SNOOZE_HOURS = listOf(1 to "1 hour", 3 to "3 hours", 24 to "1 day", 72 to "3 days", 168 to "1 week")
+
+/** "Move to folder: Clients", "Snooze: 1 day"… */
+fun quickActionText(vm: MainViewModel, a: kotlinx.serialization.json.JsonObject): String {
+    val type = a.str("type") ?: return "?"
+    val base = QUICK_ACTION_LABEL[type] ?: type
+    val detail = when (type) {
+        "move" -> vm.folder(a.str("folderId"))?.name ?: "(missing folder)"
+        "label" -> vm.label(a.str("labelId"))?.name ?: "(missing label)"
+        "categorize" -> a.str("category")?.let { com.auramail.app.ui.dashboard.CATEGORY_LABELS[it]?.first } ?: a.str("category")
+        "snooze" -> a.str("hours")?.toDoubleOrNull()?.toInt()?.let { h -> SNOOZE_HOURS.firstOrNull { it.first == h }?.second ?: "$h hours" }
+        "forward" -> a.str("to")
+        else -> null
+    }
+    return if (detail != null) "$base: $detail" else base
+}
+
+private fun com.auramail.app.data.QuickStep.toJson() = buildJsonObject {
+    put("id", id); put("name", name)
+    putJsonArray("actions") { actions.forEach { add(it) } }
+}
+
+@Composable
+fun QuickStepsSection(vm: MainViewModel) {
+    val c = Aura.colors
+    val list = vm.settings.quickSteps
+    var editing by remember { mutableStateOf<com.auramail.app.data.QuickStep?>(null) }
+    var deleting by remember { mutableStateOf<com.auramail.app.data.QuickStep?>(null) }
+
+    fun saveAll(next: List<com.auramail.app.data.QuickStep>) = vm.updateSetting(buildJsonObject {
+        putJsonArray("quickSteps") { next.forEach { add(it.toJson()) } }
+    })
+
+    SettingsPage(vm, SettingsId.QuickSteps, actions = {
+        com.auramail.app.ui.design.GlassIconButton(Icons.Outlined.Add, "New quick step", { editing = com.auramail.app.data.QuickStep(id = "") })
+    }) {
+        if (list.isEmpty()) {
+            EmptyState(Icons.Outlined.Bolt, "No quick steps yet", message = "Bundle actions you repeat, like “Mark as read and move to Done”, then run them from an email’s ⋯ menu.", actionLabel = "New quick step", onAction = { editing = com.auramail.app.data.QuickStep(id = "") })
+        } else GlassGroup {
+            list.forEachIndexed { i, q ->
+                if (i > 0) Hairline()
+                SettingRow(q.name, subtitle = q.actions.joinToString(" → ") { quickActionText(vm, it) }, onClick = { editing = q }) {
+                    PlainIconButton(Icons.Outlined.Close, "Delete ${q.name}", { deleting = q }, tint = c.text2)
+                }
+            }
+        }
+    }
+
+    editing?.let { q ->
+        var name by remember(q) { mutableStateOf(q.name) }
+        var actions by remember(q) { mutableStateOf(q.actions) }
+        var adding by remember(q) { mutableStateOf<String?>(null) } // null | "type" | "move" | "label" | "categorize" | "snooze" | "forward"
+        fun addAction(type: String, key: String? = null, value: Any? = null) {
+            actions = actions + buildJsonObject {
+                put("type", type)
+                when (value) {
+                    is String -> put(key!!, value)
+                    is Int -> put(key!!, value)
+                }
+            }
+            adding = null
+        }
+        if (adding == null) GlassSheet({ editing = null }, if (q.id.isEmpty()) "New quick step" else "Edit quick step") {
+            AuraTextField(name, { name = it }, label = "Name", placeholder = "e.g. Done for today")
+            GlassGroup("Actions, in order") {
+                if (actions.isEmpty()) Text("Add at least one action.", Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium, color = c.text2)
+                actions.forEachIndexed { i, a ->
+                    if (i > 0) Hairline()
+                    SettingRow("${i + 1}. ${quickActionText(vm, a)}") {
+                        PlainIconButton(Icons.Outlined.Close, "Remove", { actions = actions.filterIndexed { j, _ -> j != i } }, tint = c.text2)
+                    }
+                }
+            }
+            AuraButton("Add action", { adding = "type" }, Modifier.fillMaxWidth(), kind = ButtonKind.Secondary, icon = Icons.Outlined.Add, small = true)
+            AuraButton("Save", {
+                val next = com.auramail.app.data.QuickStep(id = q.id.ifEmpty { newId() }, name = name.trim(), actions = actions)
+                saveAll(if (q.id.isEmpty()) list + next else list.map { if (it.id == q.id) next else it })
+                editing = null
+            }, Modifier.fillMaxWidth(), enabled = name.isNotBlank() && actions.isNotEmpty())
+        }
+        when (adding) {
+            "type" -> com.auramail.app.ui.mail.PickerSheet("Add action", QUICK_ACTION_LABEL.map { (k, v) -> Triple(k, v, false) }, onDismiss = { adding = null }) { t ->
+                if (t in setOf("move", "label", "categorize", "snooze", "forward")) adding = t else addAction(t)
+            }
+            "move" -> com.auramail.app.ui.mail.PickerSheet("Move to folder", com.auramail.app.ui.mail.folderOptions(vm, emptySet()), onDismiss = { adding = null }) { addAction("move", "folderId", it) }
+            "label" -> com.auramail.app.ui.mail.PickerSheet("Add label", vm.labels.map { Triple(it.id, it.name, false) }, empty = "No labels yet.", onDismiss = { adding = null }) { addAction("label", "labelId", it) }
+            "categorize" -> com.auramail.app.ui.mail.PickerSheet("Categorise as", com.auramail.app.ui.dashboard.CATEGORY_LABELS.map { (k, v) -> Triple(k, v.first, false) }, onDismiss = { adding = null }) { addAction("categorize", "category", it) }
+            "snooze" -> com.auramail.app.ui.mail.PickerSheet("Snooze for", SNOOZE_HOURS.map { Triple(it.first.toString(), it.second, false) }, onDismiss = { adding = null }) { addAction("snooze", "hours", it.toInt()) }
+            "forward" -> com.auramail.app.ui.design.TextPromptDialog(
+                "Forward to", "Email address", "", "Add", placeholder = "name@example.com",
+                validate = { if (Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$").matches(it.trim())) null else "Enter an email address" },
+                onDismiss = { adding = null }, onConfirm = { addAction("forward", "to", it.trim()) },
+            )
+        }
+    }
+    deleting?.let { q ->
+        ConfirmDialog("Delete “${q.name}”?", null, "Delete", danger = true, onDismiss = { deleting = null }, onConfirm = {
+            saveAll(list.filterNot { it.id == q.id }); deleting = null
+        })
+    }
+}
+
+/* ───────────── Contact groups ───────────── */
+
+@Composable
+fun ContactGroupsSection(vm: MainViewModel) {
+    val c = Aura.colors
+    val list = vm.settings.contactGroups
+    var editing by remember { mutableStateOf<com.auramail.app.data.ContactGroup?>(null) }
+    var deleting by remember { mutableStateOf<com.auramail.app.data.ContactGroup?>(null) }
+
+    fun saveAll(next: List<com.auramail.app.data.ContactGroup>) = vm.updateSetting(buildJsonObject {
+        put("contactGroups", AppJson.encodeToJsonElement(ListSerializer(com.auramail.app.data.ContactGroup.serializer()), next))
+    })
+
+    SettingsPage(vm, SettingsId.ContactGroups, actions = {
+        com.auramail.app.ui.design.GlassIconButton(Icons.Outlined.Add, "New group", { editing = com.auramail.app.data.ContactGroup(id = "") })
+    }) {
+        if (list.isEmpty()) {
+            EmptyState(Icons.Outlined.Groups, "No contact groups yet", message = "Name a list of people, then type the name in To, Cc or Bcc to add them all.", actionLabel = "New group", onAction = { editing = com.auramail.app.data.ContactGroup(id = "") })
+        } else GlassGroup {
+            list.forEachIndexed { i, g ->
+                if (i > 0) Hairline()
+                SettingRow(g.name, subtitle = "${g.members.size} · " + g.members.joinToString(", ") { it.name.ifBlank { it.address } }.take(100), onClick = { editing = g }) {
+                    PlainIconButton(Icons.Outlined.Close, "Delete ${g.name}", { deleting = g }, tint = c.text2)
+                }
+            }
+        }
+    }
+
+    editing?.let { g ->
+        var name by remember(g) { mutableStateOf(g.name) }
+        val members = remember(g) { com.auramail.app.ui.compose.RecipientState(g.members) }
+        GlassSheet({ editing = null }, if (g.id.isEmpty()) "New group" else "Edit group") {
+            AuraTextField(name, { name = it }, label = "Name", placeholder = "e.g. Care team")
+            androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth().glassCard()) {
+                com.auramail.app.ui.compose.RecipientField(vm, "People", members)
+            }
+            AuraButton("Save", {
+                if (!members.commit()) return@AuraButton
+                val next = com.auramail.app.data.ContactGroup(id = g.id.ifEmpty { newId() }, name = name.trim(), members = members.list.toList())
+                saveAll(if (g.id.isEmpty()) list + next else list.map { if (it.id == g.id) next else it })
+                editing = null
+            }, Modifier.fillMaxWidth(), enabled = name.isNotBlank())
+        }
+    }
+    deleting?.let { g ->
+        ConfirmDialog("Delete “${g.name}”?", "The people stay in your contacts.", "Delete", danger = true, onDismiss = { deleting = null }, onConfirm = {
+            saveAll(list.filterNot { it.id == g.id }); deleting = null
+        })
+    }
+}
+
+@Composable
+private fun Modifier.glassCard(): Modifier = glass(corner = 16.dp, shadow = false)
