@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.lifecycle.compose.currentStateAsState
+import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Delete
@@ -32,6 +34,7 @@ import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Web
@@ -97,6 +100,11 @@ fun NotificationsSection(vm: MainViewModel) {
     val status = rememberLoaded { vm.api.fcmStatus() }
     var permissionTick by remember { mutableIntStateOf(0) }
     val canPost = remember(permissionTick) { Notifier.canPost(ctx) }
+    val device = remember { (ctx.applicationContext as com.auramail.app.AuraMailApp).device }
+    var background by remember { mutableStateOf(device.backgroundListening) }
+    // Re-checked when the screen comes back from the system battery prompt.
+    val resumed = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val unrestricted = remember(permissionTick, resumed.value) { com.auramail.app.push.MailListenerService.unrestricted(ctx) }
     val askPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { permissionTick++ }
     var testing by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf(false) }
@@ -123,8 +131,30 @@ fun NotificationsSection(vm: MainViewModel) {
                 }, small = true)
             }
             Hairline()
+            ToggleRow(
+                "Keep running in the background", background, { on ->
+                    background = on
+                    device.backgroundListening = on
+                    if (on) { com.auramail.app.push.MailListenerService.start(ctx); com.auramail.app.push.MailListenerService.askUnrestricted(ctx) }
+                    else com.auramail.app.push.MailListenerService.stop(ctx)
+                },
+                subtitle = "Stays connected to your server after you close AuraMail, so new mail alerts you straight away. Android shows a small, silent “watching for new mail” notification while it runs.",
+                icon = Icons.Outlined.Sync,
+            )
+            if (background) {
+                Hairline()
+                SettingRow(
+                    "Battery",
+                    subtitle = if (unrestricted) "Unrestricted — Android won’t pause AuraMail in the background." else "Android may pause AuraMail to save battery, which can delay alerts.",
+                    icon = Icons.Outlined.BatteryChargingFull,
+                ) {
+                    if (unrestricted) AuraBadge("Unrestricted", Tone.Success)
+                    else AuraButton("Allow", { com.auramail.app.push.MailListenerService.askUnrestricted(ctx); permissionTick++ }, small = true)
+                }
+            }
+            Hairline()
             if (!pushAvailable) {
-                SettingRow("Push notifications", subtitle = "Not available in this build of the app (it was built without a Firebase configuration). You still get alerts while AuraMail is open or recently used.", icon = Icons.Outlined.Cloud) {
+                SettingRow("Push notifications", subtitle = "Not available in this build of the app (it was built without a Firebase configuration). “Keep running in the background” above delivers alerts instead.", icon = Icons.Outlined.Cloud) {
                     AuraBadge("Unavailable")
                 }
             } else {

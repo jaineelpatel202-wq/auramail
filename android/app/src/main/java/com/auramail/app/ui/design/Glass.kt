@@ -72,14 +72,41 @@ fun Modifier.softShadow(corner: Dp, color: Color, spread: Dp = 16.dp, offsetY: D
     }
 }
 
-/** Frosted panel: translucent fill, hairline light edge, top highlight and soft outer shadow. */
+/**
+ * 3D frosted glass: translucent fill, a curved sheen (light from above, a touch of shade below), a bright specular
+ * rim along the top edge, a light-to-dark bevel border and a deep, soft shadow so the panel floats over the backdrop.
+ */
 fun Modifier.glass(c: AuraColors, corner: Dp = 20.dp, strong: Boolean = false, shadow: Boolean = true): Modifier {
     val shape = RoundedCornerShape(corner)
     return this
-        .then(if (shadow) Modifier.softShadow(corner, c.shadow) else Modifier)
+        .then(if (shadow) Modifier.softShadow(corner, c.shadow, spread = 20.dp, offsetY = 10.dp, layers = 9) else Modifier)
         .clip(shape)
         .background(if (strong) c.glassStrong else c.glass)
-        .border(0.8.dp, Brush.verticalGradient(listOf(c.glassBorder, c.glassEdge)), shape)
+        .background(glassSheen(c))
+        .drawBehind { specularRim(corner.toPx(), if (c.dark) 0.34f else 0.95f) }
+        .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = if (c.dark) 0.22f else 0.95f), c.glassBorder, c.glassEdge)), shape)
+}
+
+/** Light falling from above across a curved pane, with a little shade at the bottom: what makes glass read as 3D. */
+fun glassSheen(c: AuraColors): Brush = Brush.verticalGradient(
+    0f to Color.White.copy(alpha = if (c.dark) 0.07f else 0.32f),
+    0.32f to Color.White.copy(alpha = if (c.dark) 0.015f else 0.06f),
+    0.7f to Color.Transparent,
+    1f to Color.Black.copy(alpha = if (c.dark) 0.14f else 0.035f),
+)
+
+/** A thin highlight just inside the top edge, brightest in the middle, like light catching a glass bevel. */
+fun androidx.compose.ui.graphics.drawscope.DrawScope.specularRim(cornerPx: Float, alpha: Float) {
+    val inset = cornerPx * 0.7f
+    if (size.width <= inset * 2) return
+    val y = 1.4f
+    drawLine(
+        Brush.horizontalGradient(
+            0f to Color.Transparent, 0.3f to Color.White.copy(alpha = alpha), 0.7f to Color.White.copy(alpha = alpha), 1f to Color.Transparent,
+            startX = inset, endX = size.width - inset,
+        ),
+        Offset(inset, y), Offset(size.width - inset, y), strokeWidth = 1.6f,
+    )
 }
 
 @Composable
@@ -118,7 +145,23 @@ fun GlassIconButton(
             .softShadow(size / 2, c.shadow.copy(alpha = c.shadow.alpha * 0.7f), spread = 8.dp, offsetY = 3.dp)
             .clip(CircleShape)
             .background(if (active) c.accentSoft else c.glassStrong)
-            .border(0.8.dp, if (active) c.accent.copy(alpha = 0.4f) else c.glassEdge, CircleShape)
+            // A glass bead: highlight up and to the left, shade down and to the right.
+            .background(
+                Brush.radialGradient(
+                    0f to Color.White.copy(alpha = if (c.dark) 0.16f else 0.7f),
+                    0.55f to Color.Transparent,
+                    1f to Color.Black.copy(alpha = if (c.dark) 0.18f else 0.05f),
+                    center = Offset.Unspecified, radius = Float.POSITIVE_INFINITY,
+                ),
+            )
+            .drawBehind {
+                // `this.size` is the drawing area (the button's own `size` parameter shadows it).
+                val area = this.size
+                val glint = Offset(area.width * 0.32f, area.height * 0.22f)
+                val r = area.minDimension * 0.42f
+                drawCircle(Brush.radialGradient(listOf(Color.White.copy(alpha = if (c.dark) 0.22f else 0.8f), Color.Transparent), glint, r), radius = r, center = glint)
+            }
+            .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = if (c.dark) 0.24f else 0.95f), if (active) c.accent.copy(alpha = 0.45f) else c.glassEdge)), CircleShape)
             .pressable(enabled = enabled, role = Role.Button, label = label, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {

@@ -89,10 +89,14 @@ fun Modifier.pressable(
     val pressed by source.collectIsPressedAsState()
     val reduce = Aura.reduceMotion
     val scale by animateFloatAsState(if (pressed && scaleDown && !reduce) 0.96f else 1f, spring(stiffness = Spring.StiffnessMediumLow), label = "press")
+    // Pressing tips the surface back slightly, as if pushed into the glass.
+    val tilt by animateFloatAsState(if (pressed && scaleDown && !reduce) 7f else 0f, spring(stiffness = Spring.StiffnessMediumLow), label = "tilt")
     return this
         .graphicsLayer {
             scaleX = scale
             scaleY = scale
+            rotationX = tilt
+            cameraDistance = 14f * density
         }
         .clickable(source, ripple(), enabled, label, role, onClick)
 }
@@ -122,7 +126,7 @@ fun AuraButton(
     }
     val border = when (kind) {
         ButtonKind.Secondary -> BorderStroke(0.8.dp, c.inputBorder)
-        ButtonKind.Primary -> BorderStroke(0.8.dp, Color.White.copy(alpha = if (c.dark) 0.12f else 0.22f))
+        ButtonKind.Primary -> BorderStroke(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = if (c.dark) 0.3f else 0.45f), Color.Black.copy(alpha = 0.12f))))
         else -> null
     }
     Row(
@@ -132,6 +136,14 @@ fun AuraButton(
             .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
             .clip(shape)
             .background(bg)
+            // Glossy top half on solid buttons and a soft sheen on glass ones, so buttons look raised.
+            .then(
+                when (kind) {
+                    ButtonKind.Primary, ButtonKind.Danger -> Modifier.background(Brush.verticalGradient(0f to Color.White.copy(alpha = 0.26f), 0.5f to Color.White.copy(alpha = 0.04f), 0.51f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.10f)))
+                    ButtonKind.Secondary -> Modifier.background(glassSheen(c))
+                    else -> Modifier
+                },
+            )
             .then(if (border != null) Modifier.border(border, shape) else Modifier)
             .pressable(enabled = active, label = text, onClick = onClick)
             .padding(horizontal = if (small) 14.dp else 18.dp, vertical = if (small) 8.dp else 12.dp),

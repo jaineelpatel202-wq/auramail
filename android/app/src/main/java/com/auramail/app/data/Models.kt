@@ -24,8 +24,33 @@ data class User(
 @Serializable
 data class AuthState(val setupRequired: Boolean = false, val user: User? = null)
 
+/** `{ user }` from the auth routes. The server can answer without a user (for example while a second step is due). */
 @Serializable
-data class UserEnvelope(val user: User)
+data class UserEnvelope(val user: User? = null) {
+    fun require(): User = user ?: throw IllegalStateException("The server didn’t return your account. Try signing in again.")
+}
+
+/** POST /auth/login: either signed in (`user`), or a second step is due (`mfa`). */
+@Serializable
+data class LoginResponse(val user: User? = null, val mfa: MfaChallenge? = null)
+
+@Serializable
+data class MfaChallenge(
+    val required: Boolean = true,
+    /** No factor yet: set up an authenticator app before signing in. */
+    val enrol: Boolean = false,
+    val methods: List<String> = emptyList(),
+    val recoveryCodes: Int = 0,
+    val passkeysAvailable: Boolean = false,
+)
+
+/** POST /auth/2fa/enrol/totp/start */
+@Serializable
+data class TotpStart(val secret: String, val uri: String, val qr: String? = null)
+
+/** POST /auth/2fa/enrol/totp: recovery codes when first issued, and the user once signed in. */
+@Serializable
+data class EnrolResult(val recoveryCodes: List<String> = emptyList(), val user: User? = null)
 
 @Serializable
 data class LoginRequest(val email: String, val password: String)

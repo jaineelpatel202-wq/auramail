@@ -163,6 +163,13 @@ fun AppShell(vm: MainViewModel) {
             kotlinx.coroutines.delay(1_500)
             runCatching { permission.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
         }
+        // Once: let AuraMail run unrestricted so background new-mail alerts aren't delayed by battery saving.
+        val device = (ctx.applicationContext as com.auramail.app.AuraMailApp).device
+        if (device.backgroundListening && !device.askedBatteryExemption && !com.auramail.app.push.MailListenerService.unrestricted(ctx)) {
+            device.askedBatteryExemption = true
+            kotlinx.coroutines.delay(6_000)
+            com.auramail.app.push.MailListenerService.askUnrestricted(ctx)
+        }
     }
 
     CompositionLocalProvider(LocalOpenDrawer provides open) {

@@ -57,7 +57,7 @@ import com.auramail.app.ui.design.softShadow
 import com.auramail.app.ui.theme.Aura
 import kotlinx.coroutines.launch
 
-fun friendlyNetworkError(e: Exception, fallback: String): String = when (e) {
+fun friendlyNetworkError(e: Throwable, fallback: String): String = when (e) {
     is java.net.UnknownHostException -> "Can't find the server. Check the address and your connection."
     is java.net.ConnectException, is java.net.SocketTimeoutException -> "The server isn't responding."
     else -> e.message ?: fallback
@@ -116,6 +116,12 @@ fun LoginScreen(vm: MainViewModel) {
     var showServer by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var challenge by remember { mutableStateOf<com.auramail.app.data.MfaChallenge?>(null) }
+
+    challenge?.let { ch ->
+        SecondStepScreen(vm, ch, onCancel = { vm.cancelSecondStep(); challenge = null; password = "" })
+        return
+    }
 
     fun submit() {
         if (busy) return
@@ -132,7 +138,7 @@ fun LoginScreen(vm: MainViewModel) {
                     error = "Enter your email and password"
                     return@launch
                 }
-                vm.login(email.trim(), password)
+                challenge = vm.login(email.trim(), password)
             } catch (e: Exception) {
                 error = friendlyNetworkError(e, "Sign-in failed")
             } finally {
