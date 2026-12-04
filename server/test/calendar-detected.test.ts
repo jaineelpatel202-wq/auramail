@@ -79,6 +79,30 @@ test('sent mail, past appointments and the switched-off setting are left alone',
   assert.equal(listCalendar(ctx.userId, window()).length, 0);
 });
 
+test('a council circular with a response deadline is not an appointment, even when it is not Bcc\'d', async () => {
+  const ctx = await makeUser('detect5@example.com');
+  const when = new Date(Date.now() + 2 * DAY);
+  const day = `${String(when.getUTCDate()).padStart(2, '0')}/${String(when.getUTCMonth() + 1).padStart(2, '0')}/${String(when.getUTCFullYear()).slice(2)}`;
+  const text = `Dear Provider,\nPlease find attached a package briefing for the above Person.\nThis request is an URGENT request and the deadline for response is 10:00 ${day}.\nThe package is for a Health funded person in need of care.`;
+  const bcc = addMail(ctx, { subject: '2063598 LE3 6NL', from: 'asc-brokerage@leicester.gov.uk', to: [], date: Date.now(), text });
+  assert.equal(await ingestDetectedAppointment(ctx.userId, bcc.id), false, 'Bcc circular');
+  const direct = addMail(ctx, { subject: '2063598 LE3 6NL', from: 'asc-brokerage@leicester.gov.uk', date: Date.now(), text });
+  assert.equal(await ingestDetectedAppointment(ctx.userId, direct.id), false, 'a deadline is not an appointment');
+});
+
+test('copies of the same email (folders, both mailboxes, resyncs) give one entry', async () => {
+  const ctx = await makeUser('detect6@example.com');
+  const when = new Date(Date.now() + 4 * DAY);
+  const day = when.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const copy = () =>
+    addMail(ctx, { subject: 'Review meeting', from: 'manager@care.example', date: Date.now(), messageId: '<same-email@care.example>', text: `Can we have the review meeting on ${day} at 14:00 in the office?` });
+  const ids = [copy(), copy(), copy()].map((m) => m.id);
+  const added = [];
+  for (const id of ids) added.push(await ingestDetectedAppointment(ctx.userId, id));
+  assert.deepEqual(added, [true, false, false]);
+  assert.equal(listCalendar(ctx.userId, window()).length, 1);
+});
+
 test('a newsletter with a date in it is not an appointment', async () => {
   const ctx = await makeUser('detect4@example.com');
   const msg = addMail(ctx, {

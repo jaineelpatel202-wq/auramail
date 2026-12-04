@@ -91,6 +91,11 @@ const INVITATION_CUES =
 
 /** Pure detection over text (exported for tests / other callers). */
 export function detectEvent(src: EventSource, now = Date.now()): CalendarEventDraft | null {
+  return detectEventDetailed(src, now)?.draft ?? null;
+}
+
+/** As detectEvent, plus the sentence the date/time was read from (the automatic calendar checks what it says). */
+export function detectEventDetailed(src: EventSource, now = Date.now()): { draft: CalendarEventDraft; sentence: string; subject: string; dated: boolean } | null {
   const body = stripQuotedAndSignature(src.text).slice(0, 8000);
   const ref = new Date(src.date);
   const subjectClean = normalizeSubject(src.subject);
@@ -160,14 +165,14 @@ export function detectEvent(src: EventSource, now = Date.now()): CalendarEventDr
     const next = new Date(day.getTime());
     next.setDate(next.getDate() + 1);
     const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    return { title, start: ymd(day), end: ymd(next), allDay: true, location, description: capText(description, 500), sourceMessageId: src.messageId };
+    return { draft: { title, start: ymd(day), end: ymd(next), allDay: true, location, description: capText(description, 500), sourceMessageId: src.messageId }, sentence: best.sentence, subject: subjectClean, dated: best.r.start.isCertain('day') || best.r.start.isCertain('weekday') };
   }
   let end = best.r.end ? inReaderZone(best.r.end.date(), src.timeZone) : undefined;
   if (!end || end.getTime() <= start.getTime()) {
     const mins = durationMinutes(best.sentence) ?? durationMinutes(body) ?? 60;
     end = new Date(start.getTime() + Math.max(5, Math.min(mins, 24 * 60)) * 60_000);
   }
-  return { title, start: start.toISOString(), end: end.toISOString(), allDay: false, location, description: capText(description, 500), sourceMessageId: src.messageId };
+  return { draft: { title, start: start.toISOString(), end: end.toISOString(), allDay: false, location, description: capText(description, 500), sourceMessageId: src.messageId }, sentence: best.sentence, subject: subjectClean, dated: best.r.start.isCertain('day') || best.r.start.isCertain('weekday') };
 }
 
 const memo = new Map<string, CalendarEventDraft | null>();
@@ -196,7 +201,7 @@ export async function extractCalendarEventImpl(userId: string, messageId: string
  * suggestion off order confirmations, newsletters and "reply by Friday" chasers that keywords can't tell apart.
  * With no model configured the heuristic stands alone, so nothing regresses when AI is switched off.
  */
-async function confirmWithAI(userId: string, subject: string, text: string, event: CalendarEventDraft): Promise<boolean> {
+export async function confirmWithAI(userId: string, subject: string, text: string, event: CalendarEventDraft): Promise<boolean> {
   try {
     const resolved = await resolveProvider(userId);
     if (!resolved.isLLM) return true;
