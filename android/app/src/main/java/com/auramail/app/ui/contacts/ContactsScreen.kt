@@ -48,6 +48,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.auramail.app.data.Address
 import com.auramail.app.data.Contact
+import com.auramail.app.data.scanSignaturePhones
+import androidx.compose.material.icons.outlined.PhoneInTalk
 import com.auramail.app.data.ContactsResponse
 import com.auramail.app.data.contacts
 import com.auramail.app.data.createContact
@@ -109,6 +111,15 @@ fun ContactsScreen(vm: MainViewModel) {
 
     Column(Modifier.fillMaxSize()) {
         GlassTopBar("Contacts", subtitle = data?.let { "${it.total} contact${if (it.total == 1) "" else "s"}" }, nav = NavIcon.Menu, onNav = LocalOpenDrawer.current) {
+            GlassIconButton(androidx.compose.material.icons.Icons.Outlined.PhoneInTalk, "Find phone numbers in signatures", {
+                vm.launch("Couldn’t look for phone numbers") {
+                    vm.toast("Looking through your email for phone numbers…")
+                    val r = vm.api.scanSignaturePhones()
+                    val updated = (r["updated"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull() ?: 0
+                    vm.toast(if (updated > 0) "Found numbers for $updated contact${if (updated == 1) "" else "s"}" else "No new phone numbers found")
+                    reload++
+                }
+            })
             GlassIconButton(Icons.Outlined.PersonAdd, "Add contact", { sheet = "add" })
         }
         Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -140,7 +151,7 @@ fun ContactsScreen(vm: MainViewModel) {
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(ct.name.ifBlank { ct.email.substringBefore('@') }, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(ct.email, style = MaterialTheme.typography.bodySmall, color = c.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(ct.email + (ct.phones.firstOrNull()?.let { " · ${it.number}" } ?: ""), style = MaterialTheme.typography.bodySmall, color = c.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text("${ct.receivedCount} received · ${ct.sentCount} sent · ${timeAgo(ct.lastSeenAt)}", style = MaterialTheme.typography.labelSmall, color = c.text3)
                             }
                             PlainIconButton(if (ct.isFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline, if (ct.isFavorite) "Remove from favourites" else "Add to favourites", {
@@ -245,6 +256,7 @@ private fun ContactSheet(vm: MainViewModel, ct: Contact, onClose: () -> Unit, on
             Stat("First seen", if (ct.firstSeenAt > 0) fullDate(ct.firstSeenAt) else "—", Modifier.weight(1.3f))
             Stat("Last seen", if (ct.lastSeenAt > 0) timeAgo(ct.lastSeenAt) else "—", Modifier.weight(1.2f))
         }
+        PhonesEditor(vm, ct.id, ct.phones, onChanged)
         AuraTextField(name, { name = it }, label = "Name")
         AuraTextField(notes, { notes = it }, label = "Notes", placeholder = "Anything to remember about this person", singleLine = false, minLines = 3)
         AuraChip(if (favorite) "Favourite" else "Add to favourites", favorite, { favorite = !favorite }, icon = Icons.Outlined.StarOutline)

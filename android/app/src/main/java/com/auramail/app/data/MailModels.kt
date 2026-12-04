@@ -34,6 +34,8 @@ data class OutboxItem(
     val to: List<Address> = emptyList(),
     val error: String? = null,
     val createdAt: Long = 0,
+    /** Scheduled for later by the user (not just the undo window) */
+    val scheduled: Boolean = false,
 )
 
 @Serializable
@@ -92,7 +94,26 @@ data class Contact(
     val accountIds: List<String> = emptyList(),
     val notes: String = "",
     val source: String = "auto",
+    /** Phone numbers: found in the contact's email signatures, or added by hand */
+    val phones: List<ContactPhone> = emptyList(),
 )
+
+@Serializable
+data class ContactPhone(
+    /** As written, e.g. "0116 454 1004" */
+    val number: String,
+    /** mobile | work | other */
+    val type: String = "other",
+    /** signature | manual */
+    val source: String = "manual",
+    val seenAt: Long = 0,
+    /** Only in GET /contacts/signature: already on the sender's contact */
+    val saved: Boolean = false,
+)
+
+/** Phone numbers in the sender's signature of one message (GET /contacts/signature). */
+@Serializable
+data class SignaturePhones(val email: String = "", val name: String = "", val contactId: String? = null, val phones: List<ContactPhone> = emptyList())
 
 @Serializable
 data class Facet(val domain: String? = null, val tld: String? = null, val count: Int = 0)

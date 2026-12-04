@@ -50,6 +50,11 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.PriorityHigh
+import androidx.compose.material.icons.outlined.MarkEmailRead
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -130,6 +135,9 @@ fun ComposeScreen(vm: MainViewModel, draft: ComposeDraft) {
     var linkPrompt by remember { mutableStateOf(false) }
     var encrypt by remember { mutableStateOf(draft.encrypt ?: vm.settings.sending.encryptByDefault) }
     var sign by remember { mutableStateOf(draft.sign ?: false) }
+    var importance by remember { mutableStateOf("normal") }
+    var readReceipt by remember { mutableStateOf(false) }
+    var extraSheet by remember { mutableStateOf<String?>(null) } // "schedule" | "templates" | "importance"
     var draftId by remember { mutableStateOf(draft.draftId) }
     var saveStatus by remember { mutableStateOf<String?>(null) }
     /** True once the user changed anything. A pre-filled composer (reply, forward, suggested reply) isn't saved until then. */
@@ -228,7 +236,7 @@ fun ComposeScreen(vm: MainViewModel, draft: ComposeDraft) {
         }
     }
 
-    fun send() {
+    fun send(sendAt: Long? = null) {
         val acct = accountId ?: return vm.toast("Link a mail account first (Settings → Linked accounts)")
         if (!to.commit() || !cc.commit() || !bcc.commit()) return vm.toast("Check the highlighted address")
         if (to.list.isEmpty() && cc.list.isEmpty() && bcc.list.isEmpty()) return vm.toast("Add at least one recipient")
@@ -241,6 +249,9 @@ fun ComposeScreen(vm: MainViewModel, draft: ComposeDraft) {
                 attachments = files.mapNotNull { it.ref },
                 encrypt = if (encrypt) true else null, sign = if (sign) true else null,
                 draftId = draftId, replacesMessageId = draft.replacesMessageId,
+                sendAt = sendAt,
+                importance = importance.takeIf { it != "normal" },
+                readReceipt = if (readReceipt) true else null,
             ),
             onFailed = { sending = false; vm.toast(it) },
             onQueued = { vm.back() },
@@ -262,10 +273,23 @@ fun ComposeScreen(vm: MainViewModel, draft: ComposeDraft) {
                 DropdownMenu(overflow, { overflow = false }, shape = RoundedCornerShape(16.dp), containerColor = if (c.dark) Color(0xFF22252E) else Color.White) {
                     DropdownMenuItem(text = { Text("Attach files") }, leadingIcon = { Icon(Icons.Outlined.AttachFile, null) }, onClick = { overflow = false; picker.launch(arrayOf("*/*")) })
                     DropdownMenuItem(text = { Text("Attach from cloud") }, leadingIcon = { Icon(Icons.Outlined.Cloud, null) }, onClick = { overflow = false; cloudOpen = true })
+                    DropdownMenuItem(text = { Text("Schedule send…") }, leadingIcon = { Icon(Icons.Outlined.Schedule, null) }, onClick = { overflow = false; extraSheet = "schedule" })
+                    DropdownMenuItem(text = { Text("Insert template…") }, leadingIcon = { Icon(Icons.Outlined.Description, null) }, onClick = { overflow = false; extraSheet = "templates" })
+                    DropdownMenuItem(
+                        text = { Text("Importance: " + importance.replaceFirstChar { it.uppercase() }) },
+                        leadingIcon = { Icon(Icons.Outlined.PriorityHigh, null, tint = if (importance == "high") c.danger else c.text2) },
+                        onClick = { overflow = false; extraSheet = "importance" },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Request read receipt") },
+                        leadingIcon = { Icon(Icons.Outlined.MarkEmailRead, null) },
+                        trailingIcon = { if (readReceipt) Icon(Icons.Outlined.Check, "On", tint = c.accentText) },
+                        onClick = { overflow = false; readReceipt = !readReceipt },
+                    )
                     DropdownMenuItem(text = { Text("Discard draft", color = c.danger) }, leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = c.danger) }, onClick = { overflow = false; confirmDiscard = true })
                 }
             }
-            AuraButton("Send", ::send, loading = sending, icon = Icons.AutoMirrored.Outlined.Send, small = true)
+            AuraButton("Send", { send() }, loading = sending, icon = Icons.AutoMirrored.Outlined.Send, small = true)
         }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             GlassCard {
@@ -383,6 +407,26 @@ fun ComposeScreen(vm: MainViewModel, draft: ComposeDraft) {
                 editor.link(href, editor.selection.ifBlank { v })
                 linkPrompt = false
             })
+    }
+    when (extraSheet) {
+        "schedule" -> com.auramail.app.ui.organize.TimeSheet("Schedule send", com.auramail.app.ui.organize.schedulePresets(), onDismiss = { extraSheet = null }) { at -> send(at) }
+        "importance" -> com.auramail.app.ui.mail.PickerSheet(
+            "Importance",
+            listOf(Triple("high", "High", importance == "high"), Triple("normal", "Normal", importance == "normal"), Triple("low", "Low", importance == "low")),
+            onDismiss = { extraSheet = null },
+        ) { importance = it; extraSheet = null }
+        "templates" -> com.auramail.app.ui.mail.PickerSheet(
+            "Insert template",
+            vm.settings.templates.map { Triple(it.id, it.name.ifBlank { it.subject.ifBlank { "Untitled" } }, false) },
+            empty = "No templates yet. Add them in Settings → Templates.",
+            onDismiss = { extraSheet = null },
+        ) { id ->
+            extraSheet = null
+            vm.settings.templates.firstOrNull { it.id == id }?.let { t ->
+                if (editor.text.isBlank()) editor.setHtml(t.html) else editor.appendHtml(t.html)
+                if (subject.isBlank() && t.subject.isNotBlank()) subject = t.subject
+            }
+        }
     }
     if (confirmDiscard) {
         ConfirmDialog(

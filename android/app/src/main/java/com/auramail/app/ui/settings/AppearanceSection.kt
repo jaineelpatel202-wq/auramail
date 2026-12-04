@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Animation
@@ -62,6 +63,29 @@ fun AppearanceSection(vm: MainViewModel) {
     fun save(key: String, value: String) = vm.patch("appearance") { put(key, value) }
 
     SettingsPage(vm, SettingsId.Appearance) {
+        SectionHeader("Brand", description = "The app’s whole look: colors, type and mark. Switch any time; the web app follows too.")
+        com.auramail.app.ui.theme.Brands.chunked(2).forEach { pair ->
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                pair.forEach { (value, label, hint) ->
+                    PreviewTile(label, hint, a.brand == value, { save("brand", value) }, Modifier.weight(1f)) {
+                        val p = auraColors(a.copy(brand = value), c.dark)
+                        Row(
+                            Modifier.fillMaxSize().background(p.bg).padding(12.dp),
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            com.auramail.app.ui.design.BrandMark(44.dp, brand = value)
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Box(Modifier.size(width = 46.dp, height = 7.dp).clip(RoundedCornerShape(4.dp)).background(p.text.copy(alpha = 0.8f)))
+                                Box(Modifier.size(width = 34.dp, height = 6.dp).clip(RoundedCornerShape(4.dp)).background(p.text.copy(alpha = 0.3f)))
+                                Box(Modifier.size(width = 28.dp, height = 10.dp).clip(RoundedCornerShape(5.dp)).background(p.accent))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         SectionHeader("Appearance")
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             MODES.forEach { (value, label, hint) ->

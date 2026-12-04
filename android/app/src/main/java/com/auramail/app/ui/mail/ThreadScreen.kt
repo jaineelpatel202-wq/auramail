@@ -41,6 +41,11 @@ import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Report
 import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.PriorityHigh
+import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -94,6 +99,8 @@ fun ThreadScreen(vm: MainViewModel, route: Route.Thread) {
     var reload by remember { mutableIntStateOf(0) }
     var menu by remember { mutableStateOf(false) }
     var picker by remember { mutableStateOf<String?>(null) } // "move" | "label"
+    var organize by remember { mutableStateOf<String?>(null) } // null = closed, "" = menu, "snooze" | "due" = straight to that
+    val state = vm.threads.firstOrNull { it.threadId == route.threadId }?.state
 
     LaunchedEffect(route.threadId, reload) {
         error = null
@@ -137,6 +144,13 @@ fun ThreadScreen(vm: MainViewModel, route: Route.Thread) {
                         containerColor = if (c.dark) Color(0xFF22252E) else Color.White,
                     ) {
                         DropdownMenuItem(text = { Text("Mark as unread") }, leadingIcon = { Icon(Icons.Outlined.MarkEmailUnread, null) }, onClick = { menu = false; act("unread") })
+                        val pinned = state?.pinned == true
+                        DropdownMenuItem(text = { Text(if (pinned) "Unpin" else "Pin to top") }, leadingIcon = { Icon(Icons.Outlined.PushPin, null) }, onClick = {
+                            menu = false
+                            vm.setThreadState(listOf(route.threadId), pinned = !pinned, message = if (pinned) "Unpinned" else "Pinned to the top")
+                        })
+                        DropdownMenuItem(text = { Text("Snooze…") }, leadingIcon = { Icon(Icons.Outlined.Schedule, null) }, onClick = { menu = false; organize = "snooze" })
+                        DropdownMenuItem(text = { Text("Organize…") }, leadingIcon = { Icon(Icons.Outlined.Tune, null) }, onClick = { menu = false; organize = "" })
                         DropdownMenuItem(text = { Text("Move to…") }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.DriveFileMove, null) }, onClick = { menu = false; picker = "move" })
                         DropdownMenuItem(text = { Text("Labels…") }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Label, null) }, onClick = { menu = false; picker = "label" })
                         DropdownMenuItem(text = { Text("Set category…") }, leadingIcon = { Icon(Icons.Outlined.Category, null) }, onClick = { menu = false; picker = "category" })
@@ -168,6 +182,15 @@ fun ThreadScreen(vm: MainViewModel, route: Route.Thread) {
     }
 
     val d = detail
+    if (organize != null && d != null) {
+        com.auramail.app.ui.organize.OrganizeSheet(
+            vm, d, state,
+            onDismiss = { organize = null },
+            onLeave = { vm.back() },
+            onChanged = { reload++ },
+            start = organize?.ifBlank { null },
+        )
+    }
     if (picker == "move" && d != null) {
         val accountId = d.messages.lastOrNull()?.accountId
         val options = vm.folders.filter { it.accountId == accountId && it.selectable }
@@ -247,7 +270,15 @@ private fun ThreadBody(vm: MainViewModel, d: ThreadDetail) {
             }
             Spacer(Modifier.height(10.dp))
         }
-        // AI assist + calendar suggestion for the newest email someone else sent (web: ThreadView).
+        d.messages.forEachIndexed { i, m ->
+            val isLast = i == d.messages.lastIndex
+            // Each open message is a WebView; open the latest plus unread ones among the last three to keep this light.
+            val open = expanded[m.id] ?: (isLast || (!m.seen && i >= d.messages.size - 3))
+            MessageCard(vm, m, open) { expanded[m.id] = !open }
+            Spacer(Modifier.height(10.dp))
+        }
+        // AI assist + calendar suggestion for the newest email someone else sent. They sit BELOW the email, as on
+        // the web, so the message itself is the first thing you read.
         val latestIncoming = d.messages.lastOrNull { !it.isOutgoing && !it.isDraft }
         if (latestIncoming != null) {
             AiAssistCard(vm, latestIncoming, d.threadId, d.messages.size)
@@ -256,13 +287,6 @@ private fun ThreadBody(vm: MainViewModel, d: ThreadDetail) {
                 EventSuggestionCard(vm, latestIncoming)
                 Spacer(Modifier.height(10.dp))
             }
-        }
-        d.messages.forEachIndexed { i, m ->
-            val isLast = i == d.messages.lastIndex
-            // Each open message is a WebView; open the latest plus unread ones among the last three to keep this light.
-            val open = expanded[m.id] ?: (isLast || (!m.seen && i >= d.messages.size - 3))
-            MessageCard(vm, m, open) { expanded[m.id] = !open }
-            Spacer(Modifier.height(10.dp))
         }
         Spacer(Modifier.height(12.dp))
     }
@@ -305,6 +329,30 @@ private fun MessageCard(vm: MainViewModel, m: MessageDetail, open: Boolean, togg
         }
         if (!open) return@Column
         if (showDetails) AddressDetails(m)
+        if (m.importance == "high" || m.importance == "low") {
+            Row(
+                Modifier.padding(horizontal = 14.dp, vertical = 2.dp).clip(RoundedCornerShape(8.dp))
+                    .background(if (m.importance == "high") c.danger.copy(alpha = 0.12f) else c.fill).padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Outlined.PriorityHigh, null, Modifier.size(15.dp), tint = if (m.importance == "high") c.danger else c.text2)
+                Spacer(Modifier.width(6.dp))
+                Text(if (m.importance == "high") "High importance" else "Low importance", style = MaterialTheme.typography.labelMedium, color = c.text)
+            }
+        }
+        var receiptDone by remember(m.id) { mutableStateOf(false) }
+        if (m.wantsReadReceipt && !m.isOutgoing && !receiptDone) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).clip(RoundedCornerShape(12.dp))
+                    .background(c.fill).padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Outlined.MarkEmailRead, null, Modifier.size(18.dp), tint = c.text2)
+                Text("${m.from.display} asked for a read receipt", Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.bodyMedium, color = c.text)
+                AuraButton("Send", { com.auramail.app.ui.organize.sendReceipt(vm, m) { receiptDone = true } }, kind = ButtonKind.Ghost, small = true)
+                AuraButton("Ignore", { receiptDone = true }, kind = ButtonKind.Ghost, small = true)
+            }
+        }
         if (m.security.pgp != "none") {
             Row(
                 Modifier.padding(horizontal = 14.dp, vertical = 2.dp).clip(RoundedCornerShape(8.dp)).background(c.accentSoft).padding(horizontal = 8.dp, vertical = 4.dp),
@@ -382,6 +430,7 @@ private fun MessageCard(vm: MainViewModel, m: MessageDetail, open: Boolean, togg
                 }
             }
         }
+        if (!m.isOutgoing && !m.isDraft) com.auramail.app.ui.contacts.SenderPhones(vm, m)
     }
 }
 

@@ -34,6 +34,8 @@ data class LoginRequest(val email: String, val password: String)
 
 @Serializable
 data class Appearance(
+    /** The app's whole identity (palette, type, mark): halo (default), obsidian, fold or classic (the original glass). */
+    val brand: String = "halo",
     val mode: String = "light",
     val accent: String = "blue",
     val backdrop: String = "aurora",
@@ -52,6 +54,10 @@ data class Reading(
     val showFollowUpTags: Boolean = true,
     val blockRemoteImages: Boolean = false,
     val openMode: String = "split",
+    /** Web only: where the reading pane sits (right, bottom, off). Kept so the phone doesn't drop it. */
+    val readingPane: String = "right",
+    /** Outlook's Focused / Other tabs on the inbox */
+    val focusedInbox: Boolean = false,
 )
 
 /** { kind: 'mailbox', mailbox } | { kind: 'folder', folderId } | { kind: 'label', labelId } */
@@ -78,7 +84,11 @@ data class FavoriteItem(
 }
 
 @Serializable
-data class Sidebar(val favorites: List<FavoriteItem> = FavoriteItem.DEFAULTS)
+data class Sidebar(
+    val favorites: List<FavoriteItem> = FavoriteItem.DEFAULTS,
+    /** Favourites folded away to a single header line */
+    val favoritesCollapsed: Boolean = false,
+)
 
 @Serializable
 data class Sending(
@@ -139,6 +149,47 @@ data class UserSettings(
     val ai: AiPrefs = AiPrefs(),
     val spam: SpamPrefs = SpamPrefs(),
     val sync: SyncPrefs = SyncPrefs(),
+    /** Out-of-office: answer new mail automatically */
+    val autoReply: AutoReplySettings = AutoReplySettings(),
+    /** Reusable email bodies ("My templates") */
+    val templates: List<MailTemplate> = emptyList(),
+    /** Named lists of recipients, expanded when picked in To/Cc/Bcc */
+    val contactGroups: List<ContactGroup> = emptyList(),
+    /** Addresses (a@b.com) or whole domains (@b.com) whose mail goes straight to Junk */
+    val blockedSenders: List<String> = emptyList(),
+    /** Where "Report phishing" forwards the email; empty = only mark it as junk and block the sender */
+    val phishingReportAddress: String = "report@phishing.gov.uk",
+)
+
+@Serializable
+data class AutoReplySettings(
+    val enabled: Boolean = false,
+    /** Only between startAt and endAt (otherwise whenever enabled) */
+    val scheduled: Boolean = false,
+    val startAt: Long? = null,
+    val endAt: Long? = null,
+    val subject: String = "Out of office",
+    val html: String = "",
+    /** Linked accounts that answer; empty = every account */
+    val accountIds: List<String> = emptyList(),
+    /** Only answer people in the contact book */
+    val contactsOnly: Boolean = false,
+)
+
+@Serializable
+data class MailTemplate(val id: String, val name: String = "", val subject: String = "", val html: String = "")
+
+@Serializable
+data class ContactGroup(val id: String, val name: String = "", val members: List<Address> = emptyList())
+
+/** Per-conversation Outlook-style state (pinned, snoozed, ignored, flag due date). */
+@Serializable
+data class ThreadState(
+    val pinned: Boolean = false,
+    val snoozedUntil: Long? = null,
+    val ignored: Boolean = false,
+    val dueAt: Long? = null,
+    val reminderAt: Long? = null,
 )
 
 @Serializable
@@ -239,6 +290,12 @@ data class MessageSummary(
     val attachments: List<AttachmentMeta> = emptyList(),
     val isEncrypted: Boolean = false,
     val labelIds: List<String> = emptyList(),
+    /** Importance the sender set (null = normal) */
+    val importance: String? = null,
+    /** The sender asked for a read receipt */
+    val wantsReadReceipt: Boolean = false,
+    /** Conversation state (pinned, snoozed, flag due date) */
+    val state: ThreadState? = null,
 )
 
 @Serializable
@@ -271,6 +328,8 @@ data class MessageDetail(
     val html: String? = null,
     val text: String? = null,
     val security: Security = Security(),
+    val importance: String? = null,
+    val wantsReadReceipt: Boolean = false,
 )
 
 @Serializable
@@ -287,6 +346,8 @@ data class ThreadSummary(
     val accountIds: List<String> = emptyList(),
     val lastDate: Long = 0,
     val labelIds: List<String> = emptyList(),
+    /** Pinned, snoozed, flag due date… */
+    val state: ThreadState? = null,
 )
 
 @Serializable
@@ -337,6 +398,12 @@ data class SendRequest(
     val draftId: String? = null,
     /** Mail-server draft superseded by this send ("Continue editing"); removed from Drafts after sending. */
     val replacesMessageId: String? = null,
+    /** Schedule send: deliver at this time instead of now */
+    val sendAt: Long? = null,
+    /** high | normal | low */
+    val importance: String? = null,
+    /** Ask the recipient's mail app to send a read receipt */
+    val readReceipt: Boolean? = null,
 )
 
 @Serializable

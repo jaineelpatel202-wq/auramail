@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.sp
@@ -127,9 +128,11 @@ data class AuraLook(
     val reduceMotion: Boolean,
     val fontScale: Float,
     val paperBodies: Boolean,
+    /** halo | obsidian | fold | classic */
+    val brand: String = "halo",
 )
 
-fun auraColors(a: Appearance, dark: Boolean): AuraColors {
+private fun classicColors(a: Appearance, dark: Boolean): AuraColors {
     val (acc, accText) = (if (dark) accentDark else accentLight)[a.accent] ?: (if (dark) accentDark else accentLight).getValue("blue")
     val palette = BackdropPalettes[a.backdrop] ?: BackdropPalettes.getValue("aurora")
     // No real backdrop blur on Android, so glass is a touch more opaque than the web to keep text crisp.
@@ -166,6 +169,99 @@ fun auraColors(a: Appearance, dark: Boolean): AuraColors {
     )
 }
 
+/* ───────────── Brands (client/src/styles/index.css, [data-brand]) ───────────── */
+
+/** Brand ids in picker order, with their names and one-line descriptions (Settings → Theme & colors → Brand). */
+val Brands = listOf(
+    Triple("halo", "Halo", "Calm violet on soft white. The default."),
+    Triple("obsidian", "Obsidian", "Ink and lime, sharp and modern."),
+    Triple("fold", "Fold", "Warm paper with a serif voice."),
+    Triple("classic", "Classic", "The original liquid glass."),
+)
+
+/** One brand in one mode. Accent and orbs apply only while the accent is "blue" / the backdrop is "aurora" (the defaults). */
+private class BrandTokens(
+    val bg: Long, val text: Long, val text2: Long, val text3: Long,
+    val glassBase: Long, val glassAlpha: Float,
+    val border: Color, val fill: Color, val fillActive: Color, val separator: Color,
+    val inputBg: Color?, val inputBorder: Color?,
+    val accent: Long, val accentText: Long, val accentSoft: Color,
+    val orbs: List<Long>, val orbOpacity: Float,
+)
+
+private val brandTokens: Map<String, Pair<BrandTokens, BrandTokens>> = mapOf(
+    "halo" to (BrandTokens(
+        0xf4f4f2L, 0x0b0b0fL, 0x3a3a44L, 0x5a5a66L, 0xffffffL, 0.82f,
+        rgba(255, 255, 255, 0.9f), rgba(11, 11, 15, 0.04f), rgba(11, 11, 15, 0.095f), rgba(11, 11, 15, 0.08f), null, null,
+        0x5b3df5L, 0x4327d9L, rgba(91, 61, 245, 0.1f), listOf(0xcfc7ffL, 0xecebf3L, 0xffffffL, 0xddd7ffL), 0.5f,
+    ) to BrandTokens(
+        0x0b0b0fL, 0xf5f5f7L, 0xc8c8d0L, 0x9a9aa6L, 0x16161cL, 0.80f,
+        rgba(255, 255, 255, 0.07f), rgba(255, 255, 255, 0.055f), rgba(255, 255, 255, 0.12f), rgba(255, 255, 255, 0.08f), null, null,
+        0x6a4fffL, 0xb3a6ffL, rgba(123, 99, 255, 0.22f), listOf(0x3b2a9eL, 0x1e1b3aL, 0x241f4fL, 0x2a1f6eL), 0.4f,
+    )),
+    "obsidian" to (BrandTokens(
+        0xededefL, 0x0a0a0cL, 0x34343cL, 0x55555fL, 0xffffffL, 0.86f,
+        rgba(10, 10, 12, 0.1f), rgba(10, 10, 12, 0.045f), rgba(10, 10, 12, 0.11f), rgba(10, 10, 12, 0.1f), null, null,
+        0x1a1a1fL, 0x0a0a0cL, rgba(10, 10, 12, 0.08f), listOf(0xc8ff3dL, 0xd4d4daL, 0xe4e4e8L, 0xc9c9cfL), 0.28f,
+    ) to BrandTokens(
+        0x0a0a0cL, 0xf4f4f6L, 0xc9c9d1L, 0xa3a3aeL, 0x141418L, 0.86f,
+        rgba(255, 255, 255, 0.08f), rgba(255, 255, 255, 0.05f), rgba(255, 255, 255, 0.12f), rgba(255, 255, 255, 0.08f), rgba(0, 0, 0, 0.45f), null,
+        0xc8ff3dL, 0xc8ff3dL, rgba(200, 255, 61, 0.14f), listOf(0x3a4a12L, 0x1c1d24L, 0x26272fL, 0x1a2408L), 0.55f,
+    )),
+    "fold" to (BrandTokens(
+        0xf3efe7L, 0x1c1a17L, 0x3f3a33L, 0x5c564dL, 0xfbf8f2L, 0.90f,
+        rgba(28, 26, 23, 0.08f), rgba(60, 40, 20, 0.05f), rgba(60, 40, 20, 0.12f), rgba(60, 40, 20, 0.1f), hex(0xfffdf9), rgba(60, 40, 20, 0.2f),
+        0xc93a12L, 0xa82f0dL, rgba(201, 58, 18, 0.1f), listOf(0xecd3b6L, 0xf4e4cfL, 0xe9d7bdL, 0xf7eadbL), 0.6f,
+    ) to BrandTokens(
+        0x171410L, 0xf3efe7L, 0xd6cfc2L, 0xa79f92L, 0x221e19L, 0.88f,
+        rgba(255, 240, 220, 0.08f), rgba(255, 240, 220, 0.05f), rgba(255, 240, 220, 0.12f), rgba(255, 240, 220, 0.09f), rgba(0, 0, 0, 0.3f), rgba(255, 240, 220, 0.16f),
+        0xc2451bL, 0xff9a73L, rgba(232, 88, 44, 0.2f), listOf(0x5a2a14L, 0x2e241aL, 0x3a2b1dL, 0x4a2010L), 0.45f,
+    )),
+)
+
+/** True for the three new brands; Classic keeps the original glass look. */
+fun isBranded(a: Appearance): Boolean = a.brand in brandTokens
+
+/** Headlines in Fold use a serif, as on the web (Instrument Serif there; the phone's own serif here). */
+fun brandDisplaySerif(a: Appearance): Boolean = a.brand == "fold"
+
+fun auraColors(a: Appearance, dark: Boolean): AuraColors {
+    val pair = brandTokens[a.brand] ?: return classicColors(a, dark)
+    val t = if (dark) pair.second else pair.first
+    val classic = classicColors(a, dark)
+    val ownAccent = a.accent == "blue"
+    val (acc, accText) = if (ownAccent) hex(t.accent) to hex(t.accentText) else classic.accent to classic.accentText
+    // The web's Glass intensity setting moves the brand surface opacity (subtle 92 %, strong 66 %).
+    val alpha = when (a.glass) {
+        "subtle" -> 0.92f
+        "strong" -> 0.66f
+        else -> t.glassAlpha
+    }
+    val orbOpacity = when (a.glass) {
+        "subtle" -> 0.5f
+        "strong" -> 0.85f
+        else -> t.orbOpacity
+    }
+    val onAccent = when {
+        a.brand == "obsidian" && ownAccent -> if (dark) hex(0x0a0a0c) else hex(0xc8ff3d)
+        else -> Color.White
+    }
+    val base = hex(t.glassBase)
+    return classic.copy(
+        bg = hex(t.bg), text = hex(t.text), text2 = hex(t.text2), text3 = hex(t.text3), onAccent = onAccent,
+        glass = base.copy(alpha = alpha), glassStrong = base.copy(alpha = minOf(1f, alpha + 0.08f)),
+        glassBorder = t.border, glassEdge = if (dark) rgba(0, 0, 0, 0.5f) else Color.Transparent,
+        fill = t.fill, fillActive = t.fillActive, separator = t.separator,
+        inputBg = t.inputBg ?: classic.inputBg, inputBorder = t.inputBorder ?: classic.inputBorder,
+        accent = acc, accentSoft = if (ownAccent) t.accentSoft else classic.accentSoft, accentText = accText,
+        orbs = if (a.backdrop == "aurora") t.orbs.map { hex(it) } else classic.orbs, orbOpacity = orbOpacity,
+    )
+}
+
+/** Opaque surface colour for menus and sheets: the brand's panel colour, or Classic's. */
+fun surfaceColor(c: AuraColors): Color = c.glassStrong.copy(alpha = 1f)
+
+
 val LocalAura = staticCompositionLocalOf { AuraLook(auraColors(Appearance(), false), false, false, 1f, true) }
 
 /** Shorthand accessors: `Aura.colors.text`, `Aura.compact`… */
@@ -174,6 +270,7 @@ object Aura {
     val look: AuraLook @Composable get() = LocalAura.current
     val compact: Boolean @Composable get() = LocalAura.current.compact
     val reduceMotion: Boolean @Composable get() = LocalAura.current.reduceMotion
+    val brand: String @Composable get() = LocalAura.current.brand
 }
 
 @Composable
@@ -193,8 +290,10 @@ fun AuraTheme(appearance: Appearance = Appearance(), content: @Composable () -> 
         "large" -> 1.1f
         else -> 1f
     }
-    val look = AuraLook(c, appearance.density == "compact", appearance.reduceMotion, fontScale, appearance.emailBodyTheme != "adaptive")
-    val scheme = if (dark) darkColorScheme(
+    val look = AuraLook(c, appearance.density == "compact", appearance.reduceMotion, fontScale, appearance.emailBodyTheme != "adaptive", appearance.brand)
+    val branded = isBranded(appearance)
+    val panel = surfaceColor(c)
+    val scheme = (if (dark) darkColorScheme(
         primary = c.accent, onPrimary = c.onAccent, primaryContainer = c.accentSoft, onPrimaryContainer = c.text,
         secondary = c.accentText, onSecondary = c.bg,
         secondaryContainer = Color(0xFF262B36), onSecondaryContainer = c.text,
@@ -214,12 +313,22 @@ fun AuraTheme(appearance: Appearance = Appearance(), content: @Composable () -> 
         surfaceContainerHigh = Color(0xFFFFFFFF), surfaceContainerHighest = Color(0xFFE4E7EE),
         outline = Color(0xFF8A90A0), outlineVariant = Color(0xFFDADEE6), error = c.danger, onError = Color.White,
         inverseSurface = Color(0xFF1A1C24), inverseOnSurface = Color(0xFFF6F7F9), inversePrimary = accentDark[appearance.accent]?.second ?: c.accent,
-    )
+    )).let { s ->
+        if (!branded) s else s.copy(
+            background = c.bg, surface = panel, surfaceContainerLowest = panel, surfaceContainerLow = panel,
+            surfaceContainer = panel, surfaceContainerHigh = panel, outlineVariant = c.separator,
+        )
+    }
     val base = Typography()
+    // Fold sets headlines in a serif at regular weight; the other brands keep a tight, bold sans.
+    val serif = brandDisplaySerif(appearance)
+    fun display(style: TextStyle, weight: FontWeight, tracking: Float) =
+        if (serif) style.copy(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Normal, letterSpacing = (-0.1).sp)
+        else style.copy(fontWeight = weight, letterSpacing = tracking.sp)
     val type = base.copy(
-        headlineLarge = base.headlineLarge.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp),
-        headlineMedium = base.headlineMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp),
-        headlineSmall = base.headlineSmall.copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.3).sp),
+        headlineLarge = display(base.headlineLarge, FontWeight.Bold, -0.6f),
+        headlineMedium = display(base.headlineMedium, FontWeight.Bold, -0.5f),
+        headlineSmall = display(base.headlineSmall, FontWeight.SemiBold, -0.3f),
         titleLarge = base.titleLarge.copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.3).sp),
         titleMedium = base.titleMedium.copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.1).sp),
         titleSmall = base.titleSmall.copy(fontWeight = FontWeight.SemiBold),

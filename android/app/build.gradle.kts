@@ -26,14 +26,26 @@ android {
         applicationId = "com.auramail.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        // CI passes the run number so each downloaded build installs as an update over the last one.
+        val build = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+        versionCode = build
+        versionName = "1.0.$build"
         // Default server; can be changed on the sign-in screen.
         buildConfigField("boolean", "HAS_FIREBASE_CONFIG", hasFirebaseConfig.toString())
         buildConfigField("String", "DEFAULT_SERVER", "\"https://khaki-panther-852719.hostingersite.com\"")
     }
 
     signingConfigs {
+        // A shared debug key (android/debug.keystore, the standard "android" passwords) so debug APKs built on any
+        // machine or in CI are signed alike and each one installs over the previous. It is not a release key.
+        if (rootProject.file("debug.keystore").exists()) {
+            getByName("debug") {
+                storeFile = rootProject.file("debug.keystore")
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
         if (keystoreProps.getProperty("storeFile") != null) {
             create("release") {
                 storeFile = rootProject.file(keystoreProps.getProperty("storeFile"))

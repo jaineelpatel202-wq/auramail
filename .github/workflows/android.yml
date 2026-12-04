@@ -1,7 +1,8 @@
 name: Android app
 
 # Builds the Android app (android/) and runs its JVM tests whenever it changes, and uploads the debug APK so it can be
-# installed straight from the run's page. Nothing here deploys: the web app's Hostinger deploy is separate.
+# installed straight from the run's page. On main it also publishes the APK as a GitHub release ("Latest"), so the
+# newest app can be downloaded from the repository's Releases page. The web app's Hostinger deploy is separate.
 on:
   pull_request:
     paths: ['android/**', '.github/workflows/android.yml']
@@ -55,3 +56,25 @@ jobs:
             android/app/build/outputs/roborazzi/
             android/app/build/reports/tests/
           if-no-files-found: ignore
+
+  release:
+    name: Publish APK release
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: auramail-debug-apk
+          path: apk
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: android-v1.0.${{ github.run_number }}
+        run: |
+          cp apk/*.apk AuraMail.apk
+          gh release create "$TAG" AuraMail.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "AuraMail for Android 1.0.${{ github.run_number }}" \
+            --notes "Install AuraMail.apk on your phone (allow installs from this source when Android asks). It updates the previous version in place. Built from ${GITHUB_SHA::7}."

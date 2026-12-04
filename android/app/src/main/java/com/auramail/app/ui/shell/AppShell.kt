@@ -52,6 +52,9 @@ import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Outbox
 import androidx.compose.material.icons.outlined.Report
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.TaskAlt
+import kotlinx.serialization.json.put
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Icon
@@ -114,6 +117,7 @@ fun areaTile(area: AppArea): Pair<ImageVector, Pair<Color, Color>> = when (area)
     AppArea.Ask -> Icons.Outlined.AutoAwesome to (Color(0xFFB794FF) to Color(0xFF7C3AED))
     AppArea.Dashboard -> Icons.Outlined.Insights to (Color(0xFF5AD97A) to Color(0xFF27A148))
     AppArea.Calendar -> Icons.Outlined.CalendarMonth to (Color(0xFFFF8FA3) to Color(0xFFE0245E))
+    AppArea.Tasks -> Icons.Outlined.TaskAlt to (Color(0xFF60A5FA) to Color(0xFF2563EB))
     AppArea.Contacts -> Icons.Outlined.Contacts to (Color(0xFFFFB340) to Color(0xFFFF8A00))
     AppArea.Notifications -> Icons.Outlined.Notifications to (Color(0xFFFF6B6B) to Color(0xFFFF3B30))
     AppArea.Status -> Icons.Outlined.MonitorHeart to (Color(0xFF4FD1E5) to Color(0xFF0FA3B8))
@@ -136,6 +140,7 @@ fun mailboxIcon(box: String): ImageVector = when (box) {
     "archive" -> Icons.Outlined.Archive
     "junk" -> Icons.Outlined.Report
     "trash" -> Icons.Outlined.Delete
+    "snoozed" -> Icons.Outlined.Schedule
     else -> Icons.Outlined.AllInbox
 }
 
@@ -206,6 +211,7 @@ private fun Screen(vm: MainViewModel, route: Route) {
         is Route.Attachment -> AttachmentScreen(vm, route)
         is Route.Area -> when (route.area) {
             AppArea.Calendar -> com.auramail.app.ui.calendar.CalendarScreen(vm)
+            AppArea.Tasks -> com.auramail.app.ui.organize.TasksScreen(vm)
             AppArea.Ask -> com.auramail.app.ui.ask.AskScreen(vm)
             AppArea.Contacts -> com.auramail.app.ui.contacts.ContactsScreen(vm)
             AppArea.Notifications -> com.auramail.app.ui.notifications.NotificationsScreen(vm)
@@ -266,7 +272,7 @@ fun AppDrawer(vm: MainViewModel, go: (() -> Unit) -> Unit) {
     val otherBoxes = MainViewModel.UNIFIED.map { it.first }.filter { it !in favoriteBoxes }
 
     ModalDrawerSheet(
-        drawerContainerColor = if (c.dark) Color(0xF2181A21) else Color(0xF5F8F9FC),
+        drawerContainerColor = if (com.auramail.app.ui.theme.Aura.brand == "classic") (if (c.dark) Color(0xF2181A21) else Color(0xF5F8F9FC)) else c.bg.copy(alpha = 0.97f),
         drawerContentColor = c.text,
         drawerShape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
         modifier = Modifier.width(318.dp),
@@ -275,13 +281,7 @@ fun AppDrawer(vm: MainViewModel, go: (() -> Unit) -> Unit) {
             item {
                 Column(Modifier.statusBarsPadding().padding(start = 6.dp, end = 6.dp, top = 14.dp, bottom = 10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            Modifier.size(40.dp).clip(RoundedCornerShape(12.dp))
-                                .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFF6D5BF6), Color(0xFF2F7BEA)))),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.size(58.dp), tint = Color.Unspecified)
-                        }
+                        com.auramail.app.ui.design.BrandMark(40.dp)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text("AuraMail", style = MaterialTheme.typography.titleLarge, color = c.text)
@@ -315,9 +315,27 @@ fun AppDrawer(vm: MainViewModel, go: (() -> Unit) -> Unit) {
                 }
                 AreaRow(area, selected, badge = if (area == AppArea.Notifications) vm.unreadNotifications else 0) { go { vm.openArea(route) } }
             }
-            item { DrawerHeader("Favorites", "Edit favorites") { go { vm.openArea(Route.Settings); vm.navigate(Route.Section(SettingsId.Favorites)) } } }
-            if (favorites.isEmpty()) item { DrawerHint("Pin mailboxes, folders and labels in Settings → Favorites.") }
-            items(favorites, key = { "fav-${it.key}" }) { DrawerItem(it) }
+            val folded = vm.settings.sidebar.favoritesCollapsed
+            item {
+                // Tap "Favorites" to fold the list away to this one line (saved, so the web app folds too).
+                Row(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
+                            .pressable(label = if (folded) "Show favorites" else "Hide favorites", scaleDown = false) {
+                                vm.patch("sidebar") { put("favoritesCollapsed", !folded) }
+                            }.padding(start = 12.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Favorites", style = MaterialTheme.typography.labelLarge, color = c.text2)
+                        Icon(if (folded) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess, null, Modifier.padding(start = 4.dp).size(18.dp), tint = c.text2)
+                    }
+                    PlainIconButton(Icons.Outlined.Edit, "Edit favorites", { go { vm.openArea(Route.Settings); vm.navigate(Route.Section(SettingsId.Favorites)) } }, size = 34.dp, iconSize = 18.dp, tint = c.text2)
+                }
+            }
+            if (!folded) {
+                if (favorites.isEmpty()) item { DrawerHint("Pin mailboxes, folders and labels in Settings → Favorites.") }
+                items(favorites, key = { "fav-${it.key}" }) { DrawerItem(it) }
+            }
             item { DrawerHeader("Labels", "New label", Icons.Outlined.Add) { go { vm.openArea(Route.Settings); vm.navigate(Route.Section(SettingsId.Labels)) } } }
             if (vm.labels.isEmpty()) item { DrawerHint("Tag emails across all your accounts.") }
             items(vm.labels, key = { "label-${it.id}" }) { l ->
