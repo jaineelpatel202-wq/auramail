@@ -82,7 +82,7 @@ object Notifier {
         val lines = n.body.split("\n")
         val more = if (extraCount > 0) "and $extraCount more new email${if (extraCount == 1) "" else "s"}" else null
         return NotificationCompat.Builder(ctx, channel)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(n.title.ifBlank { "AuraMail" })
             .setContentText(lines.first())
             .setStyle(NotificationCompat.BigTextStyle().bigText(listOfNotNull(n.body.ifBlank { null }, more).joinToString("\n")))

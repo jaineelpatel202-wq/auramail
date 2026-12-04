@@ -44,7 +44,7 @@ fun BrandMark(size: Dp, modifier: Modifier = Modifier, brand: String = Aura.bran
                 .background(Brush.linearGradient(listOf(Color(0xFF7C6CFA), Color(0xFF2F7BEA)))),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.size(size * 1.42f), tint = Color.Unspecified)
+            Icon(painterResource(R.drawable.ic_classic_mark), null, Modifier.size(size * 1.42f), tint = Color.Unspecified)
         }
         return
     }

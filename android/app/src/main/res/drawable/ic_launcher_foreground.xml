@@ -1,14 +1,66 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  Halo, 3D glass: a glossy glass sphere inside a tilted orbit ring. The ring's far half is drawn behind the sphere and
+  its near half in front, so the mark reads as one object in space. Everything sits inside the 66dp safe zone.
+-->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <!-- Envelope -->
-    <path android:fillColor="#FFFFFF"
-        android:pathData="M34,40h40a4,4 0,0 1,4 4v22a4,4 0,0 1,-4 4H34a4,4 0,0 1,-4 -4V44a4,4 0,0 1,4 -4z" />
-    <path android:strokeColor="#3E6BEF" android:strokeWidth="3.2" android:strokeLineCap="round" android:strokeLineJoin="round"
-        android:fillColor="#00000000"
-        android:pathData="M32,43l22,15l22,-15" />
-    <!-- Aura spark -->
-    <path android:fillColor="#FFFFFF"
-        android:pathData="M76,26l2.2,5.3l5.3,2.2l-5.3,2.2l-2.2,5.3l-2.2,-5.3l-5.3,-2.2l5.3,-2.2z" />
+  <group android:pivotX="54" android:pivotY="54" android:scaleX="1.16" android:scaleY="1.16">
+
+    <!-- Soft shadow under the sphere -->
+    <path android:pathData="M42,72a12,3.2 0,1 0,24 0a12,3.2 0,1 0,-24 0z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="54" android:centerY="72" android:gradientRadius="12"
+                android:startColor="#80000000" android:endColor="#00000000" />
+        </aapt:attr>
+    </path>
+
+    <!-- Far half of the ring (behind the sphere) -->
+    <group android:pivotX="54" android:pivotY="54" android:rotation="-24">
+        <path android:pathData="M27,54A27,10 0,0 1,81 54" android:fillColor="#00000000"
+            android:strokeWidth="4.6" android:strokeLineCap="round" android:strokeAlpha="0.55">
+            <aapt:attr name="android:strokeColor">
+                <gradient android:type="linear" android:startX="27" android:startY="54" android:endX="81" android:endY="54"
+                    android:startColor="#FF8F7BFF" android:endColor="#FF4A2FD6" />
+            </aapt:attr>
+        </path>
+    </group>
+
+    <!-- Glass sphere: lit from the top left, deep violet at the rim -->
+    <path android:pathData="M38,54a16,16 0,1 0,32 0a16,16 0,1 0,-32 0z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="48" android:centerY="47" android:gradientRadius="23">
+                <item android:offset="0" android:color="#FFFFFFFF" />
+                <item android:offset="0.3" android:color="#FFD8D1FF" />
+                <item android:offset="0.68" android:color="#FF6A4FFF" />
+                <item android:offset="1" android:color="#FF26177F" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Bevel rim light -->
+    <path android:pathData="M38,54a16,16 0,1 0,32 0a16,16 0,1 0,-32 0z" android:fillColor="#00000000" android:strokeWidth="0.8">
+        <aapt:attr name="android:strokeColor">
+            <gradient android:type="linear" android:startX="40" android:startY="40" android:endX="68" android:endY="68"
+                android:startColor="#CCFFFFFF" android:endColor="#10FFFFFF" />
+        </aapt:attr>
+    </path>
+    <!-- Specular glint -->
+    <path android:pathData="M42.5,47.5a5.5,3.4 -35,1 0,11 0a5.5,3.4 -35,1 0,-11 0z" android:fillColor="#B3FFFFFF" />
+
+    <!-- Near half of the ring (in front of the sphere) -->
+    <group android:pivotX="54" android:pivotY="54" android:rotation="-24">
+        <path android:pathData="M27,54A27,10 0,0 0,81 54" android:fillColor="#00000000"
+            android:strokeWidth="4.6" android:strokeLineCap="round">
+            <aapt:attr name="android:strokeColor">
+                <gradient android:type="linear" android:startX="27" android:startY="54" android:endX="81" android:endY="64"
+                    android:startColor="#FFB6A8FF" android:centerColor="#FF7A5CFF" android:endColor="#FF5B3DF5" />
+            </aapt:attr>
+        </path>
+        <!-- Light catching the top edge of the near ring -->
+        <path android:pathData="M33,58A24,7.6 0,0 0,75 58" android:fillColor="#00000000"
+            android:strokeWidth="0.9" android:strokeLineCap="round" android:strokeColor="#80FFFFFF" />
+    </group>
+  </group>
 </vector>

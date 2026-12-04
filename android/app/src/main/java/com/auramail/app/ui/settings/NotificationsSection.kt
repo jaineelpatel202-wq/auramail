@@ -96,7 +96,8 @@ fun NotificationsSection(vm: MainViewModel) {
     val n = vm.settings.notifications
     val off = !n.enabled
     fun set(key: String, v: Boolean) = vm.patch("notifications") { put(key, v) }
-    val pushAvailable = remember { PushRegistration.available(ctx) }
+    var pushAvailable by remember { mutableStateOf(PushRegistration.available(ctx)) }
+    LaunchedEffect(Unit) { if (!pushAvailable) pushAvailable = PushRegistration.ensure(ctx, vm.api) }
     val status = rememberLoaded { vm.api.fcmStatus() }
     var permissionTick by remember { mutableIntStateOf(0) }
     val canPost = remember(permissionTick) { Notifier.canPost(ctx) }
@@ -154,7 +155,7 @@ fun NotificationsSection(vm: MainViewModel) {
             }
             Hairline()
             if (!pushAvailable) {
-                SettingRow("Push notifications", subtitle = "Not available in this build of the app (it was built without a Firebase configuration). “Keep running in the background” above delivers alerts instead.", icon = Icons.Outlined.Cloud) {
+                SettingRow("Push notifications", subtitle = "Not set up yet: an administrator uploads the Android app’s google-services.json and Firebase key in AuraMail on the web (Settings → Notifications). Until then, “Keep running in the background” above delivers alerts.", icon = Icons.Outlined.Cloud) {
                     AuraBadge("Unavailable")
                 }
             } else {

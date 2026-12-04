@@ -20,6 +20,8 @@ class AuraMailApp : Application() {
         realtime = Realtime(api)
         wipeLocalCaches()
         runCatching { com.auramail.app.push.Notifier.ensureChannels(this) }
+        // Before any push can be delivered, Firebase needs initialising (from the server's options cached on the phone).
+        runCatching { com.auramail.app.push.PushRegistration.available(this) }
         runCatching { com.auramail.app.data.DeviceCalendarSync.ensureScheduled(this) }
     }
 
