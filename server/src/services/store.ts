@@ -246,7 +246,19 @@ export function rowToSummary(
     attachments: m.attachments.filter((a) => !a.inline),
     isEncrypted: !!row.is_encrypted,
     labelIds: [...(labelIds ?? labelIdsOf(userId, row))],
+    ...importanceOf(m.headers),
+    ...(m.headers?.['disposition-notification-to'] && !row.is_outgoing ? { wantsReadReceipt: true } : {}),
   };
+}
+
+/** High / low importance from Importance, Priority, X-Priority or X-MSMail-Priority. */
+function importanceOf(headers: Record<string, string> | undefined): { importance?: 'high' | 'low' } {
+  if (!headers) return {};
+  const v = (headers['importance'] || headers['priority'] || headers['x-msmail-priority'] || '').toLowerCase();
+  const x = (headers['x-priority'] || '').trim();
+  if (v.startsWith('high') || v.startsWith('urgent') || /^[12]\b/.test(x)) return { importance: 'high' };
+  if (v.startsWith('low') || v.startsWith('non-urgent') || /^[45]\b/.test(x)) return { importance: 'low' };
+  return {};
 }
 
 /* ───────────── Labels & participants ───────────── */

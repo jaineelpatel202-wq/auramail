@@ -28,6 +28,7 @@ import { integrationsRouter, oauthCallbackRouter } from './integrations';
 import { calendarRouter } from './calendar';
 import { cloudRouter } from './cloud';
 import { dataRouter } from './data';
+import { organizeRouter } from './organize';
 
 /** Lead-owned. Mount table is fixed — agents implement the routers, they don't edit this file. */
 export const api = Router();
@@ -63,3 +64,4 @@ api.use('/calendar', requireAuth, calendarRouter);
 api.use('/brokerage', requireAuth, brokerageRouter);
 api.use('/cloud', requireAuth, cloudRouter);
 api.use('/data', requireAuth, dataRouter);
+api.use('/organize', requireAuth, organizeRouter);

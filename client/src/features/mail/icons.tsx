@@ -1,4 +1,5 @@
 import {
+  AlarmClock,
   Archive,
   File,
   FileArchive,
@@ -33,6 +34,7 @@ export const MAILBOX_ICONS: Record<UnifiedMailbox | SpecialUse | 'folder', Lucid
   archive: Archive,
   trash: Trash2,
   all: Mails,
+  snoozed: AlarmClock,
   folder: Folder,
 };
 

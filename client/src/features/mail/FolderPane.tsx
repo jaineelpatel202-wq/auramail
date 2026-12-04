@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { AnimatePresence, motion } from 'motion/react';
-import { AlertTriangle, ArrowDown, ArrowUp, ChevronRight, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pencil, Plus, RefreshCw, Settings2, Star, StarOff, Trash2, X } from 'lucide-react';
+import { AlarmClock, AlertTriangle, ArrowDown, CalendarClock, ArrowUp, ChevronRight, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pencil, Plus, RefreshCw, Settings2, Star, StarOff, Trash2, X } from 'lucide-react';
 import type { Account, AccountStatus, FavoriteItem, Folder, Label, SpecialUse, UnifiedMailbox } from '@shared/types';
 import { IconButton, MenuItem, MenuSeparator, Popover, Skeleton, useConfirm } from '@/components/ui';
 import { useLocalStorage, useSettings, useUpdateSettings } from '@/lib/hooks';
@@ -11,7 +11,9 @@ import { cn, initials, timeAgo } from '@/lib/utils';
 import { accountUnread, buildFolderTree, groupFoldersByAccount, type FolderNode } from './folderTree';
 import { MailboxIcon } from './icons';
 import { LabelDialog, LabelIcon, useLabelMutations, useLabels } from './labels';
-import { useAccountStatuses, usePrefetchMailList } from './mailApi';
+import { useAccountStatuses, useMailCommands, usePrefetchMailList } from './mailApi';
+import { draggedMail, setDraggedMail } from './dragMail';
+import { ScheduledDialog } from '@/features/organize/ScheduledDialog';
 import { folderDisplayName, folderRoute, MAILBOX_LABEL, mailPath, parseMailPath, type MailRoute, type MailScope } from './mailRoutes';
 import { springs } from './motion';
 import { RenameMailboxDialog } from './RenameMailboxDialog';
@@ -136,6 +138,15 @@ export function FolderPane({ scope, accounts, folders, foldersLoading, collapsed
   const [editingFavorites, setEditingFavorites] = useState(false);
   const [labelDialog, setLabelDialog] = useState<{ label: Label | null } | null>(null);
   const [renaming, setRenaming] = useState<Account | null>(null);
+  const [scheduledOpen, setScheduledOpen] = useState(false);
+  const commands = useMailCommands();
+  /** Mail dropped on a folder moves there, as in Outlook. */
+  const dropOn = (folder: Folder) => {
+    const targets = draggedMail();
+    setDraggedMail(null);
+    if (!targets?.length || targets.some((t) => t.accountId !== folder.accountId)) return;
+    void commands.moveTo(targets, folder);
+  };
 
   const favorites = settings?.sidebar?.favorites ?? DEFAULT_FAVORITES;
   const foldersById = useMemo(() => new Map((folders ?? []).map((f) => [f.id, f])), [folders]);
@@ -295,6 +306,8 @@ export function FolderPane({ scope, accounts, folders, foldersLoading, collapsed
                       dot={fav.dot}
                       depth={0}
                       menu={(close) => favoriteMenuItem(fav.item, close)}
+                      dropFolder={fav.item.kind === 'folder' ? foldersById.get(fav.item.folderId) : undefined}
+                      onDropMail={dropOn}
                     />
                   ))}
               {resolved.length === 0 && (
@@ -311,6 +324,18 @@ export function FolderPane({ scope, accounts, folders, foldersLoading, collapsed
                 </p>
               )}
             </div>
+
+            <div className="mt-1 flex flex-col gap-px">
+              <NavRow
+                to={mailPath({ kind: 'unified', mailbox: 'snoozed' })}
+                active={isRouteActive({ kind: 'unified', mailbox: 'snoozed' }, scope)}
+                icon={<AlarmClock />}
+                label="Snoozed"
+                depth={0}
+              />
+              <NavRow active={false} icon={<CalendarClock />} label="Scheduled" depth={0} onToggle={() => setScheduledOpen(true)} />
+            </div>
+            <ScheduledDialog open={scheduledOpen} onClose={() => setScheduledOpen(false)} />
 
             <section className="mt-4">
               <SectionHeader
@@ -430,6 +455,7 @@ export function FolderPane({ scope, accounts, folders, foldersLoading, collapsed
                               collapsedFolders={collapsedFolders}
                               onToggle={(id, isOpen) => setCollapsedFolders({ ...collapsedFolders, [id]: isOpen })}
                               menu={(folder, close) => favoriteMenuItem({ kind: 'folder', folderId: folder.id }, close)}
+                              onDropMail={dropOn}
                             />
                           )}
                         </div>
@@ -484,6 +510,7 @@ function FolderTree({
   collapsedFolders,
   onToggle,
   menu,
+  onDropMail,
 }: {
   nodes: FolderNode[];
   depth: number;
@@ -491,6 +518,7 @@ function FolderTree({
   collapsedFolders: Record<string, boolean>;
   onToggle: (id: string, isOpen: boolean) => void;
   menu?: (folder: Folder, close: () => void) => ReactNode;
+  onDropMail?: (folder: Folder) => void;
 }) {
   return (
     <>
@@ -514,8 +542,12 @@ function FolderTree({
               onToggle={() => onToggle(folder.id, open)}
               muted={!folder.selectable}
               menu={folder.selectable && menu ? (close) => menu(folder, close) : undefined}
+              dropFolder={folder.selectable ? folder : undefined}
+              onDropMail={onDropMail}
             />
-            {hasChildren && open && <FolderTree nodes={children} depth={depth + 1} scope={scope} collapsedFolders={collapsedFolders} onToggle={onToggle} menu={menu} />}
+            {hasChildren && open && (
+              <FolderTree nodes={children} depth={depth + 1} scope={scope} collapsedFolders={collapsedFolders} onToggle={onToggle} menu={menu} onDropMail={onDropMail} />
+            )}
           </div>
         );
       })}
@@ -539,7 +571,12 @@ function NavRow({
   muted,
   dot,
   menu,
+  dropFolder,
+  onDropMail,
 }: {
+  /** Mail dragged from the list can be dropped here */
+  dropFolder?: Folder;
+  onDropMail?: (folder: Folder) => void;
   to?: string;
   active: boolean;
   icon: ReactNode;
@@ -560,6 +597,28 @@ function NavRow({
   menu?: (close: () => void) => ReactNode;
 }) {
   const indent = 8 + Math.max(0, depth - 1) * 14 + (depth > 0 ? 14 : 0);
+  const [dropping, setDropping] = useState(false);
+  const canDrop = () => {
+    const t = draggedMail();
+    return !!dropFolder && !!onDropMail && !!t?.length && t.every((x) => x.accountId === dropFolder.accountId && x.folderId !== dropFolder.id);
+  };
+  const dropProps = dropFolder
+    ? {
+        onDragOver: (e: React.DragEvent) => {
+          if (!canDrop()) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'move';
+          if (!dropping) setDropping(true);
+        },
+        onDragLeave: () => setDropping(false),
+        onDrop: (e: React.DragEvent) => {
+          setDropping(false);
+          if (!canDrop()) return;
+          e.preventDefault();
+          onDropMail!(dropFolder);
+        },
+      }
+    : {};
   const content = (
     <>
       {active && <motion.span layoutId="mail-folder-active" transition={springs.layout} className="absolute inset-0 rounded-[11px] bg-accent-soft" />}
@@ -585,7 +644,7 @@ function NavRow({
   );
 
   return (
-    <div className="group/nav relative flex items-center" title={title}>
+    <div className={cn('group/nav relative flex items-center rounded-[11px]', dropping && 'bg-accent-soft ring-2 ring-accent')} title={title} {...dropProps}>
       {expandable && (
         <button
           type="button"

@@ -36,6 +36,7 @@ import { EmailBody } from './EmailBody';
 import { FolderPickerList } from './FolderPicker';
 import { targetFromMessage, type MailCommands } from './mailApi';
 import { springs } from './motion';
+import { MessageExtraMenu, MessageExtras, readerLanguage } from '@/features/organize/MessageExtras';
 
 export interface MessageCardProps {
   message: MessageDetail;
@@ -61,6 +62,7 @@ function names(list: Address[], max = 3) {
 function MessageCardImpl({ message: m, expanded, onToggle, account, commands, blockRemoteImages, bodyTheme, activeAttachmentId, onOpenAttachment, assist, folderName }: MessageCardProps) {
   const openComposer = useComposer((s) => s.openComposer);
   const [details, setDetails] = useState(false);
+  const [translateTo, setTranslateTo] = useState<string | null>(null);
   // Oversized messages, and history still arriving, are stored without a body so that opening a conversation never
   // waits on the mail server. The one you actually open is fetched here, and only once.
   const { data: fetched } = useQuery({
@@ -194,7 +196,12 @@ function MessageCardImpl({ message: m, expanded, onToggle, account, commands, bl
                 </IconButton>
               )}
             >
-              {(close) => <MessageMenu message={m} commands={commands} close={close} onReply={reply} target={target} />}
+              {(close) => (
+                <>
+                  <MessageMenu message={m} commands={commands} close={close} onReply={reply} target={target} />
+                  <MessageExtraMenu message={m} close={close} onTranslate={() => setTranslateTo(readerLanguage())} />
+                </>
+              )}
             </Popover>
           </div>
         </div>
@@ -234,6 +241,8 @@ function MessageCardImpl({ message: m, expanded, onToggle, account, commands, bl
           </button>
         </div>
       )}
+
+      {!m.isDraft && <MessageExtras message={m} translateTo={translateTo} onCloseTranslation={() => setTranslateTo(null)} />}
 
       {assist && <div className="mx-0.5 mb-2.5 flex flex-col gap-2">{assist}</div>}
 

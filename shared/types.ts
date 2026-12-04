@@ -79,6 +79,10 @@ export interface UserSettings {
     blockRemoteImages: boolean;
     /** 'split' shows the email beside the list; 'fullscreen' replaces the list with the email */
     openMode: 'split' | 'fullscreen';
+    /** Where the reading pane sits in split mode: beside the list (Outlook's default), under it, or off */
+    readingPane: 'right' | 'bottom' | 'off';
+    /** Outlook's Focused / Other tabs on the inbox */
+    focusedInbox: boolean;
     /** which end of a conversation comes first: 'newest' puts the latest reply at the top */
     threadOrder: 'newest' | 'oldest';
   };
@@ -143,7 +147,109 @@ export interface UserSettings {
    * Empty means nothing has told us yet, and the server's own zone is used until something does.
    */
   timeZone: string;
+  /** Out-of-office: answer new mail automatically */
+  autoReply: AutoReplySettings;
+  /** Reusable email bodies ("My templates") */
+  templates: MailTemplate[];
+  /** One-click multi-step actions */
+  quickSteps: QuickStep[];
+  /** Named lists of recipients, expanded when picked in To/Cc/Bcc */
+  contactGroups: ContactGroup[];
+  /** Addresses (a@b.com) or whole domains (@b.com) whose mail goes straight to Junk */
+  blockedSenders: string[];
+  /** Where "Report phishing" forwards the email; empty = only mark it as junk and block the sender */
+  phishingReportAddress: string;
 }
+
+export interface AutoReplySettings {
+  enabled: boolean;
+  /** Only between startAt and endAt (otherwise whenever enabled) */
+  scheduled: boolean;
+  startAt: Millis | null;
+  endAt: Millis | null;
+  subject: string;
+  html: string;
+  /** Linked accounts that answer; empty = every account */
+  accountIds: ID[];
+  /** Only answer people in the contact book */
+  contactsOnly: boolean;
+}
+
+export interface MailTemplate { id: ID; name: string; subject: string; html: string }
+
+export type QuickStepAction =
+  | { type: 'read' | 'unread' | 'flag' | 'unflag' | 'archive' | 'trash' | 'pin' | 'spam' }
+  | { type: 'move'; folderId: ID }
+  | { type: 'categorize'; category: MailCategory }
+  | { type: 'label'; labelId: ID }
+  | { type: 'snooze'; hours: number }
+  | { type: 'reply' | 'replyAll' }
+  | { type: 'forward'; to: string };
+
+export interface QuickStep { id: ID; name: string; actions: QuickStepAction[] }
+
+export interface ContactGroup { id: ID; name: string; members: Address[] }
+
+/** Per-conversation Outlook-style state (pinned, snoozed, ignored, flag due date) */
+export interface ThreadState {
+  pinned: boolean;
+  snoozedUntil: Millis | null;
+  ignored: boolean;
+  dueAt: Millis | null;
+  reminderAt: Millis | null;
+}
+
+export interface ThreadStatePatch {
+  threadIds: ID[];
+  pinned?: boolean;
+  snoozedUntil?: Millis | null;
+  ignored?: boolean;
+  dueAt?: Millis | null;
+  reminderAt?: Millis | null;
+}
+
+export interface SweepRequest {
+  messageId: ID;
+  action: 'trash' | 'archive' | 'move';
+  folderId?: ID;
+  /** Keep the newest email from this sender and sweep the rest */
+  keepLatest?: boolean;
+  /** Also do this to future email from the sender (creates a filter) */
+  always?: boolean;
+}
+
+export interface UnsubscribeResult {
+  method: 'one-click' | 'email' | 'link' | 'none';
+  /** For method 'link': the page to open */
+  url?: string;
+}
+
+export interface MailTask {
+  id: ID;
+  title: string;
+  notes: string;
+  dueAt: Millis | null;
+  done: boolean;
+  doneAt: Millis | null;
+  important: boolean;
+  /** The email this task came from */
+  messageId: ID | null;
+  threadId: ID | null;
+  createdAt: Millis;
+}
+
+export interface MailTaskInput {
+  title: string;
+  notes?: string;
+  dueAt?: Millis | null;
+  important?: boolean;
+  messageId?: ID | null;
+  threadId?: ID | null;
+}
+
+export type MailTaskPatch = Partial<Omit<MailTaskInput, 'messageId' | 'threadId'>> & { done?: boolean };
+
+export interface TranslateResponse { text: string; language: string; cached: boolean }
 
 export type FavoriteItem =
   | { kind: 'mailbox'; mailbox: UnifiedMailbox }
@@ -309,6 +415,12 @@ export interface MessageSummary {
   isEncrypted: boolean;
   /** Custom labels on this email */
   labelIds: ID[];
+  /** Importance the sender set (absent = normal) */
+  importance?: 'high' | 'low';
+  /** The sender asked for a read receipt */
+  wantsReadReceipt?: boolean;
+  /** Conversation state (pinned, snoozed, flag due date) */
+  state?: ThreadState;
 }
 
 export type PgpState = 'none' | 'encrypted' | 'decrypted' | 'signed' | 'failed';
@@ -371,6 +483,8 @@ export interface ThreadSummary {
   labelIds: ID[];
   /** The conversation's messages, for an instant first paint. Absent for very large threads. */
   outline?: ThreadOutlineEntry[];
+  /** Pinned, snoozed, flag due date… */
+  state?: ThreadState;
 }
 
 export interface ThreadDetail {
@@ -380,7 +494,7 @@ export interface ThreadDetail {
   messages: MessageDetail[];
 }
 
-export type UnifiedMailbox = 'inbox' | 'sent' | 'drafts' | 'flagged' | 'unread' | 'junk' | 'archive' | 'trash' | 'all';
+export type UnifiedMailbox = 'inbox' | 'sent' | 'drafts' | 'flagged' | 'unread' | 'junk' | 'archive' | 'trash' | 'all' | 'snoozed';
 
 /**
  * GET /api/messages query:
@@ -398,6 +512,8 @@ export interface MessageListQuery {
   labelId?: ID;
   category?: MailCategory;
   unreadOnly?: boolean;
+  /** Inbox Focused / Other tab */
+  focus?: 'focused' | 'other';
   threaded?: boolean;
   cursor?: string;
   limit?: number;
@@ -484,6 +600,11 @@ export interface SendRequest {
   replacesMessageId?: ID | null;
   /** Calendar payload carried by this message: an invitation, its cancellation, or an attendee's reply */
   invite?: { ics: string; method: 'REQUEST' | 'CANCEL' | 'REPLY' };
+  /** Schedule send: deliver at this time instead of now */
+  sendAt?: Millis | null;
+  importance?: 'high' | 'normal' | 'low';
+  /** Ask the recipient's mail app to send a read receipt */
+  readReceipt?: boolean;
 }
 
 export interface SendResponse {
@@ -503,6 +624,8 @@ export interface OutboxItem {
   to: Address[];
   error?: string;
   createdAt: Millis;
+  /** Scheduled for later by the user (not just the undo window) */
+  scheduled?: boolean;
 }
 
 export interface CancelSendResponse {

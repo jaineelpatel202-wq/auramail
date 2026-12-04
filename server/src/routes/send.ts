@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { SendRequest } from '@shared/types';
 import { parse, route } from '../lib/http';
 import { uid } from '../auth/sessions';
-import { cancelSend, enqueueSend, listOutbox, retrySend } from '../services/outbound';
+import { cancelSend, enqueueSend, listOutbox, retrySend, sendNow } from '../services/outbound';
 
 /** OWNER: Agent B — sending with undo (see docs/ARCHITECTURE.md §5). */
 export const sendRouter = Router();
@@ -34,6 +34,10 @@ export const sendRequestSchema = z
     sign: z.boolean().optional(),
     draftId: id.nullish(),
     replacesMessageId: id.nullish(),
+    // Schedule send: up to a year ahead
+    sendAt: z.number().int().positive().max(Date.now() + 400 * 86_400_000).nullish(),
+    importance: z.enum(['high', 'normal', 'low']).optional(),
+    readReceipt: z.boolean().optional(),
   })
   .refine((r) => r.to.length + r.cc.length + r.bcc.length > 0, { message: 'Add at least one recipient', path: ['to'] });
 
@@ -63,5 +67,12 @@ sendRouter.post(
   '/:outboxId/retry',
   route((req, res) => {
     res.json(retrySend(uid(req), String(req.params.outboxId)));
+  }),
+);
+
+sendRouter.post(
+  '/:outboxId/send-now',
+  route((req, res) => {
+    res.json(sendNow(uid(req), String(req.params.outboxId)));
   }),
 );

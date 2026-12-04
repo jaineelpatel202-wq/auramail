@@ -21,6 +21,8 @@ export interface OutboxPayload {
   answeredMessageId: string | null;
   /** Automatic divert (auto-forward): adds loop-protection headers */
   diverted?: boolean;
+  /** Out-of-office answer */
+  autoReply?: boolean;
 }
 
 /** Permanent composition problems (missing attachment…) — never retried. */
@@ -111,9 +113,14 @@ export async function buildMessage(userId: string, account: AccountWithSecret, p
     ...(req.invite
       ? { icalEvent: { method: req.invite.method, filename: 'invite.ics', content: req.invite.ics } }
       : {}),
-    headers: payload.diverted
-      ? { 'X-Mailer': 'AuraMail', 'X-AuraMail-Diverted': '1', 'Auto-Submitted': 'auto-generated' }
-      : { 'X-Mailer': 'AuraMail' },
+    headers: {
+      'X-Mailer': 'AuraMail',
+      ...(payload.diverted ? { 'X-AuraMail-Diverted': '1', 'Auto-Submitted': 'auto-generated' } : {}),
+      ...(payload.autoReply ? { 'Auto-Submitted': 'auto-replied', 'X-Auto-Response-Suppress': 'All', Precedence: 'auto_reply' } : {}),
+      ...(req.importance === 'high' ? { Importance: 'High', 'X-Priority': '1 (Highest)', Priority: 'urgent' } : {}),
+      ...(req.importance === 'low' ? { Importance: 'Low', 'X-Priority': '5 (Lowest)', Priority: 'non-urgent' } : {}),
+      ...(req.readReceipt ? { 'Disposition-Notification-To': account.email } : {}),
+    },
     disableFileAccess: true,
     disableUrlAccess: true,
     newline: 'win',

@@ -25,6 +25,11 @@ export const SELECTED_HEADERS = [
   'reply-to',
   'x-spam-flag',
   'x-spam-status',
+  'importance',
+  'priority',
+  'x-priority',
+  'x-msmail-priority',
+  'disposition-notification-to',
 ];
 
 export interface ParsedMessage {

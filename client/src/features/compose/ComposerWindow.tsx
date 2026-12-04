@@ -64,6 +64,8 @@ import {
 } from './composeUtils';
 import { isBodyEmpty, serializeEditorHtml } from './editorDom';
 import { showSendToast } from './undoSend';
+import { MessageOptionsButton, ScheduleSendButton, TemplatesButton } from '@/features/organize/ComposeExtras';
+import { formatWhen } from '@/features/organize/organizeApi';
 
 const EMPTY_LINE = '<div><br></div>';
 const NO_ACCOUNTS: never[] = [];
@@ -178,6 +180,8 @@ export function ComposerWindow({ win }: { win: ComposerWindowModel }) {
   const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
   const [encrypt, setEncrypt] = useState(false);
   const [sign, setSign] = useState(false);
+  const [importance, setImportance] = useState<'high' | 'normal' | 'low'>(init.restore?.importance ?? 'normal');
+  const [readReceipt, setReadReceipt] = useState(!!init.restore?.readReceipt);
   const [draftId, setDraftId] = useState<string | null>(null);
   const [save, setSave] = useState<SaveState>({ status: 'idle' });
   const [aiOpen, setAiOpen] = useState(false);
@@ -235,8 +239,8 @@ export function ComposerWindow({ win }: { win: ComposerWindowModel }) {
   /** Server draft superseded by this message (kept across autosave, undo and restore). */
   const replacesRef = useRef<string | null>(init.restore?.replacesMessageId ?? init.replacesMessageId ?? null);
 
-  const latest = useRef({ accountId, to, cc, bcc, subject, attachments, encrypt, sign, draftId });
-  latest.current = { accountId, to, cc, bcc, subject, attachments, encrypt, sign, draftId: latest.current.draftId ?? draftId };
+  const latest = useRef({ accountId, to, cc, bcc, subject, attachments, encrypt, sign, draftId, importance, readReceipt });
+  latest.current = { accountId, to, cc, bcc, subject, attachments, encrypt, sign, draftId: latest.current.draftId ?? draftId, importance, readReceipt };
 
   const markDirty = useCallback(() => {
     dirtyRef.current = true;
@@ -425,6 +429,8 @@ export function ComposerWindow({ win }: { win: ComposerWindowModel }) {
         attachments: refs,
         encrypt: l.encrypt,
         sign: l.sign,
+        ...(l.importance !== 'normal' ? { importance: l.importance } : {}),
+        ...(l.readReceipt ? { readReceipt: true } : {}),
         draftId: l.draftId,
         replacesMessageId: replacesRef.current,
         ...overrides,
@@ -675,7 +681,7 @@ export function ComposerWindow({ win }: { win: ComposerWindowModel }) {
 
   /* ───────── Send / close / discard ───────── */
 
-  const handleSend = async (opts: { unencrypted?: boolean } = {}) => {
+  const handleSend = async (opts: { unencrypted?: boolean; sendAt?: number } = {}) => {
     if (sendingRef.current || !ready) return;
     const toList = toRef.current?.commit() ?? to;
     const ccList = ccRef.current?.commit() ?? cc;
@@ -728,12 +734,13 @@ export function ComposerWindow({ win }: { win: ComposerWindowModel }) {
         }
       }
       if (savingRef.current) await savingRef.current.catch(() => {});
-      const request = buildRequest({ to: toList, cc: ccList, bcc: bccList, encrypt: enc });
+      const request = buildRequest({ to: toList, cc: ccList, bcc: bccList, encrypt: enc, ...(opts.sendAt ? { sendAt: opts.sendAt } : {}) });
       const response = await post<SendResponse>('/send', request);
       finishedRef.current = true;
       setUnsaved(id, false);
       closeComposer(id);
-      showSendToast(request, response);
+      if (opts.sendAt) toast.success(`Scheduled for ${formatWhen(response.sendAt)}`, { description: 'Find it under Scheduled in the folder list to send now or edit.' });
+      else showSendToast(request, response);
     } catch (err) {
       const msg = errorMessage(err);
       if (/no public key/i.test(msg)) {
@@ -1213,6 +1220,7 @@ export function ComposerWindow({ win }: { win: ComposerWindowModel }) {
           <Button variant="primary" onClick={() => void handleSend()} loading={sending} disabled={!ready} icon={<SendHorizontal className="size-4" />} title="Send (⌘/Ctrl + Enter)" className="mr-1 px-4">
             Send
           </Button>
+          <ScheduleSendButton disabled={!ready || sending} onSchedule={(at) => void handleSend({ sendAt: at })} />
           <IconButton label="Attach files" onClick={() => fileInputRef.current?.click()}>
             <Paperclip strokeWidth={1.9} />
           </IconButton>
@@ -1237,6 +1245,29 @@ export function ComposerWindow({ win }: { win: ComposerWindowModel }) {
             icon={<BadgeCheck strokeWidth={1.9} />}
             label="Sign"
             title={sign ? 'Digitally signing (OpenPGP)' : 'Sign (OpenPGP)'}
+          />
+          <MessageOptionsButton
+            importance={importance}
+            readReceipt={readReceipt}
+            onImportance={(v) => {
+              setImportance(v);
+              markDirty();
+            }}
+            onReadReceipt={(v) => {
+              setReadReceipt(v);
+              markDirty();
+            }}
+          />
+          <TemplatesButton
+            current={() => {
+              const el = editorRef.current?.root() ?? editorElRef.current;
+              return { subject: latest.current.subject, html: el ? serializeEditorHtml(el) : '' };
+            }}
+            onInsert={(t) => {
+              if (t.subject && !latest.current.subject.trim()) setSubject(t.subject);
+              editorRef.current?.insertHtml(t.html);
+              markDirty();
+            }}
           />
           <span className="min-w-0 flex-1" />
           <WritingSuggestions enabled={ready && settings?.ai.writingAssist !== false} editor={editorRef} changeEvents={events.change} />

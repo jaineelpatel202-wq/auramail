@@ -23,6 +23,31 @@ export function ReadingSection(_: SectionProps) {
         </div>
       </SettingsGroup>
 
+      <SettingsGroup title="Reading pane" description="In split view, where the open email sits.">
+        <SettingsCard>
+          <SettingRow
+            label="Show the reading pane"
+            control={
+              <SegmentedControl
+                value={r.readingPane ?? 'right'}
+                onChange={(v) => save({ reading: { readingPane: v } })}
+                options={[
+                  { value: 'right', label: 'On the right' },
+                  { value: 'bottom', label: 'At the bottom' },
+                  { value: 'off', label: 'Off' },
+                ]}
+              />
+            }
+          />
+          <ToggleRow
+            label="Focused inbox"
+            description="Split the inbox into Focused (people and work) and Other (newsletters, social and updates)."
+            checked={!!r.focusedInbox}
+            onChange={(v) => save({ reading: { focusedInbox: v } })}
+          />
+        </SettingsCard>
+      </SettingsGroup>
+
       <SettingsGroup title="Opening messages">
         <SettingsCard>
           <ToggleRow
