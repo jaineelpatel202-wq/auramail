@@ -87,7 +87,7 @@ fun IntegrationConnectScreen(vm: MainViewModel, provider: String) {
                         cookies.setAcceptThirdPartyCookies(this, false)
                         val token = vm.api.sessionToken
                         val secure = vm.api.serverUrl.startsWith("https://")
-                        if (token != null) cookies.setCookie(vm.api.serverUrl, "${Api.SESSION_COOKIE}=$token; Path=/; HttpOnly" + if (secure) "; Secure" else "")
+                        if (token != null) cookies.setCookie(vm.api.serverUrl, "${if (secure) Api.SECURE_SESSION_COOKIE else Api.SESSION_COOKIE}=$token; Path=/; HttpOnly" + if (secure) "; Secure" else "")
                         webChromeClient = object : android.webkit.WebChromeClient() {
                             override fun onProgressChanged(view: WebView, newProgress: Int) {
                                 progress = newProgress

@@ -263,7 +263,7 @@ fun GlassSheet(onDismiss: () -> Unit, title: String? = null, content: @Composabl
         dragHandle = { BottomSheetDefaults.DragHandle(color = c.text3) },
     ) {
         Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 18.dp).navigationBarsPadding(),
+            Modifier.fillMaxWidth().background(glassSheen(c)).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 18.dp).navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (title != null) Text(title, style = MaterialTheme.typography.titleLarge, color = c.text)

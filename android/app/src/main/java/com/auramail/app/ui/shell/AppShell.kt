@@ -284,7 +284,7 @@ fun AppDrawer(vm: MainViewModel, go: (() -> Unit) -> Unit) {
         drawerShape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
         modifier = Modifier.width(318.dp),
     ) {
-        LazyColumn(Modifier.fillMaxHeight(), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 24.dp)) {
+        LazyColumn(Modifier.fillMaxHeight().background(com.auramail.app.ui.design.glassSheen(c)), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 24.dp)) {
             item {
                 Column(Modifier.statusBarsPadding().padding(start = 6.dp, end = 6.dp, top = 14.dp, bottom = 10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
