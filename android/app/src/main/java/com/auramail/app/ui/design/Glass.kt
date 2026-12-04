@@ -155,10 +155,11 @@ fun GlassIconButton(
                 ),
             )
             .drawBehind {
-                drawCircle(
-                    Brush.radialGradient(listOf(Color.White.copy(alpha = if (c.dark) 0.22f else 0.8f), Color.Transparent), Offset(size.width * 0.32f, size.height * 0.22f), size.minDimension * 0.42f),
-                    radius = size.minDimension * 0.42f, center = Offset(size.width * 0.32f, size.height * 0.22f),
-                )
+                // `this.size` is the drawing area (the button's own `size` parameter shadows it).
+                val area = this.size
+                val glint = Offset(area.width * 0.32f, area.height * 0.22f)
+                val r = area.minDimension * 0.42f
+                drawCircle(Brush.radialGradient(listOf(Color.White.copy(alpha = if (c.dark) 0.22f else 0.8f), Color.Transparent), glint, r), radius = r, center = glint)
             }
             .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = if (c.dark) 0.24f else 0.95f), if (active) c.accent.copy(alpha = 0.45f) else c.glassEdge)), CircleShape)
             .pressable(enabled = enabled, role = Role.Button, label = label, onClick = onClick),

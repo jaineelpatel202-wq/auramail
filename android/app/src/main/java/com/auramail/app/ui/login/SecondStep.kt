@@ -52,7 +52,7 @@ import com.auramail.app.ui.theme.Aura
 import kotlinx.coroutines.launch
 
 /**
- * The second step of signing in (server: /auth/2fa/*). Either enter a code from the authenticator app (or a recovery
+ * The second step of signing in (server: the /auth/2fa routes). Either enter a code from the authenticator app (or a recovery
  * code), or, when the account must use two-step verification but has nothing set up, add an authenticator app here.
  * Passkeys are web-only; an account with only a passkey can use a recovery code.
  */
