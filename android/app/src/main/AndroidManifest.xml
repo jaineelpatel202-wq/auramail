@@ -8,6 +8,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Only used when you record your own push-alert sound in Settings → Notifications. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Only when you turn on "Add to this phone's calendar" (Settings → Calendar & cloud). -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.WRITE_CALENDAR" />
 
     <!-- Nothing is stored on the phone besides the sign-in token, and nothing is backed up. -->
     <application
@@ -48,6 +51,12 @@
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />
             </intent-filter>
         </service>
+
+        <!-- Keeps the phone's calendar in step with AuraMail's every 15 minutes (only while that's switched on). -->
+        <service
+            android:name=".data.DeviceCalendarJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

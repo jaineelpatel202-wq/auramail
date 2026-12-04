@@ -79,6 +79,9 @@ export const DEFAULT_SETTINGS: UserSettings = {
   // Empty until a browser tells us; readTimeZone() falls back to the server's own zone meanwhile. It has to be
   // present here at all because mergeKnown only copies keys it finds in these defaults.
   timeZone: '',
+  calendar: {
+    autoAddAppointments: true,
+  },
   autoReply: {
     enabled: false,
     scheduled: false,

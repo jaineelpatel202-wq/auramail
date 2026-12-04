@@ -39,6 +39,13 @@ A self-hosted, multi-user, **AI-assisted unified inbox** for any IMAP/SMTP mailb
   meeting moves instead of duplicating.
 - **Accept / Maybe / Decline** sends the organiser a proper calendar reply from the mailbox that was invited.
 - Needs no calendar API, so it works for **NHSmail** and any other mailbox, and never mixes linked accounts.
+- **Appointments found in ordinary email are added automatically** ("your appointment is confirmed for Tuesday at
+  10:30"): read on the server by the same private detector as "Add to calendar" (plus the local model's yes/no when
+  one is configured). Timed, upcoming appointments only; remove one and it stays removed. Switch off in
+  Calendar → Sync to my calendar.
+- **Sync to your own calendar**: a private subscription link (webcal) that Apple Calendar on the Mac/iPhone, Outlook
+  and Google Calendar refresh by themselves, and the Android app can write straight into the phone's default
+  calendar every 15 minutes (Settings → Calendar & cloud).
 
 **Meetings**
 - Create a meeting from AuraMail and **invite people by email** — paste a whole list of addresses (commas, semicolons,
