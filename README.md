@@ -1,6 +1,8 @@
 # AuraMail
 
-A self-hosted, multi-user, **AI-assisted unified inbox** for any IMAP/SMTP mailbox — Outlook-style layout, Apple-style glass design, private on-device AI, and encryption everywhere.
+A self-hosted, multi-user, **AI-assisted unified inbox** for any IMAP/SMTP mailbox — Outlook-style layout, four switchable brands with interactive 3D marks, private on-device AI, and encryption everywhere.
+
+**Brands** (Settings → Theme & colors): **Halo** (light, minimal, violet glass ring — the default), **Obsidian** (dark, cinematic, extruded lime envelope), **Fold** (warm paper, editorial serif, an envelope that opens) and **Classic** (the original liquid glass). Each has light and dark variants, its own type, shapes, backdrop, logo and tab icon.
 
 ## Highlights
 

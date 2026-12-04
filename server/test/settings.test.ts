@@ -39,3 +39,14 @@ test('favourites are validated and de-duplicated; unknown open modes fall back',
   ]);
   assert.equal(updateSettings(userId, { reading: { openMode: 'sideways' } } as unknown as DeepPartial<UserSettings>).reading.openMode, 'split');
 });
+
+test('brand starts as Halo, can be switched, and an unknown brand falls back', async () => {
+  const { userId } = await makeUser();
+  assert.equal(getSettings(userId).appearance.brand, 'halo');
+  for (const brand of ['obsidian', 'fold', 'classic', 'halo'] as const) {
+    assert.equal(updateSettings(userId, { appearance: { brand } }).appearance.brand, brand);
+  }
+  updateSettings(userId, { appearance: { brand: 'fold' } });
+  const bogus = updateSettings(userId, { appearance: { brand: 'neon' } } as unknown as DeepPartial<UserSettings>);
+  assert.equal(bogus.appearance.brand, 'halo');
+});

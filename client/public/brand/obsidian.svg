@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="AuraMail">
+  <rect width="64" height="64" rx="12" fill="#0a0a0c"/>
+  <path d="M14 19.5 Q14 16 17.5 16 L46.5 16 Q50 16 50 19.5 L50 44.5 Q50 48 46.5 48 L17.5 48 Q14 48 14 44.5 Z M20 22 L32 32.5 L44 22 L44 42 L20 42 Z" fill-rule="evenodd" fill="#2a2b33" transform="translate(2 2)"/>
+  <path d="M14 19.5 Q14 16 17.5 16 L46.5 16 Q50 16 50 19.5 L50 44.5 Q50 48 46.5 48 L17.5 48 Q14 48 14 44.5 Z M20 22 L32 32.5 L44 22 L44 42 L20 42 Z" fill-rule="evenodd" fill="#c8ff3d"/>
+</svg>

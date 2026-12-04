@@ -1,13 +1,54 @@
 import type { CSSProperties } from 'react';
 import { motion } from 'motion/react';
 import { Check, Rows2, Rows3, Waves } from 'lucide-react';
-import type { AccentColor, Backdrop, ThemeMode, UserSettings } from '@shared/types';
+import type { AccentColor, Backdrop, Brand, ThemeMode, UserSettings } from '@shared/types';
+import { BrandMark } from '@/components/brand';
 import { SegmentedControl } from '@/components/ui';
 import { cn } from '@/lib/utils';
 import type { SectionProps } from '../SettingsWindow';
 import { useIsDark } from '../data';
 import { LoadError, RowsSkeleton, SectionPage, SettingRow, SettingsCard, SettingsGroup, ToggleRow, spring } from '../components/kit';
 import { useSettingsPatch } from '../components/saveStatus';
+
+/*
+ * The brands, with fixed preview colours (light, dark) so each card shows that brand however the app is
+ * currently dressed. Values mirror the [data-brand] blocks in styles/index.css.
+ */
+const BRAND_OPTIONS: { value: Brand; label: string; hint: string; font: string; light: BrandSwatch; dark: BrandSwatch }[] = [
+  {
+    value: 'halo',
+    label: 'Halo',
+    hint: 'Light and minimal, one violet accent',
+    font: "'Geist Variable', sans-serif",
+    light: { bg: '#f4f4f2', panel: '#ffffff', text: '#0b0b0f', muted: '#dcdce2', accent: '#5b3df5' },
+    dark: { bg: '#0b0b0f', panel: '#16161c', text: '#f5f5f7', muted: '#2c2c36', accent: '#6a4fff' },
+  },
+  {
+    value: 'obsidian',
+    label: 'Obsidian',
+    hint: 'Dark and cinematic, acid-lime signal',
+    font: "'Space Grotesk Variable', sans-serif",
+    light: { bg: '#ededef', panel: '#ffffff', text: '#0a0a0c', muted: '#d6d6dc', accent: '#1a1a1f' },
+    dark: { bg: '#0a0a0c', panel: '#141418', text: '#f4f4f6', muted: '#26262e', accent: '#c8ff3d' },
+  },
+  {
+    value: 'fold',
+    label: 'Fold',
+    hint: 'Warm paper, editorial serif',
+    font: "'Instrument Serif', serif",
+    light: { bg: '#f3efe7', panel: '#fbf8f2', text: '#1c1a17', muted: '#e5dccd', accent: '#c93a12' },
+    dark: { bg: '#171410', panel: '#221e19', text: '#f3efe7', muted: '#3a3229', accent: '#c2451b' },
+  },
+  {
+    value: 'classic',
+    label: 'Classic',
+    hint: 'The original liquid glass',
+    font: 'inherit',
+    light: { bg: '#e9edf4', panel: 'rgba(255,255,255,0.8)', text: '#0a0c10', muted: '#d5dbe6', accent: '#0a6cff' },
+    dark: { bg: '#07080c', panel: 'rgba(32,34,44,0.9)', text: '#f6f7f9', muted: '#2a2d38', accent: '#2f86ff' },
+  },
+];
+type BrandSwatch = { bg: string; panel: string; text: string; muted: string; accent: string };
 
 const ACCENTS: { value: AccentColor; label: string }[] = [
   { value: 'blue', label: 'Blue' },
@@ -58,10 +99,56 @@ export function AppearanceSection(_: SectionProps) {
   if (!settings) return <SectionPage id="appearance">{error ? <LoadError error={error} onRetry={refetch} what="settings" /> : <RowsSkeleton />}</SectionPage>;
   const a = settings.appearance;
   const surface = a.surface ?? 'glass';
-  const accentLabel = ACCENTS.find((x) => x.value === a.accent)?.label;
+  const brand: Brand = a.brand ?? 'halo';
+  const brandMeta = BRAND_OPTIONS.find((b) => b.value === brand) ?? BRAND_OPTIONS[0];
+  // "Blue" is the default accent; under a brand it means the brand's own colour.
+  const accents = brand === 'classic' ? ACCENTS : ACCENTS.map((x) => (x.value === 'blue' ? { ...x, label: `${brandMeta.label} (brand)` } : x));
+  const accentLabel = accents.find((x) => x.value === a.accent)?.label;
 
   return (
     <SectionPage id="appearance">
+      <SettingsGroup title="Brand">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4" role="radiogroup" aria-label="Brand">
+          {BRAND_OPTIONS.map((b) => {
+            const selected = brand === b.value;
+            const p = isDark ? b.dark : b.light;
+            return (
+              <button
+                key={b.value}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                onClick={() => save({ appearance: { brand: b.value, accent: 'blue' } })}
+                className="group flex flex-col items-center gap-2.5 text-center"
+              >
+                <span
+                  className={cn(
+                    'relative flex aspect-[4/3] w-full flex-col overflow-hidden rounded-[14px] border transition-[box-shadow,border-color,transform] duration-200 group-active:scale-[0.98]',
+                    selected ? 'border-accent shadow-[0_0_0_3px_var(--accent)]' : 'border-separator group-hover:shadow-[0_0_0_3px_var(--fill-active)]',
+                  )}
+                  style={{ background: p.bg }}
+                >
+                  <span className="flex flex-1 items-center justify-center">
+                    <BrandMark brand={b.value} size={54} track="self" label="" />
+                  </span>
+                  <span className="mx-2.5 mb-2.5 flex items-center gap-1.5 rounded-[8px] px-2 py-1.5" style={{ background: p.panel }}>
+                    <span className="size-2.5 shrink-0 rounded-full" style={{ background: p.accent }} />
+                    <span className="h-1.5 flex-1 rounded-full" style={{ background: p.muted }} />
+                    <span className="text-[0.8125rem] leading-none" style={{ color: p.text, fontFamily: b.font }}>
+                      Aa
+                    </span>
+                  </span>
+                </span>
+                <span>
+                  <span className={cn('block text-[0.8125rem] font-semibold', selected ? 'text-accent-text' : 'text-fg')}>{b.label}</span>
+                  <span className="block text-xs text-fg-3">{b.hint}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </SettingsGroup>
+
       <SettingsGroup title="Appearance">
         <div className="grid grid-cols-3 gap-3 sm:gap-5" role="radiogroup" aria-label="Theme">
           {MODES.map((m) => {
@@ -102,10 +189,12 @@ export function AppearanceSection(_: SectionProps) {
           stacked
           control={
             <div className="flex flex-wrap gap-2.5" role="radiogroup" aria-label="Accent color">
-              {ACCENTS.map((c) => {
+              {accents.map((c) => {
                 const selected = a.accent === c.value;
                 const style: CSSProperties = { background: 'var(--accent)' };
-                if (c.value === 'blue' && !isDark) (style as Record<string, string>)['--accent'] = LIGHT_BLUE;
+                if (c.value === 'blue' && brand !== 'classic') (style as Record<string, string>)['--accent'] = (isDark ? brandMeta.dark : brandMeta.light).accent;
+                else if (c.value === 'blue' && !isDark) (style as Record<string, string>)['--accent'] = LIGHT_BLUE;
+                const checkColor = c.value === 'blue' && brand === 'obsidian' ? (isDark ? '#0a0a0c' : '#c8ff3d') : '#ffffff';
                 return (
                   <button
                     key={c.value}
@@ -127,7 +216,7 @@ export function AppearanceSection(_: SectionProps) {
                     >
                       {selected && (
                         <motion.span initial={{ scale: 0.4, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: 'spring', bounce: 0.35, duration: 0.35 }}>
-                          <Check className="size-4 text-white" strokeWidth={3} />
+                          <Check className="size-4" style={{ color: checkColor }} strokeWidth={3} />
                         </motion.span>
                       )}
                     </span>

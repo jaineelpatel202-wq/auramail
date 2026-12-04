@@ -1,4 +1,4 @@
-import type { UserSettings } from '@shared/types';
+import { BRANDS, type Brand, type UserSettings } from '@shared/types';
 
 type Appearance = UserSettings['appearance'];
 
@@ -12,6 +12,8 @@ export function applyAppearance(a: Appearance) {
   const dark = a.mode === 'dark' || (a.mode === 'system' && !!media?.matches);
   root.classList.toggle('dark', dark);
   root.classList.toggle('reduce-motion', a.reduceMotion);
+  const brand = a.brand ?? 'halo';
+  root.dataset.brand = brand;
   root.dataset.accent = a.accent;
   root.dataset.backdrop = a.backdrop;
   root.dataset.glass = a.glass;
@@ -20,12 +22,38 @@ export function applyAppearance(a: Appearance) {
   root.dataset.font = a.fontSize;
   const meta = document.querySelector('meta[name="theme-color"]');
   const solid = (a.surface ?? 'glass') === 'solid';
-  meta?.setAttribute('content', dark ? (solid ? '#0b0d12' : '#07080c') : solid ? '#eef0f4' : '#e9edf4');
+  const chrome = brand === 'classic' ? (dark ? (solid ? '#0b0d12' : '#07080c') : solid ? '#eef0f4' : '#e9edf4') : BRAND_CHROME[brand][dark ? 1 : 0];
+  meta?.setAttribute('content', chrome);
+  setFavicon(brand);
   try {
     localStorage.setItem('am-appearance', JSON.stringify(a));
   } catch {
     /* storage unavailable */
   }
+}
+
+/** Browser-chrome colour (light, dark) for each brand: its page background, so the tab bar blends in. */
+const BRAND_CHROME: Record<Exclude<Brand, 'classic'>, [string, string]> = {
+  halo: ['#f4f4f2', '#0b0b0f'],
+  obsidian: ['#ededef', '#0a0a0c'],
+  fold: ['#f3efe7', '#171410'],
+};
+
+/** The tab icon follows the brand. Notifications keep /icon.svg, which every device already has cached. */
+export function brandIconUrl(brand: Brand | undefined): string {
+  return !brand || brand === 'classic' ? '/icon.svg' : `/brand/${brand}.svg`;
+}
+
+function setFavicon(brand: Brand) {
+  const link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+  const href = brandIconUrl(brand);
+  if (link && link.getAttribute('href') !== href) link.setAttribute('href', href);
+}
+
+/** The brand currently on screen, for code outside React (it is written to <html> before first paint). */
+export function currentBrand(): Brand {
+  const b = document.documentElement.dataset.brand as Brand | undefined;
+  return b && (BRANDS as readonly string[]).includes(b) ? b : 'halo';
 }
 
 media?.addEventListener('change', () => {

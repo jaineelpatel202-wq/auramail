@@ -39,7 +39,7 @@ export function SectionPage({ id, actions, children, className }: { id: Settings
         <div className="flex min-w-0 items-start gap-4">
           <IconTile icon={meta.icon} tint={meta.tint} size={44} className="mt-0.5" />
           <div className="min-w-0">
-            <h2 className="text-[1.5rem] leading-tight font-semibold tracking-[-0.02em] text-fg">{meta.label}</h2>
+            <h2 className="font-display text-[1.5rem] leading-tight font-semibold tracking-[-0.02em] text-fg">{meta.label}</h2>
             <p className="mt-1 max-w-[560px] text-sm leading-relaxed text-fg-2">{meta.description}</p>
           </div>
         </div>

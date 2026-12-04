@@ -1,4 +1,4 @@
-import type { DeepPartial, FavoriteItem, UnifiedMailbox, User, UserSettings } from '@shared/types';
+import { BRANDS, type DeepPartial, type FavoriteItem, type UnifiedMailbox, type User, type UserSettings } from '@shared/types';
 import { db } from '../db';
 import { decryptJson, encryptJson } from '../crypto/cipher';
 import { HttpError } from '../lib/http';
@@ -7,6 +7,7 @@ import { isValidTimeZone } from './calendar/ics';
 
 export const DEFAULT_SETTINGS: UserSettings = {
   appearance: {
+    brand: 'halo',
     mode: 'light',
     accent: 'blue',
     backdrop: 'aurora',
@@ -153,6 +154,7 @@ export function updateSettings(userId: string, patch: DeepPartial<UserSettings>)
   if (next.reading.openMode !== 'fullscreen') next.reading.openMode = 'split';
   if (next.reading.threadOrder !== 'oldest') next.reading.threadOrder = 'newest';
   if (next.appearance.surface !== 'solid') next.appearance.surface = 'glass';
+  if (!BRANDS.includes(next.appearance.brand)) next.appearance.brand = DEFAULT_SETTINGS.appearance.brand;
   next.sidebar.favorites = sanitizeFavorites(next.sidebar.favorites);
   next.sync.initialDays = Math.max(1, Math.min(3650, Math.round(next.sync.initialDays)));
   next.sync.pollMinutes = Math.max(1, Math.min(120, Math.round(next.sync.pollMinutes)));

@@ -6,6 +6,7 @@ import { useComposer } from '@/lib/stores';
 import { useRealtimeConnected } from '@/lib/realtime';
 import { cn } from '@/lib/utils';
 import { MeetingDialog } from '@/features/meetings/MeetingDialog';
+import { BrandMark } from '@/components/brand';
 
 const NAV = [
   { to: '/mail', label: 'Mail', icon: Mail },
@@ -24,7 +25,7 @@ export function NavRail() {
     <nav className="glass relative z-10 flex w-[76px] shrink-0 flex-col items-center gap-2 rounded-[var(--radius-xl)] py-4" aria-label="Primary">
       {/* The mark doubles as the way home, the way a site's logo does. */}
       <Link to="/dashboard" className="mb-2 rounded-2xl transition-transform hover:scale-105 active:scale-95" title="Dashboard" aria-label="Go to the dashboard">
-        <img src="/icon.svg" alt="AuraMail" className="size-10 drop-shadow-[0_6px_14px_rgba(10,132,255,0.35)]" />
+        <BrandMark size={40} track="self" className="drop-shadow-[0_6px_14px_var(--brand-glow)]" />
       </Link>
       <button
         type="button"

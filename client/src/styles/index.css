@@ -1,4 +1,9 @@
 @import 'tailwindcss';
+@import '@fontsource-variable/geist';
+@import '@fontsource-variable/inter';
+@import '@fontsource-variable/space-grotesk';
+@import '@fontsource/instrument-serif';
+@import '@fontsource/instrument-serif/400-italic.css';
 
 /* Dark mode is class-based (html.dark), driven by the user's appearance setting. */
 @custom-variant dark (&:where(.dark, .dark *));
@@ -15,6 +20,10 @@
   --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Inter', 'Segoe UI Variable', 'Segoe UI', Roboto,
     'Helvetica Neue', Arial, sans-serif;
   --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+  --font-display: var(--font-sans);
+  --display-weight: 600;
+  --display-tracking: -0.02em;
+  --brand-glow: rgba(10, 132, 255, 0.35);
 
   --bg: #e9edf4;
   --text: #0a0c10;
@@ -108,6 +117,198 @@
   --orb-opacity: 0.45;
 }
 
+/*
+ * ── Brands ──
+ * A brand is a complete identity: palette, type, corner shapes, backdrop and mark. "classic" is the original
+ * liquid-glass look and is the token set above; Halo, Obsidian and Fold override it here, each with a light and
+ * dark variant. These blocks sit BEFORE the accent rules so a non-default accent the user picks still wins, and
+ * "Blue" (the default accent, which has no rule) means "the brand's own accent".
+ * Surfaces are written as a base colour plus an opacity (--glass-base, --glass-alpha) so the Glass intensity
+ * setting can change one number per brand instead of repainting every brand.
+ */
+[data-brand='halo'] {
+  --font-sans: 'Geist Variable', -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif;
+  --font-display: var(--font-sans);
+  --display-weight: 600;
+  --display-tracking: -0.035em;
+  --bg: #f4f4f2;
+  --text: #0b0b0f;
+  --text-secondary: #3a3a44;
+  --text-tertiary: #5a5a66;
+  --glass-base: #ffffff;
+  --glass-alpha: 82%;
+  --glass-border: rgba(255, 255, 255, 0.9);
+  --glass-edge: rgba(11, 11, 15, 0.07);
+  --glass-shadow: 0 1px 1px rgba(11, 11, 15, 0.03), 0 10px 30px -12px rgba(11, 11, 15, 0.12);
+  --fill: rgba(11, 11, 15, 0.04);
+  --fill-hover: rgba(11, 11, 15, 0.065);
+  --fill-active: rgba(11, 11, 15, 0.095);
+  --separator: rgba(11, 11, 15, 0.08);
+  --accent: #5b3df5;
+  --accent-hover: #4327d9;
+  --accent-soft: rgba(91, 61, 245, 0.1);
+  --accent-text: #4327d9;
+  --orb-1: #cfc7ff;
+  --orb-2: #ecebf3;
+  --orb-3: #ffffff;
+  --orb-4: #ddd7ff;
+  --orb-opacity: 0.5;
+  --radius-sm: 8px;
+  --radius: 12px;
+  --radius-lg: 18px;
+  --radius-xl: 26px;
+  --brand-glow: rgba(91, 61, 245, 0.35);
+}
+.dark[data-brand='halo'] {
+  --bg: #0b0b0f;
+  --text: #f5f5f7;
+  --text-secondary: #c8c8d0;
+  --text-tertiary: #9a9aa6;
+  --glass-base: #16161c;
+  --glass-alpha: 80%;
+  --glass-border: rgba(255, 255, 255, 0.07);
+  --glass-edge: rgba(0, 0, 0, 0.5);
+  --glass-shadow: 0 1px 1px rgba(0, 0, 0, 0.3), 0 12px 34px -12px rgba(0, 0, 0, 0.7);
+  --fill: rgba(255, 255, 255, 0.055);
+  --fill-hover: rgba(255, 255, 255, 0.085);
+  --fill-active: rgba(255, 255, 255, 0.12);
+  --separator: rgba(255, 255, 255, 0.08);
+  --accent: #6a4fff;
+  --accent-hover: #8270ff;
+  --accent-soft: rgba(123, 99, 255, 0.22);
+  --accent-text: #b3a6ff;
+  --orb-1: #3b2a9e;
+  --orb-2: #1e1b3a;
+  --orb-3: #241f4f;
+  --orb-4: #2a1f6e;
+  --orb-opacity: 0.4;
+}
+
+[data-brand='obsidian'] {
+  --font-sans: 'Space Grotesk Variable', -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif;
+  --font-display: var(--font-sans);
+  --display-weight: 600;
+  --display-tracking: -0.03em;
+  --bg: #ededef;
+  --text: #0a0a0c;
+  --text-secondary: #34343c;
+  --text-tertiary: #55555f;
+  --glass-base: #ffffff;
+  --glass-alpha: 86%;
+  --glass-border: rgba(10, 10, 12, 0.1);
+  --glass-edge: transparent;
+  --glass-shadow: 0 1px 0 rgba(10, 10, 12, 0.04), 0 14px 30px -18px rgba(10, 10, 12, 0.25);
+  --glass-highlight: 0 0 0 0 transparent;
+  --fill: rgba(10, 10, 12, 0.045);
+  --fill-hover: rgba(10, 10, 12, 0.075);
+  --fill-active: rgba(10, 10, 12, 0.11);
+  --separator: rgba(10, 10, 12, 0.1);
+  --accent: #1a1a1f;
+  --accent-hover: #000000;
+  --accent-soft: rgba(10, 10, 12, 0.08);
+  --accent-text: #0a0a0c;
+  --orb-1: #c8ff3d;
+  --orb-2: #d4d4da;
+  --orb-3: #e4e4e8;
+  --orb-4: #c9c9cf;
+  --orb-opacity: 0.28;
+  --radius-sm: 6px;
+  --radius: 9px;
+  --radius-lg: 13px;
+  --radius-xl: 18px;
+  --brand-glow: rgba(200, 255, 61, 0.35);
+}
+/* Obsidian's own accents (ink in light, lime in dark) carry lime / ink text; any other accent keeps white. */
+[data-brand='obsidian'][data-accent='blue'] { --text-on-accent: #c8ff3d; }
+.dark[data-brand='obsidian'][data-accent='blue'] { --text-on-accent: #0a0a0c; }
+.dark[data-brand='obsidian'] {
+  --bg: #0a0a0c;
+  --text: #f4f4f6;
+  --text-secondary: #c9c9d1;
+  --text-tertiary: #a3a3ae;
+  --glass-base: #141418;
+  --glass-alpha: 86%;
+  --glass-border: rgba(255, 255, 255, 0.08);
+  --glass-shadow: 0 1px 0 rgba(0, 0, 0, 0.4), 0 18px 40px -18px rgba(0, 0, 0, 0.8);
+  --fill: rgba(255, 255, 255, 0.05);
+  --fill-hover: rgba(255, 255, 255, 0.08);
+  --fill-active: rgba(255, 255, 255, 0.12);
+  --separator: rgba(255, 255, 255, 0.08);
+  --input-bg: rgba(0, 0, 0, 0.45);
+  --accent: #c8ff3d;
+  --accent-hover: #d7ff73;
+  --accent-soft: rgba(200, 255, 61, 0.14);
+  --accent-text: #c8ff3d;
+  --orb-1: #3a4a12;
+  --orb-2: #1c1d24;
+  --orb-3: #26272f;
+  --orb-4: #1a2408;
+  --orb-opacity: 0.55;
+}
+
+[data-brand='fold'] {
+  --font-sans: 'Inter Variable', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-display: 'Instrument Serif', Georgia, 'Times New Roman', serif;
+  --display-weight: 400;
+  --display-tracking: -0.01em;
+  --bg: #f3efe7;
+  --text: #1c1a17;
+  --text-secondary: #3f3a33;
+  --text-tertiary: #5c564d;
+  --glass-base: #fbf8f2;
+  --glass-alpha: 90%;
+  --glass-border: rgba(28, 26, 23, 0.08);
+  --glass-edge: transparent;
+  --glass-shadow: 0 1px 0 rgba(60, 40, 20, 0.04), 0 16px 36px -22px rgba(60, 40, 20, 0.35);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  --fill: rgba(60, 40, 20, 0.05);
+  --fill-hover: rgba(60, 40, 20, 0.08);
+  --fill-active: rgba(60, 40, 20, 0.12);
+  --separator: rgba(60, 40, 20, 0.1);
+  --input-bg: #fffdf9;
+  --input-border: rgba(60, 40, 20, 0.2);
+  --accent: #c93a12;
+  --accent-hover: #a82f0d;
+  --accent-soft: rgba(201, 58, 18, 0.1);
+  --accent-text: #a82f0d;
+  --orb-1: #ecd3b6;
+  --orb-2: #f4e4cf;
+  --orb-3: #e9d7bd;
+  --orb-4: #f7eadb;
+  --orb-opacity: 0.6;
+  --radius-sm: 8px;
+  --radius: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 22px;
+  --brand-glow: rgba(201, 58, 18, 0.3);
+}
+.dark[data-brand='fold'] {
+  --bg: #171410;
+  --text: #f3efe7;
+  --text-secondary: #d6cfc2;
+  --text-tertiary: #a79f92;
+  --glass-base: #221e19;
+  --glass-alpha: 88%;
+  --glass-border: rgba(255, 240, 220, 0.08);
+  --glass-shadow: 0 1px 0 rgba(0, 0, 0, 0.4), 0 16px 40px -18px rgba(0, 0, 0, 0.8);
+  --glass-highlight: inset 0 1px 0 rgba(255, 240, 220, 0.05);
+  --fill: rgba(255, 240, 220, 0.05);
+  --fill-hover: rgba(255, 240, 220, 0.08);
+  --fill-active: rgba(255, 240, 220, 0.12);
+  --separator: rgba(255, 240, 220, 0.09);
+  --input-bg: rgba(0, 0, 0, 0.3);
+  --input-border: rgba(255, 240, 220, 0.16);
+  --accent: #c2451b;
+  --accent-hover: #d65a2e;
+  --accent-soft: rgba(232, 88, 44, 0.2);
+  --accent-text: #ff9a73;
+  --orb-1: #5a2a14;
+  --orb-2: #2e241a;
+  --orb-3: #3a2b1d;
+  --orb-4: #4a2010;
+  --orb-opacity: 0.45;
+}
+
 /* ── Accents ── */
 [data-accent='indigo'] { --accent: #4f46e5; --accent-hover: #4338ca; --accent-soft: rgba(79, 70, 229, 0.12); --accent-text: #4338ca; }
 [data-accent='violet'] { --accent: #7c3aed; --accent-hover: #6d28d9; --accent-soft: rgba(124, 58, 237, 0.12); --accent-text: #6d28d9; }
@@ -153,7 +354,7 @@
  * border, one small shadow, tighter corners, and no blur or moving backdrop. It sits after the glass rules so it
  * wins, and it drops backdrop-filter entirely, which also makes scrolling noticeably cheaper on weaker machines.
  */
-[data-surface='solid'] {
+[data-surface='solid']:is(:not([data-brand]), [data-brand='classic']) {
   --bg: #eef0f4;
   --glass: #ffffff;
   --glass-strong: #ffffff;
@@ -180,7 +381,7 @@
   --orb-opacity: 0;
 }
 
-.dark[data-surface='solid'] {
+.dark[data-surface='solid']:is(:not([data-brand]), [data-brand='classic']) {
   --bg: #0b0d12;
   --glass: #14171e;
   --glass-strong: #191d26;
@@ -198,6 +399,26 @@
   --input-border: #2c323e;
 }
 
+/* Brand surfaces follow the Glass intensity setting through --glass-alpha (see Brands above). */
+[data-glass='subtle'] { --glass-alpha: 92%; }
+[data-glass='strong'] { --glass-alpha: 66%; }
+html[data-brand]:not([data-brand='classic']) {
+  --glass: color-mix(in srgb, var(--glass-base) var(--glass-alpha), transparent);
+  --glass-strong: color-mix(in srgb, var(--glass-base) calc(var(--glass-alpha) + 8%), transparent);
+  --glass-soft: color-mix(in srgb, var(--glass-base) calc(var(--glass-alpha) - 22%), transparent);
+}
+html[data-brand]:not([data-brand='classic'])[data-surface='solid'] {
+  --glass-blur: 0px;
+  --glass-saturate: 100%;
+  --glass-highlight: 0 0 0 0 transparent;
+  --glass-edge: transparent;
+  --orb-opacity: 0;
+  --glass: var(--glass-base);
+  --glass-strong: var(--glass-base);
+  --glass-soft: color-mix(in srgb, var(--glass-base) 94%, var(--text));
+  --glass-border: var(--separator);
+}
+
 /* ── Density & font size ── */
 [data-density='compact'] { --row-py: 0.5rem; --pane-gap: 0.5rem; }
 html[data-font='small'] { font-size: 15px; }
@@ -207,6 +428,7 @@ html[data-font='large'] { font-size: 17.5px; }
 @theme inline {
   --font-sans: var(--font-sans);
   --font-mono: var(--font-mono);
+  --font-display: var(--font-display);
 
   --color-bg: var(--bg);
   --color-fg: var(--text);
@@ -395,4 +617,47 @@ html.reduce-motion *::after {
 }
 @media (prefers-reduced-motion: reduce) {
   .backdrop-orbs span { animation: none; }
+}
+
+/*
+ * Brand display type. Unlayered on purpose: it has to beat the font-semibold / tracking utilities on page titles,
+ * because a brand's display face (Fold's serif) only reads correctly at its own weight and spacing.
+ * Classic keeps exactly the headings it had.
+ */
+html[data-brand]:not([data-brand='classic']) :is(h1, .font-display) {
+  font-family: var(--font-display);
+  font-weight: var(--display-weight);
+  letter-spacing: var(--display-tracking);
+}
+/* Instrument Serif has a small x-height: scale it to match the sans it sits beside, whatever size a heading is. */
+html[data-brand='fold'] :is(h1, .font-display) {
+  font-size-adjust: 0.52;
+  line-height: 1.12;
+}
+
+/* ── Brand mark (components/brand/BrandMark.tsx) ── */
+:root {
+  --brand-halo-ring: #5b3df5;
+  --brand-halo-orbit: rgba(11, 11, 15, 0.5);
+  --brand-fold-back: #d8cdba;
+  --brand-fold-front: #fbf8f2;
+  --brand-fold-flap: #efe6d6;
+}
+.dark {
+  --brand-halo-ring: #6a4fff;
+  --brand-halo-orbit: rgba(255, 255, 255, 0.5);
+  --brand-fold-back: #8c7c66;
+  --brand-fold-front: #ebe3d5;
+  --brand-fold-flap: #dacfbc;
+}
+.brand-spin-y { animation: brand-spin-y 14s linear infinite; }
+.brand-spin-x { animation: brand-spin-x 18s linear infinite; }
+.brand-float { animation: brand-float 6s ease-in-out infinite; }
+.brand-bob { animation: brand-bob 7s ease-in-out infinite; }
+@keyframes brand-spin-y { from { transform: rotateY(0deg); } to { transform: rotateY(360deg); } }
+@keyframes brand-spin-x { from { transform: rotateX(0deg); } to { transform: rotateX(360deg); } }
+@keyframes brand-float { 0%, 100% { transform: translateY(-0.25em); } 50% { transform: translateY(0.25em); } }
+@keyframes brand-bob { 0%, 100% { transform: translateY(-0.3em) rotateZ(-2deg); } 50% { transform: translateY(0.3em) rotateZ(2deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .brand-spin-y, .brand-spin-x, .brand-float, .brand-bob { animation: none; }
 }

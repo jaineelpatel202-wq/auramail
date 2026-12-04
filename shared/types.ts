@@ -51,9 +51,13 @@ export type ThemeMode = 'light' | 'dark' | 'system';
 export type AccentColor =
   | 'blue' | 'indigo' | 'violet' | 'pink' | 'rose' | 'orange' | 'amber' | 'emerald' | 'teal' | 'cyan' | 'graphite';
 export type Backdrop = 'aurora' | 'ocean' | 'sunset' | 'forest' | 'mono';
+/** The app's whole identity: palette, type, shapes and mark. 'classic' is the original liquid-glass look. */
+export type Brand = 'halo' | 'obsidian' | 'fold' | 'classic';
+export const BRANDS: readonly Brand[] = ['halo', 'obsidian', 'fold', 'classic'];
 
 export interface UserSettings {
   appearance: {
+    brand: Brand;
     mode: ThemeMode;
     accent: AccentColor;
     backdrop: Backdrop;
